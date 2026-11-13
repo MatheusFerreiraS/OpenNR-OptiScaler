@@ -15,6 +15,7 @@
 #include <misc/HiddenWindow.h>
 #include <with_dx12/with_dx12.h>
 #include <wrapped/wrapped_swapchain.h>
+#include <misc/DeferredRelease.h>
 #include <with_dx12/dx11_with_dx12_sc.h>
 
 #include <d3d11.h>
@@ -1131,6 +1132,25 @@ HRESULT DxgiFactoryHooks::CreateSwapChainForHwnd(IDXGIFactory2* realFactory, IUn
             result = o_CreateSwapChainForHwnd(realFactory, pDevice, hWnd, &localDesc,
                                               pFullscreenDesc != nullptr ? &localFullscreenDesc : nullptr,
                                               pRestrictToOutput, ppSwapChain);
+
+            // The window still has the old swapchain: a game that recreates it to turn its DLSS-FG on (Resident Evil
+            // Requiem) asked right after Streamline let go of its proxy, while references to the old one were still
+            // on their way out (Streamline's present threads, deferred releases of ours). Failing here left Streamline
+            // without a swapchain and the game crashed. Wait for them, at most ~2.5 s (the deferred releases' age).
+            for (int retry = 0; result == E_ACCESSDENIED && retry < 50; ++retry)
+            {
+                if (retry == 0)
+                    LOG_WARN("CreateSwapChainForHwnd: the window still has a swapchain, waiting for it to go");
+
+                DeferredRelease::Collect();
+                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+                result = o_CreateSwapChainForHwnd(realFactory, pDevice, hWnd, &localDesc,
+                                                  pFullscreenDesc != nullptr ? &localFullscreenDesc : nullptr,
+                                                  pRestrictToOutput, ppSwapChain);
+
+                if (result == S_OK)
+                    LOG_INFO("CreateSwapChainForHwnd: created after {} ms", (retry + 1) * 50);
+            }
         }
 
         if (!_skipFGSwapChainCreation)

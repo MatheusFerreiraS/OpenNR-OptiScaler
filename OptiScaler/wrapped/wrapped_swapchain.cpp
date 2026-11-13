@@ -866,7 +866,11 @@ ULONG STDMETHODCALLTYPE WrappedIDXGISwapChain4::Release()
         }
         */
 
-        LOG_DEBUG("Real swapchain released, refCount: {}", refCount);
+        // something else still holds the real one: a new swapchain for this window fails with E_ACCESSDENIED
+        if (refCount > 0)
+            LOG_INFO("Real swapchain released by the wrapper, {} references still held elsewhere", refCount);
+        else
+            LOG_DEBUG("Real swapchain released, refCount: {}", refCount);
 
         delete this;
     }
