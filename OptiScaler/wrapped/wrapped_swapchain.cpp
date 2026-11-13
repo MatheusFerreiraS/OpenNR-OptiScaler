@@ -688,7 +688,20 @@ WrappedIDXGISwapChain4::WrappedIDXGISwapChain4(IDXGISwapChain* real, IUnknown* p
 
     CheckForHdrOutput();
 
-    LOG_INFO("{} created, real: {:X}, refCount: {}", _id, (UINT64) real, refCount);
+    // the buffers' reference counts before anyone takes them: the baseline of the counts logged when it goes
+    std::string buffers;
+    {
+        DXGI_SWAP_CHAIN_DESC d {};
+        if (_real->GetDesc(&d) == S_OK)
+            for (UINT i = 0; i < d.BufferCount && i < 16; ++i)
+            {
+                IUnknown* b = nullptr;
+                if (_real->GetBuffer(i, IID_PPV_ARGS(&b)) == S_OK && b != nullptr)
+                    buffers += std::format(" {}", b->Release());
+            }
+    }
+
+    LOG_INFO("{} created, real: {:X}, refCount: {}, buffer references:{}", _id, (UINT64) real, refCount, buffers);
 
     // Enable proxies only when ECL can unwrap them, including submissions BEFORE the first Evaluate.
     // ArmCreate at HookToDevice keeps ProxyWrap off so Streamline/device boot stays unwrapped.
@@ -826,6 +839,20 @@ ULONG STDMETHODCALLTYPE WrappedIDXGISwapChain4::Release()
         OwnedLockGuard lock(_localMutex, 999);
 #endif
 
+        // references to the buffers before OptiScaler lets go of its own (the menu's render targets): the difference
+        // to the count logged below is ours, the rest belongs to the game, Streamline and overlays
+        std::string before;
+        {
+            DXGI_SWAP_CHAIN_DESC d {};
+            if (_real->GetDesc(&d) == S_OK)
+                for (UINT i = 0; i < d.BufferCount && i < 16; ++i)
+                {
+                    IUnknown* b = nullptr;
+                    if (_real->GetBuffer(i, IID_PPV_ARGS(&b)) == S_OK && b != nullptr)
+                        before += std::format(" {}", b->Release());
+                }
+        }
+
         MenuOverlayDx::CleanupRenderTarget(true, _handle);
 
         if (State::Instance().currentSwapchain == this)
@@ -886,8 +913,9 @@ ULONG STDMETHODCALLTYPE WrappedIDXGISwapChain4::Release()
             SAFE_RELEASE(fence);
             SAFE_RELEASE(device);
             SAFE_RELEASE(queue);
-            LOG_INFO("Swapchain {} going: buffer references outside the swapchain:{}; its queue {}", _id, buffers,
-                     queueState);
+            LOG_INFO("Swapchain {} going: buffer references outside the swapchain:{} (before OptiScaler's menu let go:{}); "
+                     "its queue {}",
+                     _id, buffers, before, queueState);
         }
 
         auto refCount = _real->Release();
