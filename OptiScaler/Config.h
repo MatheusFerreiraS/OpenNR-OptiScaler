@@ -1400,6 +1400,9 @@ class Config
     // Most generated frames per real one offered to the game as its DLSS-FG: 2 (3X); 3..5 go through Streamline's
     // own multi frame pacing, which holds the present ~200 ms per real frame on this route (Cyberpunk, RX 9070 XT)
     CustomOptional<int> OpenFGMaxGenerated { 2 };
+    // With OpenFGMaxGenerated >= 3: OptiScaler presents and paces 4X and up itself (Streamline is told 2X), the
+    // OpenFG pacer under Streamline's swapchain (framegen/openfg/OpenFG_Pacer.h); false = Streamline's own MFG pacing
+    CustomOptional<bool> OpenFGOwnPacing { true };
     CustomOptional<bool> FGUseMutexForSwapchain { true };
     CustomOptional<bool> FGMakeMVCopy { true };
     CustomOptional<bool> FGMakeDepthCopy { true };

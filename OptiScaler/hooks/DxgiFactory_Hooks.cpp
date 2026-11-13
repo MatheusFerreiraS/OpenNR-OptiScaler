@@ -16,6 +16,7 @@
 #include <with_dx12/with_dx12.h>
 #include <wrapped/wrapped_swapchain.h>
 #include <misc/DeferredRelease.h>
+#include <framegen/openfg/OpenFG_Pacer.h>
 #include <with_dx12/dx11_with_dx12_sc.h>
 
 #include <d3d11.h>
@@ -1198,6 +1199,11 @@ HRESULT DxgiFactoryHooks::CreateSwapChainForHwnd(IDXGIFactory2* realFactory, IUn
                     State::Instance().currentSwapchain = *ppSwapChain;
 
                 State::Instance().currentWrappedSwapchain = *ppSwapChain;
+
+                // OpenFG 4X and up: its pacer goes between Streamline and the wrapper (the State pointers stay on the
+                // wrapper, which the pacer keeps alive)
+                if (!_skipFGSwapChainCreation)
+                    *ppSwapChain = OpenFG::WrapWithPacer(*ppSwapChain, readDevice);
             }
             else
             {

@@ -1,4 +1,6 @@
 #include "pch.h"
+#include <framegen/openfg/OpenFG_Pacer.h>
+#include <framegen/openfg/OpenFG_StallWatch.h>
 #include "wrapped_swapchain.h"
 #include <hooks/DxgiSwapchainSizing.h>
 
@@ -527,8 +529,9 @@ static HRESULT LocalPresent(IDXGISwapChain* pSwapChain, UINT SyncInterval, UINT 
     // display takes a present waited 200 ms for the swapchain (4X+, Cyberpunk, 165 Hz), holding the game's next real
     // frame. A present that would wait is dropped instead (the next one shows a newer frame), so the real frame is
     // never held; the frame latency is raised once so Streamline's own waits have room for the frames in flight.
+    // (the OpenFG pacer's own presents, 4X and up, wait on the CPU in its thread instead)
     const bool openFgMulti = willPresent && State::Instance().activeFgNvngx == FGNvngxReplacement::OpenFG &&
-                             State::Instance().dlssgDetectedInterpolationCount >= 2;
+                             State::Instance().dlssgDetectedInterpolationCount >= 2 && !OpenFG::PacerPresenting();
 
     if (openFgMulti)
     {
@@ -568,10 +571,19 @@ static HRESULT LocalPresent(IDXGISwapChain* pSwapChain, UINT SyncInterval, UINT 
         }
     }
 
+    // OpenFG: a present that takes long gets its call stacks logged (where the 4X+ wait was)
+    const bool watchStall = willPresent && State::Instance().openFgActive;
+
+    if (watchStall)
+        OpenFG::StallWatch::Begin();
+
     if (pPresentParameters == nullptr)
         presentResult = pSwapChain->Present(SyncInterval, Flags);
     else
         presentResult = ((IDXGISwapChain1*) pSwapChain)->Present1(SyncInterval, Flags, pPresentParameters);
+
+    if (watchStall)
+        OpenFG::StallWatch::End();
 
     if (openFgMulti)
     {

@@ -21,6 +21,7 @@ struct Nvngx_OpenFG_Handle
     std::chrono::steady_clock::time_point lastEval {};
     uint32_t lastCount = 0;
     uint32_t verbose = 0; // calls still logged one by one
+    uint32_t ownMisses = 0; // 4X+ frames the pacer could not take
     std::chrono::steady_clock::time_point lastReal {};
     double realFps = 0.0;
     float clipToPrevClip[16] {}; // the game's Streamline constants of this real frame

@@ -5,6 +5,8 @@
 #include <framegen/openfg/OpenFG_Bridge.h>
 #include <misc/DeferredRelease.h>
 #include <hooks/Streamline_Hooks.h>
+#include <hooks/Reflex_Hooks.h>
+#include <framegen/openfg/OpenFG_Pacer.h>
 #include <chrono>
 
 // As Streamline's DLSS-FG hands them over (the other replacements read them the same way)
@@ -289,7 +291,40 @@ NVSDK_NGX_Result Nvngx_OpenFG::D3D12_EvaluateFeature(ID3D12GraphicsCommandList* 
                                  in);
     }
 
-    if (!OpenFG::GenerateIndexed(InCmdList, h->slot, index, count, backbuffer, BackbufferState, output, OutputState))
+    // 4X and up: Streamline was told 2X (one call per real frame) and the pacer presents; all the frames are made here
+    // into its textures. Streamline's own generated present is dropped by the pacer, its output gets frame 1 anyway.
+    bool ownMade = false;
+    const uint32_t own = OpenFG::PacerOwnFrames();
+
+    if (own >= 3 && index == 1 && count == 1)
+    {
+        OpenFG::PacerFrame frame;
+
+        if (OpenFG::PacerBeginFrame(h->device, backbuffer->GetDesc(), own, frame))
+        {
+            D3D12_RESOURCE_STATES states[OpenFG::MaxGenerated];
+            std::fill(std::begin(states), std::end(states), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+            ownMade = OpenFG::Generate(InCmdList, h->slot, backbuffer, BackbufferState, frame.outputs, states, own);
+
+            if (ownMade)
+                Copy(InCmdList, output, OutputState, frame.outputs[0], D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+
+            OpenFG::PacerEndFrame(frame, ownMade ? own : 0);
+        }
+
+        if (ownMade)
+        {
+            count = own;
+            ReflexHooks::setDlssgFrameCount((uint8_t) own); // Anti-Lag 2: every present as a real frame (MFG)
+        }
+        else if (++h->ownMisses % 300 == 1)
+        {
+            LOG_WARN("OpenFG: 4X+ frame not handed to the pacer ({} so far), Streamline presents it as 2X", h->ownMisses);
+        }
+    }
+
+    if (!ownMade &&
+        !OpenFG::GenerateIndexed(InCmdList, h->slot, index, count, backbuffer, BackbufferState, output, OutputState))
         Copy(InCmdList, output, OutputState, backbuffer, BackbufferState); // not running: the real frame again
 
     ID3D12Resource* outputReal = nullptr;
