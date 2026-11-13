@@ -844,6 +844,52 @@ ULONG STDMETHODCALLTYPE WrappedIDXGISwapChain4::Release()
                 State::Instance().currentFGSwapchain = nullptr;
         }
 
+        // What keeps a released swapchain alive (a new one for this window then fails with E_ACCESSDENIED): outside
+        // references to its buffers, or presents still queued behind GPU work that does not finish (its queue)
+        {
+            DXGI_SWAP_CHAIN_DESC d {};
+            std::string buffers;
+
+            if (_real->GetDesc(&d) == S_OK)
+            {
+                for (UINT i = 0; i < d.BufferCount && i < 16; ++i)
+                {
+                    IUnknown* b = nullptr;
+
+                    if (_real->GetBuffer(i, IID_PPV_ARGS(&b)) == S_OK && b != nullptr)
+                        buffers += std::format(" {}", b->Release()); // what remains without ours
+                }
+            }
+
+            ID3D12CommandQueue* queue = nullptr;
+            ID3D12Device* device = nullptr;
+            ID3D12Fence* fence = nullptr;
+            std::string queueState = "not D3D12";
+
+            if (_device != nullptr && _device->QueryInterface(IID_PPV_ARGS(&queue)) == S_OK &&
+                queue->GetDevice(IID_PPV_ARGS(&device)) == S_OK &&
+                device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence)) == S_OK &&
+                queue->Signal(fence, 1) == S_OK)
+            {
+                const auto t0 = std::chrono::steady_clock::now();
+
+                while (fence->GetCompletedValue() < 1 && std::chrono::steady_clock::now() - t0 < std::chrono::milliseconds(500))
+                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+
+                queueState = fence->GetCompletedValue() >= 1
+                                 ? std::format("idle after {:.0f} ms", std::chrono::duration<double, std::milli>(
+                                                                           std::chrono::steady_clock::now() - t0)
+                                                                           .count())
+                                 : std::string("still busy after 500 ms (GPU work waiting on something)");
+            }
+
+            SAFE_RELEASE(fence);
+            SAFE_RELEASE(device);
+            SAFE_RELEASE(queue);
+            LOG_INFO("Swapchain {} going: buffer references outside the swapchain:{}; its queue {}", _id, buffers,
+                     queueState);
+        }
+
         auto refCount = _real->Release();
 
         // Disabled for now, cause issues with some games
