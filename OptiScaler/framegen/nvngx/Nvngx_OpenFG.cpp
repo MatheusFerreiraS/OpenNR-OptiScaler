@@ -307,7 +307,10 @@ NVSDK_NGX_Result Nvngx_OpenFG::D3D12_EvaluateFeature(ID3D12GraphicsCommandList* 
             ownMade = OpenFG::Generate(InCmdList, h->slot, backbuffer, BackbufferState, frame.outputs, states, own);
 
             if (ownMade)
+            {
+                OpenFG::PacerMarkGenerated(InCmdList, frame);
                 Copy(InCmdList, output, OutputState, frame.outputs[0], D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+            }
 
             OpenFG::PacerEndFrame(frame, ownMade ? own : 0);
         }

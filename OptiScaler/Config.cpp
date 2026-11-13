@@ -165,6 +165,7 @@ bool Config::Reload(std::filesystem::path iniPath)
                 OpenFGPreset.set_from_config(*preset == "a" ? 1 : 0);
             OpenFGMaxGenerated.set_from_config(readInt("FrameGen", "OpenFGMaxGenerated"));
             OpenFGOwnPacing.set_from_config(readBool("FrameGen", "OpenFGOwnPacing"));
+            OpenFGAntiLagAt4X.set_from_config(readBool("FrameGen", "OpenFGAntiLagAt4X"));
             ExternalFrameGeneration.set_from_config(readBool("FrameGen", "External"));
             FGDebugView.set_from_config(readBool("FrameGen", "DebugView"));
 
@@ -1398,6 +1399,7 @@ bool Config::SaveIni()
             ini.SetValue("FrameGen", "OpenFGPreset", "auto");
         ini.SetValue("FrameGen", "OpenFGMaxGenerated", GetIntValue(Instance()->OpenFGMaxGenerated.value_for_config()).c_str());
         ini.SetValue("FrameGen", "OpenFGOwnPacing", GetBoolValue(Instance()->OpenFGOwnPacing.value_for_config()).c_str());
+        ini.SetValue("FrameGen", "OpenFGAntiLagAt4X", GetBoolValue(Instance()->OpenFGAntiLagAt4X.value_for_config()).c_str());
         ini.SetValue("FrameGen", "External",
                      GetBoolValue(Instance()->ExternalFrameGeneration.value_for_config()).c_str());
         ini.SetValue("FrameGen", "DebugView", GetBoolValue(Instance()->FGDebugView.value_for_config()).c_str());

@@ -5,6 +5,7 @@
 #include <State.h>
 #include <hooks/Amdxc64_Hooks.h>
 #endif
+#include "OpenFG_StallWatch.h"
 
 #include <atomic>
 #include <chrono>
@@ -259,6 +260,7 @@ struct Job
     UINT sync = 0;
     UINT flags = 0;
     uint64_t gensReady = 0;     // game queue point after the generation
+    uint32_t token = 0;         // written by the generation list when it is done (0: not marked)
     uint64_t realReady = 0;     // game queue point after the real frame's copy
     bool hasReal = false;       // the real frame is in the set's copy
     bool noReal = false;        // it will not come (Streamline went straight through)
@@ -281,6 +283,27 @@ class Pacer final : public IDXGISwapChain4
         _game.Init(_device, gameQueue);
         _present.Init(_device, presentQueue);
         _declare.Init(_device);
+
+        // the generation lists' tokens, one per set, readable on the CPU
+        D3D12_HEAP_PROPERTIES heap { D3D12_HEAP_TYPE_CUSTOM, D3D12_CPU_PAGE_PROPERTY_WRITE_BACK, D3D12_MEMORY_POOL_L0 };
+        D3D12_RESOURCE_DESC bd {};
+        bd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+        bd.Width = 256;
+        bd.Height = 1;
+        bd.DepthOrArraySize = 1;
+        bd.MipLevels = 1;
+        bd.SampleDesc = { 1, 0 };
+        bd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+
+        if (SUCCEEDED(_device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &bd, D3D12_RESOURCE_STATE_COPY_DEST,
+                                                       nullptr, IID_PPV_ARGS(&_marks))))
+        {
+            D3D12_RANGE none {};
+            if (FAILED(_marks->Map(0, &none, &_marksMapped)))
+                _marksMapped = nullptr;
+            else
+                memset(_marksMapped, 0, 256);
+        }
 
         CreateBuffers();
         RefreshCache();
@@ -322,6 +345,12 @@ class Pacer final : public IDXGISwapChain4
             _fsOutput->Release();
 
         _present.Release();
+
+        for (auto& g : _graveyard)
+            g.resource->Release();
+
+        if (_marks)
+            _marks->Release();
         _game.Release();
 
         if (_device)
@@ -363,9 +392,11 @@ class Pacer final : public IDXGISwapChain4
             return false;
         }
 
-        if (format != _genFormat || _genCount < count)
+        if (format != _genFormat || _gensW != _desc1.Width || _gensH != _desc1.Height)
         {
-            // new textures: the old ones may still be read by copies on the GPU
+            // New textures, for every count up to 6X at once: a count change never reallocates. The old ones may
+            // still be written by a generation list Streamline has not run yet (test 15: the device was removed
+            // going from 4X to 5X when they were released right away), so they go away seconds later.
             for (uint32_t i = 0; i < Sets; ++i)
                 if (_setBusy[i])
                 {
@@ -373,12 +404,10 @@ class Pacer final : public IDXGISwapChain4
                     return false;
                 }
 
-            _present.WaitIdle();
-
             for (auto& set : _gens)
                 for (auto& g : set)
                     if (g)
-                        g->Release(), g = nullptr;
+                        _graveyard.push_back({ g, Clock::now() }), g = nullptr;
 
             D3D12_RESOURCE_DESC d {};
             d.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
@@ -392,18 +421,26 @@ class Pacer final : public IDXGISwapChain4
             D3D12_HEAP_PROPERTIES heap { D3D12_HEAP_TYPE_DEFAULT };
 
             for (uint32_t i = 0; i < Sets; ++i)
-                for (uint32_t k = 0; k < count; ++k)
+                for (uint32_t k = 0; k < MaxGen; ++k)
                     if (FAILED(device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &d,
                                                                D3D12_RESOURCE_STATE_UNORDERED_ACCESS, nullptr,
                                                                IID_PPV_ARGS(&_gens[i][k]))))
                     {
                         LOG_ERROR("OpenFG pacer: can't create the generated frame textures");
-                        _genCount = 0;
+                        _genFormat = DXGI_FORMAT_UNKNOWN;
                         return false;
                     }
 
             _genFormat = format;
-            _genCount = count;
+            _gensW = _desc1.Width;
+            _gensH = _desc1.Height;
+        }
+
+        // textures replaced a few seconds ago: nothing can still use them
+        while (!_graveyard.empty() && Clock::now() - _graveyard.front().since > std::chrono::seconds(3))
+        {
+            _graveyard.front().resource->Release();
+            _graveyard.pop_front();
         }
 
         // the copies out of this set done on the GPU before the next real frame writes it
@@ -417,11 +454,32 @@ class Pacer final : public IDXGISwapChain4
         _nextSet = (s + 1) % Sets;
         frame.set = s;
         frame.count = count;
+        frame.token = ++_token;
+        _setToken[s] = frame.token;
 
         for (uint32_t k = 0; k < MaxGen; ++k)
             frame.outputs[k] = k < count ? _gens[s][k] : nullptr;
 
         return true;
+    }
+
+    // At the end of the generation, on Streamline's list: the set's token, written when the GPU got there. The pacer
+    // reads it before copying the set out, whatever queue Streamline runs the list on.
+    void Mark(ID3D12GraphicsCommandList* list, const PacerFrame& frame)
+    {
+        ID3D12GraphicsCommandList2* list2 = nullptr;
+
+        if (_marks == nullptr || list->QueryInterface(IID_PPV_ARGS(&list2)) != S_OK)
+        {
+            std::unique_lock lock(_jobMutex);
+            _setToken[frame.set] = 0; // the game queue point at the generated present then
+            return;
+        }
+
+        D3D12_WRITEBUFFERIMMEDIATE_PARAMETER p { _marks->GetGPUVirtualAddress() + frame.set * 4u, frame.token };
+        D3D12_WRITEBUFFERIMMEDIATE_MODE mode = D3D12_WRITEBUFFERIMMEDIATE_MODE_MARKER_OUT;
+        list2->WriteBufferImmediate(1, &p, &mode);
+        list2->Release();
     }
 
     void End(const PacerFrame& frame, uint32_t generated)
@@ -710,6 +768,7 @@ class Pacer final : public IDXGISwapChain4
             job.seq = ++_seq;
             job.set = _readySet;
             job.generated = _readyGenerated;
+            job.token = _setToken[_readySet];
             job.start = now;
             job.interval = _interval;
             job.sync = sync;
@@ -806,13 +865,22 @@ class Pacer final : public IDXGISwapChain4
             const double step = job.generated > 0 ? span / (job.generated + 1) : 0.0;
             lock.unlock();
 
-            // the generation done on the game's queue (CPU wait here: our queue never waits on the GPU)
-            if (!WaitFence(_game.fence, job.gensReady, 100))
-                ++_stats.gameLate;
+            // the generation done on the GPU (CPU wait here: our queue never waits on the GPU): the token the
+            // generation list writes at its end, else the game's queue point taken at Streamline's generated present
+            const bool gensDone = job.token != 0 && _marksMapped != nullptr
+                                      ? WaitMark(job.set, job.token, "generated frames not done on the GPU")
+                                      : WaitGame(job.gensReady, "game queue behind the generated frames");
+            uint32_t gens = job.generated;
+
+            if (!gensDone)
+            {
+                gens = 0; // never a set's older frames on screen
+                ++_stats.gensStale;
+            }
 
             lock.lock();
 
-            for (uint32_t k = 0; k < job.generated && !_stop; ++k)
+            for (uint32_t k = 0; k < gens && !_stop; ++k)
             {
                 const auto target = job.start + std::chrono::duration_cast<Clock::duration>(
                                                     std::chrono::duration<double, std::milli>(step * k));
@@ -833,7 +901,7 @@ class Pacer final : public IDXGISwapChain4
 
             // the real frame: Streamline hands it over right after the generated one
             const auto realTarget = job.start + std::chrono::duration_cast<Clock::duration>(
-                                                    std::chrono::duration<double, std::milli>(step * job.generated));
+                                                    std::chrono::duration<double, std::milli>(step * gens));
             const auto giveUp = std::max(Clock::now(), job.start) + std::chrono::milliseconds(100);
             _jobCv.wait_until(lock, giveUp,
                               [&]
@@ -850,7 +918,7 @@ class Pacer final : public IDXGISwapChain4
                 const bool behind = _jobs.size() > 1;
                 lock.unlock();
 
-                if (!WaitFence(_game.fence, ready, 100))
+                if (!WaitGame(ready, "game queue behind the real frame copy"))
                     ++_stats.gameLate;
 
                 if (behind)
@@ -880,6 +948,53 @@ class Pacer final : public IDXGISwapChain4
             Report();
             lock.lock();
         }
+    }
+
+    // CPU waits of the pacer thread; one that runs long logs where the other threads are (what holds the game)
+    bool WaitGame(uint64_t value, const char* what)
+    {
+        if (WaitFence(_game.fence, value, 60))
+            return true;
+
+        const auto t = Clock::now();
+        OpenFG::StallWatch::Snapshot(what);
+        const bool done = WaitFence(_game.fence, value, 140);
+        LOG_WARN("OpenFG pacer: {}: {} after {:.0f} ms", what, done ? "done" : "gave up", Ms(Clock::now() - t) + 60.0);
+        return done;
+    }
+
+    bool WaitMark(uint32_t set, uint32_t token, const char* what)
+    {
+        auto done = [&] { return reinterpret_cast<volatile uint32_t*>(_marksMapped)[set] == token; };
+        const auto start = Clock::now();
+        bool told = false;
+
+        while (!done())
+        {
+            const double ms = Ms(Clock::now() - start);
+
+            if (ms > 60.0 && !told)
+            {
+                told = true;
+                OpenFG::StallWatch::Snapshot(what);
+            }
+
+            if (ms > 200.0)
+            {
+                LOG_WARN("OpenFG pacer: {}: gave up after {:.0f} ms", what, ms);
+                return false;
+            }
+
+            if (ms > 2.0)
+                Sleep(1);
+            else
+                YieldProcessor();
+        }
+
+        if (told)
+            LOG_WARN("OpenFG pacer: {}: done after {:.0f} ms", what, Ms(Clock::now() - start));
+
+        return true;
     }
 
     // how late a present went out against its spot (the HUD's frame time evenness)
@@ -1130,11 +1245,11 @@ class Pacer final : public IDXGISwapChain4
         if (_stats.presents > 0 || _stats.through > 0)
             LOG_INFO("OpenFG pacer: last {:.1f} s: {:.0f} presents/s ({:.0f} real/s, {} generated, {} real shown, {} real "
                      "lost, {} late), {} straight through, {} catch-up, late avg {:.2f} ms max {:.1f}, Present max "
-                     "{:.1f} ms, GPU wait {:.1f} ms, game queue late {}, set busy {}, interval {:.2f} ms",
+                     "{:.1f} ms, GPU wait {:.1f} ms, game queue late {}, generated not ready {}, set busy {}, interval {:.2f} ms",
                      secs, _stats.presents / secs, _stats.real / secs, _stats.generated, _stats.shownReal,
                      _stats.lostReal, _stats.lateReal, _stats.through, _stats.catchUp,
                      _stats.lateCount ? _stats.lateSum / _stats.lateCount : 0.0, _stats.lateMax, _stats.presentMax,
-                     _stats.gpuWaitMs, _stats.gameLate, _stats.busy, _interval);
+                     _stats.gpuWaitMs, _stats.gameLate, _stats.gensStale, _stats.busy, _interval);
 
         _stats = {};
         _stats.since = now;
@@ -1173,7 +1288,18 @@ class Pacer final : public IDXGISwapChain4
     ID3D12Resource* _gens[Sets][MaxGen] {};
     ID3D12Resource* _staging[Sets] {};
     DXGI_FORMAT _genFormat = DXGI_FORMAT_UNKNOWN;
-    uint32_t _genCount = 0;
+    UINT64 _gensW = 0;
+    UINT _gensH = 0;
+    struct Dead
+    {
+        ID3D12Resource* resource;
+        Clock::time_point since;
+    };
+    std::deque<Dead> _graveyard;
+    ID3D12Resource* _marks = nullptr;
+    void* _marksMapped = nullptr;
+    uint32_t _token = 0;
+    uint32_t _setToken[Sets] {};
     uint64_t _setFence[Sets] {};
     bool _setBusy[Sets] {};
     uint32_t _nextSet = 0;
@@ -1205,7 +1331,7 @@ class Pacer final : public IDXGISwapChain4
     {
         Clock::time_point since {};
         uint32_t presents = 0, generated = 0, real = 0, shownReal = 0, lostReal = 0, lateReal = 0, through = 0,
-                 catchUp = 0, busy = 0, gameLate = 0;
+                 catchUp = 0, busy = 0, gameLate = 0, gensStale = 0;
         uint32_t lateCount = 0;
         double lateSum = 0.0, lateMax = 0.0, presentMax = 0.0, gpuWaitMs = 0.0;
     } _stats;
@@ -1337,6 +1463,14 @@ bool PacerBeginFrame(ID3D12Device* device, const D3D12_RESOURCE_DESC& bb, uint32
         return false;
 
     return s_pacer->Begin(device, bb, count, frame);
+}
+
+void PacerMarkGenerated(ID3D12GraphicsCommandList* list, const PacerFrame& frame)
+{
+    std::shared_lock lock(s_pacerMutex);
+
+    if (s_pacer != nullptr && list != nullptr)
+        s_pacer->Mark(list, frame);
 }
 
 void PacerEndFrame(const PacerFrame& frame, uint32_t generated)

@@ -208,12 +208,16 @@ void Log(const Stack& s, const char* what, bool onlyInteresting)
 
 void Report(DWORD stuck, double ms, bool everyone)
 {
-    LOG_WARN("OpenFG stall: a Present on thread {} has been running {:.0f} ms, call stacks follow{}", stuck, ms,
+    if (stuck != 0)
+        LOG_WARN("OpenFG stall: a Present on thread {} has been running {:.0f} ms, call stacks follow{}", stuck, ms,
              everyone ? " (that thread, then the other threads in swapchain / Streamline / driver modules)" : "");
 
-    Stack mine;
-    Capture(stuck, mine);
-    Log(mine, "(the present)", false);
+    if (stuck != 0)
+    {
+        Stack mine;
+        Capture(stuck, mine);
+        Log(mine, "(the present)", false);
+    }
 
     if (!everyone)
         return;
@@ -299,5 +303,22 @@ void Begin()
 }
 
 void End() { s_start = 0; }
+
+void Snapshot(const char* why)
+{
+    static std::mutex m;
+    static int count = 0;
+    static auto last = Clock::now() - std::chrono::hours(1);
+    std::scoped_lock lock(m);
+
+    if (count >= 6 && Clock::now() - last < std::chrono::seconds(60))
+        return;
+
+    ++count;
+    last = Clock::now();
+    LOG_WARN("OpenFG stall: {} (thread {}), call stacks of the threads in swapchain / Streamline / driver modules follow",
+             why, GetCurrentThreadId());
+    Report(0, 0.0, true);
+}
 
 } // namespace OpenFG::StallWatch

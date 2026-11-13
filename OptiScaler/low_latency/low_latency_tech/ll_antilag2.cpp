@@ -3,6 +3,7 @@
 #include <nvapi/fakenvapi/log.h>
 #include <hooks/Amdxc64_Hooks.h>
 #include <hooks/Reflex_Hooks.h>
+#include <chrono>
 
 inline HRESULT AntiLag2::al2_sleep()
 {
@@ -26,12 +27,29 @@ inline HRESULT AntiLag2::al2_sleep()
 
     HRESULT result = {};
 
-    // auto pre_sleep = Util::GetTimestamp();
+    // OpenFG 4X and up: no latency sleep at the start of the game's frame unless asked for (the driver's sleep held the
+    // game ~190 ms every few seconds there, test 15); an fps limit set through it stays
+    bool enabled = is_enabled();
+    if (enabled && State::Instance().openFgActive && ReflexHooks::dlssgFrameCountToGenerate() >= 3 &&
+        !Config::Instance()->OpenFGAntiLagAt4X.value_or_default())
+        enabled = false;
+
+    const auto start = std::chrono::steady_clock::now();
 
     if (dx12_ctx.m_pAntiLagAPI)
-        result = AMD::AntiLag2DX12::Update(&dx12_ctx, is_enabled(), max_fps);
+        result = AMD::AntiLag2DX12::Update(&dx12_ctx, enabled, max_fps);
     else if (dx11_ctx.m_pAntiLagAPI)
-        result = AMD::AntiLag2DX11::Update(&dx11_ctx, is_enabled(), max_fps);
+        result = AMD::AntiLag2DX11::Update(&dx11_ctx, enabled, max_fps);
+
+    // a long sleep there holds the game's frame: say so
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+    static int logged = 0;
+    if (ms > 40.0 && logged < 30)
+    {
+        ++logged;
+        LOG_WARN("Anti-Lag 2 Update held the game thread {:.1f} ms (enabled {}, max fps {}, generated per real {})", ms,
+                 enabled, max_fps, ReflexHooks::dlssgFrameCountToGenerate());
+    }
 
     // log_event("al2_sleep", "{}", Util::GetTimestamp() - pre_sleep);
 

@@ -1403,6 +1403,9 @@ class Config
     // With OpenFGMaxGenerated >= 3: OptiScaler presents and paces 4X and up itself (Streamline is told 2X), the
     // OpenFG pacer under Streamline's swapchain (framegen/openfg/OpenFG_Pacer.h); false = Streamline's own MFG pacing
     CustomOptional<bool> OpenFGOwnPacing { true };
+    // Anti-Lag 2's latency sleep (game thread, frame start) at OpenFG 4X and up: off by default there (test 15: the game
+    // thread stalled ~190 ms every few seconds at 4X with it on)
+    CustomOptional<bool> OpenFGAntiLagAt4X { false };
     CustomOptional<bool> FGUseMutexForSwapchain { true };
     CustomOptional<bool> FGMakeMVCopy { true };
     CustomOptional<bool> FGMakeDepthCopy { true };

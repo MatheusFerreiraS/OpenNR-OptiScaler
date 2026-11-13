@@ -55,11 +55,14 @@ struct PacerFrame
 {
     uint32_t set = 0;
     uint32_t count = 0;
+    uint32_t token = 0;
     ID3D12Resource* outputs[5] {};
 };
 
 bool PacerBeginFrame(ID3D12Device* device, const D3D12_RESOURCE_DESC& bb, uint32_t count, PacerFrame& frame);
 void PacerEndFrame(const PacerFrame& frame, uint32_t generated);
+// Right after the generation on the same list: marks the set done when the GPU gets there
+void PacerMarkGenerated(ID3D12GraphicsCommandList* list, const PacerFrame& frame);
 
 // True on the pacer's own present thread (LocalPresent leaves the 3X drop-instead-of-wait path to Streamline's presents)
 bool PacerPresenting();
