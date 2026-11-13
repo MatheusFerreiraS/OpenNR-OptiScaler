@@ -521,10 +521,44 @@ static HRESULT LocalPresent(IDXGISwapChain* pSwapChain, UINT SyncInterval, UINT 
         AmdPreSr::NgxPresentBefore(pSwapChain, pDevice);
 
     // swapchain present
+    const auto presentStart = std::chrono::steady_clock::now();
+
     if (pPresentParameters == nullptr)
         presentResult = pSwapChain->Present(SyncInterval, Flags);
     else
         presentResult = ((IDXGISwapChain1*) pSwapChain)->Present1(SyncInterval, Flags, pPresentParameters);
+
+    // OpenFG under the game's DLSS-FG at 3X and up: presents that block (the swapchain full, the display behind)
+    if (willPresent && State::Instance().activeFgNvngx == FGNvngxReplacement::OpenFG &&
+        State::Instance().dlssgDetectedInterpolationCount >= 2)
+    {
+        const double ms =
+            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - presentStart).count();
+        static int logged = 0;
+        static auto window = std::chrono::steady_clock::now();
+
+        if (std::chrono::steady_clock::now() - window > std::chrono::seconds(10))
+            logged = 0, window = std::chrono::steady_clock::now();
+
+        if (ms > 30.0 && logged++ < 20)
+        {
+            DXGI_SWAP_CHAIN_DESC d {};
+            pSwapChain->GetDesc(&d);
+            UINT latency = 0;
+            IDXGISwapChain2* sc2 = nullptr;
+
+            if (pSwapChain->QueryInterface(IID_PPV_ARGS(&sc2)) == S_OK)
+            {
+                sc2->GetMaximumFrameLatency(&latency);
+                sc2->Release();
+            }
+
+            LOG_WARN("OpenFG: present took {:.1f} ms (sync {}, flags {:X}; swapchain {} buffers, flags {:X}, swap effect {}, "
+                     "max latency {}, tid {})",
+                     ms, SyncInterval, Flags, d.BufferCount, d.Flags, (int) d.SwapEffect, latency,
+                     GetCurrentThreadId());
+        }
+    }
 
     if (willPresent)
         AmdPreSr::NgxPresentAfter(pSwapChain, presentResult);
