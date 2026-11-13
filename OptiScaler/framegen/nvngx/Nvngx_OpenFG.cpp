@@ -4,6 +4,8 @@
 #include <NVNGX_Parameter.h>
 #include <framegen/openfg/OpenFG_Bridge.h>
 #include <misc/DeferredRelease.h>
+#include <hooks/Streamline_Hooks.h>
+#include <hooks/Reflex_Hooks.h>
 
 // As Streamline's DLSS-FG hands them over (the other replacements read them the same way)
 constexpr auto BackbufferState = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
@@ -158,6 +160,46 @@ NVSDK_NGX_Result Nvngx_OpenFG::D3D12_GetFeatureRequirements(IDXGIAdapter* Adapte
     return NVSDK_NGX_Result_Success;
 }
 
+// What Evaluate got, logged for the first calls and whenever the multi frame shape changes: the parameter names and
+// the matrix / MV conventions of this path are not confirmed in a game yet
+static void LogEvaluate(const Nvngx_OpenFG_Handle* h, NVSDK_NGX_Parameter* p, bool hasIndex, bool hasCount,
+                        uint32_t index, uint32_t count, const OpenFG::FrameInputs& in, const float* ngxM,
+                        const SLConstantsSnapshot& sl, ID3D12Resource* backbuffer, ID3D12Resource* output)
+{
+    auto desc = [](ID3D12Resource* r)
+    {
+        if (!r)
+            return std::string("none");
+        auto d = r->GetDesc();
+        return std::format("{}x{} fmt {}", d.Width, d.Height, (int) d.Format);
+    };
+    float ngxScale[2] {};
+    p->Get("DLSSG.MvecScaleX", &ngxScale[0]);
+    p->Get("DLSSG.MvecScaleY", &ngxScale[1]);
+    int countMax = -1;
+    p->Get("DLSSG.MultiFrameCountMax", &countMax);
+    const auto& c = sl.constants;
+    LOG_INFO("OpenFG eval #{}: index {}{} count {}{} (max param {}, game set {}), backbuffer {}, output {}, depth {}, "
+             "mv {}, hudless {}, ui {}, render {}x{}, mvScale ngx ({}, {}) sl ({}, {}) used ({}, {}), inverted {}, "
+             "reset {}",
+             h->evals, index, hasIndex ? "" : "?", count, hasCount ? "" : "?", countMax,
+             State::Instance().dlssgLastSetFrames, desc(backbuffer), desc(output), desc(in.depth),
+             desc(in.motionVectors), desc(in.hudless), desc(in.ui), in.renderWidth, in.renderHeight, ngxScale[0],
+             ngxScale[1], c.mvecScale.x, c.mvecScale.y, in.mvScale[0], in.mvScale[1], in.invertedDepth, in.reset);
+    auto row = [](const float* m)
+    {
+        if (!m)
+            return std::string("none");
+        return std::format("[{:.4g} {:.4g} {:.4g} {:.4g} | {:.4g} {:.4g} {:.4g} {:.4g} | {:.4g} {:.4g} {:.4g} {:.4g} | "
+                           "{:.4g} {:.4g} {:.4g} {:.4g}]",
+                           m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8], m[9], m[10], m[11], m[12], m[13],
+                           m[14], m[15]);
+    };
+    LOG_INFO("OpenFG eval #{}: ClipToPrevClip ngx {} | sl (frame {}) {}", h->evals, row(ngxM), sl.frameIndex,
+             sl.frameIndex != UINT32_MAX ? row(reinterpret_cast<const float*>(&c.clipToPrevClip))
+                                         : std::string("none"));
+}
+
 NVSDK_NGX_Result Nvngx_OpenFG::D3D12_EvaluateFeature(ID3D12GraphicsCommandList* InCmdList,
                                                      const NVSDK_NGX_Handle* InFeatureHandle,
                                                      NVSDK_NGX_Parameter* InParameters,
@@ -168,13 +210,6 @@ NVSDK_NGX_Result Nvngx_OpenFG::D3D12_EvaluateFeature(ID3D12GraphicsCommandList* 
     if (!h || !InParameters || !InCmdList)
         return NVSDK_NGX_Result_FAIL_InvalidParameter;
 
-    uint32_t index = 1;
-    uint32_t count = 1;
-    InParameters->Get("DLSSG.MultiFrameIndex", &index);
-    InParameters->Get("DLSSG.MultiFrameCount", &count);
-    count = std::clamp<uint32_t>(count, 1, OpenFG::MaxGenerated);
-    index = std::clamp<uint32_t>(index, 1, count);
-
     ID3D12Resource* backbuffer = nullptr;
     ID3D12Resource* output = nullptr;
     InParameters->Get("DLSSG.Backbuffer", &backbuffer);
@@ -182,6 +217,38 @@ NVSDK_NGX_Result Nvngx_OpenFG::D3D12_EvaluateFeature(ID3D12GraphicsCommandList* 
 
     if (!backbuffer || !output)
         return NVSDK_NGX_Result_FAIL_InvalidParameter;
+
+    // k of N. Without the index, calls on the same backbuffer are the next frames of the same real one; without the
+    // count, the multiplier the game set
+    uint32_t index = 1;
+    uint32_t count = 1;
+    const bool hasIndex = InParameters->Get("DLSSG.MultiFrameIndex", &index) == NVSDK_NGX_Result_Success;
+    const bool hasCount = InParameters->Get("DLSSG.MultiFrameCount", &count) == NVSDK_NGX_Result_Success;
+
+    // Streamline set N > 1 but the call says 1 of 1: the calls of one real frame are told apart by order, a new
+    // backbuffer starting the next real frame
+    const uint32_t gameN = (uint32_t) std::clamp(State::Instance().dlssgLastSetFrames, 1, (int) OpenFG::MaxGenerated);
+    const bool shapeMissing = !hasIndex || !hasCount || (count < gameN && index == 1);
+
+    if (shapeMissing && !h->warnedShape && gameN > 1)
+    {
+        h->warnedShape = true;
+        LOG_WARN("OpenFG: Streamline asks {} generated frames but Evaluate says index {}{} of {}{}; counting the calls",
+                 gameN, index, hasIndex ? "" : " (none)", count, hasCount ? "" : " (none)");
+    }
+
+    if (shapeMissing)
+    {
+        const bool next = backbuffer == h->lastBackbuffer && h->lastIndex < gameN;
+        index = next ? h->lastIndex + 1 : 1;
+        count = std::max(count, gameN);
+    }
+
+    count = std::clamp<uint32_t>(std::max(count, index), 1, OpenFG::MaxGenerated);
+    index = std::clamp<uint32_t>(index, 1, count);
+    h->lastBackbuffer = backbuffer;
+    h->lastIndex = index;
+    ++h->evals;
 
     // First call of a real frame: inputs, then every generated frame of it
     if (index == 1)
@@ -196,15 +263,6 @@ NVSDK_NGX_Result Nvngx_OpenFG::D3D12_EvaluateFeature(ID3D12GraphicsCommandList* 
         in.depthState = in.motionVectorsState = in.hudlessState = in.uiState = InputState;
         InParameters->Get("DLSSG.DepthSubrectWidth", &in.renderWidth);
         InParameters->Get("DLSSG.DepthSubrectHeight", &in.renderHeight);
-        InParameters->Get("DLSSG.MvecScaleX", &in.mvScale[0]);
-        InParameters->Get("DLSSG.MvecScaleY", &in.mvScale[1]);
-
-        void* clipToPrevClip = nullptr;
-        void* prevClipToClip = nullptr;
-        InParameters->Get("DLSSG.ClipToPrevClip", &clipToPrevClip);
-        InParameters->Get("DLSSG.PrevClipToClip", &prevClipToClip);
-        in.clipToPrevClip = (const float*) clipToPrevClip;
-        in.prevClipToClip = (const float*) prevClipToClip;
 
         uint32_t depthInverted = 0;
         uint32_t reset = 0;
@@ -212,6 +270,40 @@ NVSDK_NGX_Result Nvngx_OpenFG::D3D12_EvaluateFeature(ID3D12GraphicsCommandList* 
         InParameters->Get("DLSSG.Reset", &reset);
         in.invertedDepth = depthInverted != 0;
         in.reset = reset != 0 && !Config::Instance()->FGSkipReset.value_or_default();
+
+        // Camera matrices and MV scale from the game's Streamline constants, as the FSR FG path takes them (it showed
+        // a good image in Cyberpunk); the NGX parameters only when the game sets no constants
+        void* ngxClipToPrevClip = nullptr;
+        void* ngxPrevClipToClip = nullptr;
+        InParameters->Get("DLSSG.ClipToPrevClip", &ngxClipToPrevClip);
+        InParameters->Get("DLSSG.PrevClipToClip", &ngxPrevClipToClip);
+        const auto sl = StreamlineHooks::getSLConstantsSnapshot();
+
+        if (sl.frameIndex != UINT32_MAX)
+        {
+            memcpy(h->clipToPrevClip, &sl.constants.clipToPrevClip, sizeof(h->clipToPrevClip));
+            memcpy(h->prevClipToClip, &sl.constants.prevClipToClip, sizeof(h->prevClipToClip));
+            in.clipToPrevClip = h->clipToPrevClip;
+            in.prevClipToClip = h->prevClipToClip;
+            in.mvScale[0] = sl.constants.mvecScale.x;
+            in.mvScale[1] = sl.constants.mvecScale.y;
+            in.invertedDepth = sl.constants.depthInverted == sl::Boolean::eTrue;
+        }
+        else
+        {
+            in.clipToPrevClip = (const float*) ngxClipToPrevClip;
+            in.prevClipToClip = (const float*) ngxPrevClipToClip;
+            InParameters->Get("DLSSG.MvecScaleX", &in.mvScale[0]);
+            InParameters->Get("DLSSG.MvecScaleY", &in.mvScale[1]);
+        }
+
+        const uint32_t shape = count | (hasIndex ? 16u : 0u) | (hasCount ? 32u : 0u);
+        if (h->evals <= 3 || shape != h->loggedShape || h->evals % 3000 == 0)
+        {
+            h->loggedShape = shape;
+            LogEvaluate(h, InParameters, hasIndex, hasCount, index, count, in, (const float*) ngxClipToPrevClip, sl,
+                        backbuffer, output);
+        }
 
         const auto bbDesc = backbuffer->GetDesc();
         const uint32_t slot = h->realFrames++; // the bridge wraps it to its slots
@@ -248,6 +340,10 @@ NVSDK_NGX_Result Nvngx_OpenFG::D3D12_EvaluateFeature(ID3D12GraphicsCommandList* 
     if (index > h->count)
         Copy(InCmdList, output, OutputState, backbuffer, BackbufferState);
 
+    // the FPS overlay's real / shown split and Reflex's pacing, with the count actually made
+    State::Instance().dlssgDetectedInterpolationCount = (int) count;
+    ReflexHooks::setDlssgFrameCount((uint8_t) count);
+
     return NVSDK_NGX_Result_Success;
 }
 
@@ -258,6 +354,7 @@ static NVSDK_NGX_Result GetCurrentSettingsCallback(Nvngx_OpenFG_Handle* InHandle
 
     InParameters->Set("DLSSG.MustCallEval", 1);
     InParameters->Set("DLSSG.BurstCaptureRunning", 0);
+    InParameters->Set("DLSSG.MultiFrameCountMax", (int) OpenFG::MaxGenerated);
 
     return NVSDK_NGX_Result_Success;
 }

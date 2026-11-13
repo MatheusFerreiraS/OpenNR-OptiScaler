@@ -16,6 +16,13 @@ struct Nvngx_OpenFG_Handle
     uint64_t extraWidth = 0;
     uint32_t extraHeight = 0;
     DXGI_FORMAT extraFormat = DXGI_FORMAT_UNKNOWN;
+    ID3D12Resource* lastBackbuffer = nullptr; // index without DLSSG.MultiFrameIndex
+    uint32_t lastIndex = 0;
+    uint32_t evals = 0;
+    uint32_t loggedShape = 0;
+    bool warnedShape = false;
+    float clipToPrevClip[16] {}; // the game's Streamline constants of this real frame
+    float prevClipToClip[16] {};
 };
 
 class Nvngx_OpenFG : public IFGNvngx

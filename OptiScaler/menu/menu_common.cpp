@@ -2879,6 +2879,9 @@ void MenuCommon::RenderPerformanceOverlay(RenderMenuContext& ctx)
             uint32_t interpolatedFrameCount = 0;
             if (fg != nullptr && fg->IsActive() && !fg->IsPaused())
                 interpolatedFrameCount = fg->GetInterpolatedFrameCount();
+            // OpenFG as the game's DLSS-FG provider: Streamline presents every frame, the multiplier is the one it asked
+            else if (activeNvngxFg == FGNvngxReplacement::OpenFG && fakeFramesCount > 0)
+                interpolatedFrameCount = (uint32_t) fakeFramesCount;
 
             if (interpolatedFrameCount)
             {

@@ -8,6 +8,7 @@
 
 #include <atomic>
 #include <filesystem>
+#include <fstream>
 #include <format>
 #include <mutex>
 #include <thread>
@@ -25,6 +26,7 @@ using PFN_Inputs = OfgResult (*)(OfgContext*, void*, uint32_t, const OfgFrameInp
 using PFN_Generate = OfgResult (*)(OfgContext*, void*, uint32_t, const OfgGenerateDesc*, uint32_t*);
 using PFN_Info = OfgResult (*)(OfgContext*, OfgInfo*);
 using PFN_Error = const char* (*) (OfgContext*);
+using PFN_Download = OfgResult (*)(OfgContext*, const char*, void*, uint64_t*);
 
 enum class Phase
 {
@@ -43,6 +45,7 @@ PFN_Inputs s_inputs = nullptr;
 PFN_Generate s_generate = nullptr;
 PFN_Info s_info = nullptr;
 PFN_Error s_error = nullptr;
+PFN_Download s_download = nullptr; // validation export of the runtime, for the dump below
 
 OfgContext* s_ctx = nullptr;
 Phase s_phase = Phase::Idle;
@@ -102,6 +105,7 @@ bool Load()
     s_generate = reinterpret_cast<PFN_Generate>(GetProcAddress(s_module, "OfgRecordGenerate"));
     s_info = reinterpret_cast<PFN_Info>(GetProcAddress(s_module, "OfgGetInfo"));
     s_error = reinterpret_cast<PFN_Error>(GetProcAddress(s_module, "OfgGetLastError"));
+    s_download = reinterpret_cast<PFN_Download>(GetProcAddress(s_module, "OfgDebugDownload"));
 
     if (!abi || abi() != OFG_ABI_VERSION || !s_create || !s_destroy || !s_inputs || !s_generate || !s_info || !s_error)
     {
@@ -311,6 +315,43 @@ bool RecordInputs(ID3D12Device* device, ID3D12GraphicsCommandList* list, uint32_
     return false;
 }
 
+// Diagnostics: with a folder "openfg-dump" beside OptiScaler, the runtime's copies of the inputs and a few chain
+// buffers of one frame (~300 frames in) go there as raw files (OpenFG/tools/fg_dump.py reads them). They come from the
+// last frame the GPU finished. Caller holds s_mutex.
+void DumpOnce()
+{
+    static uint32_t frames = 0;
+    static bool done = false;
+
+    if (done || !s_download || ++frames < 300)
+        return;
+
+    done = true;
+    std::error_code ec;
+    const auto dir = Util::DllPath().parent_path() / L"openfg-dump";
+
+    if (!std::filesystem::is_directory(dir, ec))
+        return;
+
+    std::vector<char> buf(256u << 20);
+    std::string written;
+
+    for (const char* name : { "in_depth", "in_mv", "in_ui", "bb_raw", "M", "c.0e", "c.11", "c.15", "r_20", "p2c", "r_16",
+                              "r_17", "c.07", "k25", "r_1f" })
+    {
+        uint64_t size = buf.size();
+
+        if (s_download(s_ctx, name, buf.data(), &size) != OFG_OK)
+            continue;
+
+        std::ofstream(dir / (std::string(name) + ".bin"), std::ios::binary).write(buf.data(), (std::streamsize) size);
+        written += std::string(" ") + name;
+    }
+
+    std::ofstream(dir / "meta.txt") << std::format("{} {} {} {}\n", s_width, s_height, (int) s_format, s_preset);
+    LOG_INFO("OpenFG: dump in {}:{}", wstring_to_string(dir.wstring()), written);
+}
+
 bool Generate(ID3D12GraphicsCommandList* list, uint32_t slot, ID3D12Resource* backbuffer,
               D3D12_RESOURCE_STATES backbufferState, ID3D12Resource* const* outputs,
               const D3D12_RESOURCE_STATES* outputStates, uint32_t count)
@@ -339,6 +380,7 @@ bool Generate(ID3D12GraphicsCommandList* list, uint32_t slot, ID3D12Resource* ba
     {
         s_lastCount = d.count;
         OfgInfo info { sizeof(info) };
+        DumpOnce();
 
         if (s_info(s_ctx, &info) == OFG_OK && info.gpu_ms_real > 0.0f)
         {
