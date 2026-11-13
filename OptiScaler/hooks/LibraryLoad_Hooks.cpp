@@ -379,7 +379,7 @@ HMODULE LibraryLoadHooks::LoadLibraryCheckW(std::wstring libName, LPCWSTR lpLibF
         {
             if (DxgiProxy::Module() != nullptr)
             {
-                LOG_INFO("Calling CreateDxgiFactory methods for overlay!");
+                LOG_INFO("Calling CreateDxgiFactory methods for overlay {}!", dllName);
                 IDXGIFactory* factory = nullptr;
                 IDXGIFactory1* factory1 = nullptr;
                 IDXGIFactory2* factory2 = nullptr;
