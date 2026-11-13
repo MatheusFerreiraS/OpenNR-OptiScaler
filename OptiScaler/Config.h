@@ -1394,6 +1394,9 @@ class Config
     // OptiFG
     // Unset (auto) follows the game's DLSSG state when FG Input is DLSSG, use IsFGEnabled() to read
     CustomOptional<bool, SoftDefault> FGEnabled { false };
+    // FGOutput=OpenFG on the FSR FG swapchain (inputs other than the game's DLSS-FG): its own on/off, on by default
+    CustomOptional<bool> OpenFGEnabled { true };
+    CustomOptional<int> OpenFGPreset { 0 }; // OfgPreset: 0 = C (FG Lite), 1 = A
     CustomOptional<bool> FGUseMutexForSwapchain { true };
     CustomOptional<bool> FGMakeMVCopy { true };
     CustomOptional<bool> FGMakeDepthCopy { true };

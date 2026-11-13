@@ -11,6 +11,7 @@
 #include "Nvngx_Arturs.h"
 #include "Nvngx_FFX.h"
 #include "Nvngx_Combo.h"
+#include "Nvngx_OpenFG.h"
 #include <imgui/ImGuiNotify.hpp>
 #include <nvsdk_ngx_vk.h>
 
@@ -37,6 +38,10 @@ IFGNvngx* Nvngx_FG::getProvider()
 
     case FGNvngxReplacement::Combo:
         _provider = std::make_unique<Nvngx_Combo>();
+        break;
+
+    case FGNvngxReplacement::OpenFG:
+        _provider = std::make_unique<Nvngx_OpenFG>();
         break;
 
     case FGNvngxReplacement::None:

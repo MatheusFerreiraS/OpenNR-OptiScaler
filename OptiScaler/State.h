@@ -85,6 +85,7 @@ enum class FGNvngxReplacement : uint32_t
     Arturs,
     FFX,
     Combo,
+    OpenFG, // OpenFgRuntime.dll as the DLSS-FG provider under Streamline's pacing (MFG)
 };
 
 enum class WorkingMode : uint32_t
@@ -213,7 +214,8 @@ class State
     FGInput activeFgInput = FGInput::NoFG;
     bool externalFrameGeneration = false; // startup-only: do not switch hook ownership live
     FGOutput activeFgOutput = FGOutput::NoFG;
-    bool openFgActive = false; // FGOutput=OpenFG: activeFgOutput is FSRFG, OpenFG generates in its callback
+    // OpenFG generates: in the FSR FG callback (activeFgOutput FSRFG) or as the DLSS-FG provider (activeFgNvngx OpenFG)
+    bool openFgActive = false;
     // This should be set to a non-None value only if all other requirements are met and nvngx can be used
     FGNvngxReplacement activeFgNvngx = FGNvngxReplacement::None;
 

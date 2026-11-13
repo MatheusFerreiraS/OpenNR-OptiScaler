@@ -537,6 +537,9 @@ bool NeuralHubFgFilesInstalled()
 bool NeuralHubFgInstalled() { return NeuralHubFgFilesInstalled() && HostD3d12Supported(); }
 bool NeuralHubFgServed()
 {
+    // OpenFG is the DLSS-FG provider (or the FG) this session
+    if (State::Instance().openFgActive)
+        return false;
     return (State::Instance().NeuralHubArmOk && State::Instance().NVNGX_DLSSG_Path.has_value() && !HostKeptOnHip()) ||
            NeuralHubFgInstalled();
 }

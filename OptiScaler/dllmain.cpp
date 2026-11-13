@@ -31,6 +31,7 @@
 #include "inputs/FG/FSR3_Dx12_FG.h"
 #include "inputs/FG/XeFG_Inputs_Dx12.h"
 
+#include <framegen/openfg/OpenFG_Bridge.h>
 #include <dlssnr/amd/AmdBridge.h>
 #include <hooks/Amdxc64_Hooks.h>
 #include <hooks/Dxgi_Hooks.h>
@@ -1919,11 +1920,18 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReserv
         State::Instance().activeFgInput = Config::Instance()->FGInput.value_or_default();
         State::Instance().activeFgOutput = Config::Instance()->FGOutput.value_or_default();
 
-        // OpenFG rides on the FSR FG output (the FFX swapchain), only the generation is its own
-        if (State::Instance().activeFgOutput == FGOutput::OpenFG)
+        // OpenFG: on the game's DLSS-FG it serves Streamline's DLSS-FG calls as the NGX provider (the game's own
+        // switch and multiplier, Streamline's pacing, MFG), anywhere else it rides on the FSR FG swapchain (2X)
+        const bool openFgOutput = State::Instance().activeFgOutput == FGOutput::OpenFG;
+
+        if (openFgOutput && OpenFG::OnGameDlssg(State::Instance().activeFgInput))
+        {
+            State::Instance().activeFgInput = FGInput::NvngxFG;
+            State::Instance().activeFgOutput = FGOutput::NoFG;
+        }
+        else if (openFgOutput)
         {
             State::Instance().activeFgOutput = FGOutput::FSRFG;
-            State::Instance().openFgActive = true;
         }
 
         State::Instance().activeFgNvngx = Config::Instance()->FGNvngxReplacement.value_or_default();
@@ -1958,6 +1966,12 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReserv
             neuralHubFgReplacement = State::Instance().activeFgNvngx;
             State::Instance().activeFgNvngx = FGNvngxReplacement::None;
         }
+
+        if (openFgOutput && State::Instance().activeFgInput == FGInput::NvngxFG)
+            State::Instance().activeFgNvngx = FGNvngxReplacement::OpenFG;
+
+        State::Instance().openFgActive = (openFgOutput && State::Instance().activeFgOutput == FGOutput::FSRFG) ||
+                                         State::Instance().activeFgNvngx == FGNvngxReplacement::OpenFG;
 
         if (State::Instance().activeFgInput == FGInput::NvngxFG)
             State::Instance().activeFgOutput = FGOutput::NoFG;

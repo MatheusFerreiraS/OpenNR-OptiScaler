@@ -2136,7 +2136,12 @@ void MenuCommon::HandleMenuShortcuts(RenderMenuContext& ctx)
                      (state.FGSwapchainExists() || state.activeFgInput == FGInput::NvngxFG ||
                       ChildWindowFinalImageFG(state, config)))
             {
-                if (fgHotkeyLeftDefault)
+                if (state.openFgActive && state.activeFgOutput == FGOutput::FSRFG)
+                {
+                    config->OpenFGEnabled = !config->OpenFGEnabled.value_or_default();
+                    LOG_DEBUG("FG toggle key pressed, setting OpenFGEnabled to {}", config->OpenFGEnabled.value());
+                }
+                else if (fgHotkeyLeftDefault)
                 {
                     // Second press goes back to following the game
                     fgHotkeyLeftDefault = false;
@@ -2835,6 +2840,10 @@ void MenuCommon::RenderPerformanceOverlay(RenderMenuContext& ctx)
             else if (activeNvngxFg == FGNvngxReplacement::Combo)
             {
                 fgText = formatFg("Combo", Nvngx_FG::getMaxFakeFramesCount());
+            }
+            else if (activeNvngxFg == FGNvngxReplacement::OpenFG)
+            {
+                fgText = formatFg("OpenFG", Nvngx_FG::getMaxFakeFramesCount());
             }
             else if (state.GameDlssgBlocksOwnFG())
             {
@@ -6323,7 +6332,7 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
         { FGOutput::DLSSG, "DLSSG", "DLSSG output\nCan be used in conjuction with Nukem's for example" },
         { FGOutput::XeFG, "XeFG", "XeFG - heaviest, but best universal FG\n\nXeFG 3 overall deals best with HUD\n\nEnable UI Composition if HUD ghosting" },
         { FGOutput::Reprojection, "Reprojection (WIP)", "Reprojects the game image using new mouse data\nKinda like Reflex 2, perceived latency improvement\n\n- REQUIRES DLSSG VIA STREAMLINE AS INPUT\n- Only works with first person perspective games\n- Only mouse, no controller\n- If possible, disable any mouse/camera smoothing in the game\n" },
-        { FGOutput::OpenFG, "OpenFG (experimental)", "OpenFG: our DLSS-FG reimplementation (FG Lite network), RX 9000 only\n\nRuns on the FSR FG swapchain and pacing, the frames come from OpenFgRuntime.dll\nNeeds nvngx_dlssg.dll in the game's folder (the weights come from it)\n2X; 1280x720 to 2048x1440, SDR only for now" },
+        { FGOutput::OpenFG, "OpenFG (experimental)", "OpenFG: our DLSS-FG reimplementation, RX 9000 only\nNeeds nvngx_dlssg.dll in the game's folder (the weights come from it)\n\nFG Input DLSSG: runs as the game's DLSS Frame Generation, the game's own\nswitch and multiplier (up to 6X), Streamline paces\nOther inputs: on the FSR FG swapchain and pacing, 2X, OpenFG switch below" },
     };
 
     // clang-format on
@@ -6440,6 +6449,8 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
                                                       "FFX used for the middle fake frame, Enabler for the rest\n\n"
                                                       "2x - FFX\n3x - Enabler\n4x - FFX + Enabler\n5x - Enabler\n6x - FFX + Enabler\n\n"
                                                       "Due to pacing, only odd number of fake frames are able to use FFX"},
+        { FGNvngxReplacement::OpenFG, "OpenFG", "OpenFG, our DLSS-FG reimplementation (RX 9000)\n\n"
+                                                "Uses the SL swapchain, MFG up to 6X\nNeeds OpenFgRuntime.dll and nvngx_dlssg.dll"},
     };
 
     // clang-format on
@@ -6483,6 +6494,9 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
     nvngxOptions[fgNvngxComboIndex].set_disabled(
         !FfxApiProxy::IsFGReady(false) || !state.artursFgFileAvailable,
         "Missing amd_fidelityfx_framegeneration_dx12.dll\nor missing dlss-enabler-headless.dll");
+
+    auto constexpr fgNvngxOpenFgIndex = (uint32_t) FGNvngxReplacement::OpenFG;
+    nvngxOptions[fgNvngxOpenFgIndex].set_disabled(state.swapchainApi == API::Vulkan, "Unsupported API");
 
     // TODO: Automatically switch to any other option
 
@@ -6554,13 +6568,30 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
             state.activeFgInput == FGInput::NoFG)
             configFgOutput = FGOutput::NoFG;
 
-        // OpenFG runs as the FSR FG output
-        const bool configOpenFg = configFgOutput == FGOutput::OpenFG;
-        if (configOpenFg)
-            configFgOutput = FGOutput::FSRFG;
+        // OpenFG runs as the game's DLSS-FG provider (NvngxFG input) or on the FSR FG output, as DllMain sets it
+        auto configFgInput = config->FGInput.value_or_default();
+        bool configNvngxChanged = nvngxFgChanged;
+        bool configOpenFg = (replaceFgOutputWithNvngx || showNvngxFgDowndown) &&
+                            config->FGNvngxReplacement.value_or_default() == FGNvngxReplacement::OpenFG;
+
+        if (configFgOutput == FGOutput::OpenFG)
+        {
+            configOpenFg = true;
+
+            if (OpenFG::OnGameDlssg(configFgInput))
+            {
+                configFgInput = FGInput::NvngxFG;
+                configFgOutput = FGOutput::NoFG;
+                configNvngxChanged = state.activeFgNvngx != FGNvngxReplacement::OpenFG;
+            }
+            else
+            {
+                configFgOutput = FGOutput::FSRFG;
+            }
+        }
 
         state.fgSettingsChanged = state.activeFgOutput != configFgOutput || state.openFgActive != configOpenFg ||
-                                  state.activeFgInput != config->FGInput.value_or_default() || nvngxFgChanged;
+                                  state.activeFgInput != configFgInput || configNvngxChanged;
 
         if (state.fgSettingsChanged)
         {
@@ -6571,12 +6602,46 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
 
         if (state.openFgActive)
         {
+            if (state.activeFgOutput == FGOutput::FSRFG)
+            {
+                bool openFgOn = config->OpenFGEnabled.value_or_default();
+
+                if (ImGui::Checkbox("OpenFG", &openFgOn))
+                {
+                    config->OpenFGEnabled = openFgOn;
+
+                    if (openFgOn)
+                        state.fgChanged = true;
+                }
+
+                ShowTooltip("Generates a frame between real ones (2X) on the FSR FG swapchain\n"
+                            "With FG Input DLSSG, OpenFG follows the game's DLSS Frame Generation instead");
+            }
+            else
+            {
+                ImGui::Text("OpenFG: follows the game's DLSS Frame Generation (on/off and multiplier)");
+            }
+
+            static std::vector<MenuOption<int>> presetOptions;
+            presetOptions = { { 0, "Lite (C)", "FG Lite network, the cheapest" },
+                              { 1, "Full (A)", "Second network on top, better quality, about 4x the cost per generated frame" } };
+
+            if (!config->OpenFGPreset.has_value())
+                config->OpenFGPreset = config->OpenFGPreset.value_or_default();
+
+            ImGui::PushItemWidth(150.0f * menuResScale);
+            PopulateCombo("Quality", config->OpenFGPreset, presetOptions);
+            ImGui::PopItemWidth();
+            ShowTooltip("Changing it rebuilds OpenFG (a few seconds the first time)");
+
             ImGui::Text("OpenFG: %s", OpenFG::Status().c_str());
             float realMs = 0.0f, generatedMs = 0.0f;
-            OpenFG::Timings(realMs, generatedMs);
+            uint32_t count = 0;
+            OpenFG::Timings(realMs, generatedMs, count);
 
             if (realMs > 0.0f)
-                ImGui::Text("OpenFG GPU: %.2f ms per real frame + %.2f ms per generated", realMs, generatedMs);
+                ImGui::Text("OpenFG GPU: %.2f ms per real frame + %.2f ms per generated (%uX)", realMs, generatedMs,
+                            count + 1);
         }
 
         // XeFG input to XeFG output: the game's own XeFG, like Override DLSSG Ratio
@@ -7036,7 +7101,9 @@ void MenuCommon::RenderFrameGenerationRuntimeSettings(RenderMenuContext& ctx)
                 ShowTooltip("List of FGs reported by FFX SDK");
             }
 
-            RenderFGModeSlider(ctx, "Frame Gen##fsrfg", 1, nullptr);
+            // OpenFG has its own switch beside FG Output
+            if (!state.openFgActive)
+                RenderFGModeSlider(ctx, "Frame Gen##fsrfg", 1, nullptr);
 
             bool fgAsync = config->FGAsync.value_or_default();
             if (ImGui::Checkbox("Allow Async", &fgAsync))

@@ -159,6 +159,10 @@ bool Config::Reload(std::filesystem::path iniPath)
         // Frame Generation
         {
             FGEnabled.set_from_config(readBool("FrameGen", "Enabled"));
+            OpenFGEnabled.set_from_config(readBool("FrameGen", "OpenFGEnabled"));
+
+            if (auto preset = readString("FrameGen", "OpenFGPreset", true); preset == "a" || preset == "c")
+                OpenFGPreset.set_from_config(*preset == "a" ? 1 : 0);
             ExternalFrameGeneration.set_from_config(readBool("FrameGen", "External"));
             FGDebugView.set_from_config(readBool("FrameGen", "DebugView"));
 
@@ -181,6 +185,8 @@ bool Config::Reload(std::filesystem::path iniPath)
                     FGNvngxReplacement.set_from_config(FGNvngxReplacement::FFX);
                 else if (lstrcmpiA(FGNvngxReplacementString.value().c_str(), "combo") == 0)
                     FGNvngxReplacement.set_from_config(FGNvngxReplacement::Combo);
+                else if (lstrcmpiA(FGNvngxReplacementString.value().c_str(), "openfg") == 0)
+                    FGNvngxReplacement.set_from_config(FGNvngxReplacement::OpenFG);
             }
 
             if (auto forceXell = readBool("fakenvapi", "ForceXeLL"); forceXell.has_value() && forceXell.value())
@@ -1383,6 +1389,11 @@ bool Config::SaveIni()
     // Frame Generation
     {
         ini.SetValue("FrameGen", "Enabled", GetBoolValue(Instance()->FGEnabled.value_for_config()).c_str());
+        ini.SetValue("FrameGen", "OpenFGEnabled", GetBoolValue(Instance()->OpenFGEnabled.value_for_config()).c_str());
+        if (auto preset = Instance()->OpenFGPreset.value_for_config(); preset.has_value())
+            ini.SetValue("FrameGen", "OpenFGPreset", *preset == 1 ? "A" : "C");
+        else
+            ini.SetValue("FrameGen", "OpenFGPreset", "auto");
         ini.SetValue("FrameGen", "External",
                      GetBoolValue(Instance()->ExternalFrameGeneration.value_for_config()).c_str());
         ini.SetValue("FrameGen", "DebugView", GetBoolValue(Instance()->FGDebugView.value_for_config()).c_str());
@@ -1409,6 +1420,8 @@ bool Config::SaveIni()
                 FGNvngxReplacementString = "FFX";
             else if (FGNvngxReplacementHeld.value() == FGNvngxReplacement::Combo)
                 FGNvngxReplacementString = "Combo";
+            else if (FGNvngxReplacementHeld.value() == FGNvngxReplacement::OpenFG)
+                FGNvngxReplacementString = "OpenFG";
         }
         ini.SetValue("FrameGen", "FGNvngxReplacement", FGNvngxReplacementString.c_str());
 
@@ -2716,6 +2729,10 @@ bool Config::IsFGEnabled() const
     // Force DMFG overrides the FG mode
     if (FGDLSSGForceDMFG.value_or_default() && State::Instance().activeFgOutput == FGOutput::DLSSG)
         return true;
+
+    // OpenFG on the FSR FG swapchain has its own switch; on the game's DLSS-FG the game's own switch rules
+    if (State::Instance().openFgActive && State::Instance().activeFgOutput == FGOutput::FSRFG)
+        return OpenFGEnabled.value_or_default();
 
     if (FGFollowsGame())
         return State::Instance().dlssgInputGameEnabled;

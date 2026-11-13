@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT
- * OpenFG runtime: frame generation (DLSS-FG reimplementation, preset C / FG Lite) recorded into the host's D3D12
- * command lists. RX 9000 (RDNA4) only for now. docs/FASE8-RUNTIME.md.
+ * OpenFG runtime: frame generation (DLSS-FG reimplementation, preset C / FG Lite or preset A) recorded into the host's
+ * D3D12 command lists. RX 9000 (RDNA4) only for now. docs/FASE8-RUNTIME.md, docs/FASE9-*.md.
  *
  * Per real frame, two recordings with the same slot (0..OFG_SLOTS-1, e.g. frame id % 4):
  *   1. OfgRecordFrameInputs: depth, motion vectors, HUD-less and UI are copied into the slot (on a list that runs
@@ -24,9 +24,9 @@ extern "C" {
 #define OFG_API __declspec(dllimport)
 #endif
 
-#define OFG_ABI_VERSION 1u
+#define OFG_ABI_VERSION 2u
 #define OFG_SLOTS 4u
-#define OFG_MAX_GENERATED 4u
+#define OFG_MAX_GENERATED 5u   /* up to 6X */
 
 typedef enum OfgResult {
     OFG_OK = 0,
@@ -34,6 +34,11 @@ typedef enum OfgResult {
     OFG_UNSUPPORTED = 2,  /* size, format or GPU not supported */
     OFG_BAD_ARGS = 3
 } OfgResult;
+
+typedef enum OfgPreset {
+    OFG_PRESET_C = 0,     /* FG Lite: DL1Net only (default, cheapest) */
+    OFG_PRESET_A = 1      /* DL1Net + DL2Net, better quality, ~4x the cost per generated frame */
+} OfgPreset;
 
 typedef struct OfgContext OfgContext;
 
@@ -48,11 +53,13 @@ typedef struct OfgCreateInfo {
     uint32_t size;               /* sizeof(OfgCreateInfo) */
     void* device;                /* ID3D12Device* of the host */
     uint32_t width, height;      /* backbuffer / generated frame size */
-    uint32_t format;             /* DXGI_FORMAT of backbuffer and outputs */
+    uint32_t format;             /* DXGI_FORMAT of backbuffer and outputs: RGBA8 / BGRA8 (SDR), RGB10A2 (SDR or HDR10
+                                    PQ, kept as given), RGBA16F (scRGB, linear: worked on in PQ inside) */
     const wchar_t* dlssg_dll;    /* nvngx_dlssg.dll the weights are read from */
     const wchar_t* shader_dir;   /* folder of the .spv files; null: "openfg" beside OpenFgRuntime.dll */
     const wchar_t* cache_dir;    /* pipeline cache; null: %LOCALAPPDATA%\OpenFG */
     OfgLogFn log;                /* optional */
+    uint32_t preset;             /* OfgPreset */
 } OfgCreateInfo;
 
 typedef struct OfgFrameInputs {
@@ -73,7 +80,7 @@ typedef struct OfgGenerateDesc {
     uint32_t size;               /* sizeof(OfgGenerateDesc) */
     OfgTexture backbuffer;       /* the real frame with UI, `format` */
     OfgTexture outputs[OFG_MAX_GENERATED];
-    uint32_t count;              /* generated frames: output k at t = (k + 1) / (count + 1) */
+    uint32_t count;              /* generated frames (1..OFG_MAX_GENERATED): output k at t = (k + 1) / (count + 1) */
 } OfgGenerateDesc;
 
 typedef struct OfgInfo {
@@ -83,6 +90,8 @@ typedef struct OfgInfo {
     float gpu_ms_real;           /* last measured GPU time of the real-frame part (incl. copies) */
     float gpu_ms_generated;      /* ... per generated frame */
     char gpu_name[64];
+    uint32_t preset;             /* OfgPreset in use */
+    uint32_t last_count;         /* generated frames of the last OfgRecordGenerate */
 } OfgInfo;
 
 OFG_API uint32_t OfgGetAbiVersion(void);

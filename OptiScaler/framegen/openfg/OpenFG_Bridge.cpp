@@ -50,8 +50,13 @@ std::string s_reason;
 ID3D12Device* s_device = nullptr;
 uint32_t s_width = 0, s_height = 0;
 DXGI_FORMAT s_format = DXGI_FORMAT_UNKNOWN;
+uint32_t s_preset = OFG_PRESET_C;
 bool s_slotReady[OFG_SLOTS] {};
-uint64_t s_generated = 0;
+
+// A/B timing: means of the runtime's GPU timestamps over ~300 real frames
+uint32_t s_timedFrames = 0;
+double s_sumReal = 0.0, s_sumGenerated = 0.0;
+uint32_t s_lastCount = 0;
 std::atomic<uint64_t> s_buildId { 0 };
 
 void RuntimeLog(int level, const char* message)
@@ -135,6 +140,30 @@ std::wstring FindDlssg()
     return {};
 }
 
+uint32_t ConfigPreset() { return Config::Instance()->OpenFGPreset.value_or_default() == 1 ? OFG_PRESET_A : OFG_PRESET_C; }
+
+const char* PresetName(uint32_t preset) { return preset == OFG_PRESET_A ? "A" : "C"; }
+
+// Backbuffers can come typeless or sRGB, the runtime takes the plain formats of the same layout
+DXGI_FORMAT RuntimeFormat(DXGI_FORMAT format)
+{
+    switch (format)
+    {
+    case DXGI_FORMAT_R8G8B8A8_TYPELESS:
+    case DXGI_FORMAT_R8G8B8A8_UNORM_SRGB:
+        return DXGI_FORMAT_R8G8B8A8_UNORM;
+    case DXGI_FORMAT_B8G8R8A8_TYPELESS:
+    case DXGI_FORMAT_B8G8R8A8_UNORM_SRGB:
+        return DXGI_FORMAT_B8G8R8A8_UNORM;
+    case DXGI_FORMAT_R10G10B10A2_TYPELESS:
+        return DXGI_FORMAT_R10G10B10A2_UNORM;
+    case DXGI_FORMAT_R16G16B16A16_TYPELESS:
+        return DXGI_FORMAT_R16G16B16A16_FLOAT;
+    default:
+        return format;
+    }
+}
+
 // Caller holds s_mutex
 void StartBuild(ID3D12Device* device, uint32_t width, uint32_t height, DXGI_FORMAT format)
 {
@@ -147,6 +176,7 @@ void StartBuild(ID3D12Device* device, uint32_t width, uint32_t height, DXGI_FORM
     for (auto& r : s_slotReady)
         r = false;
 
+    s_preset = ConfigPreset();
     auto dlssg = FindDlssg();
 
     if (dlssg.empty())
@@ -161,15 +191,18 @@ void StartBuild(ID3D12Device* device, uint32_t width, uint32_t height, DXGI_FORM
     s_width = width;
     s_height = height;
     s_format = format;
+    s_timedFrames = 0;
+    s_sumReal = s_sumGenerated = 0.0;
     s_phase = Phase::Building;
     s_reason.clear();
     const uint64_t id = ++s_buildId;
     device->AddRef();
 
-    LOG_INFO("OpenFG: building for {}x{} format {} with {}", width, height, (UINT) format, wstring_to_string(dlssg));
+    LOG_INFO("OpenFG: building for {}x{} format {}, preset {} with {}", width, height, (UINT) format,
+             PresetName(s_preset), wstring_to_string(dlssg));
 
     std::thread(
-        [device, width, height, format, dlssg, id]()
+        [device, width, height, format, dlssg, id, preset = s_preset]()
         {
             OfgCreateInfo ci {};
             ci.size = sizeof(ci);
@@ -179,6 +212,7 @@ void StartBuild(ID3D12Device* device, uint32_t width, uint32_t height, DXGI_FORM
             ci.format = (uint32_t) format;
             ci.dlssg_dll = dlssg.c_str();
             ci.log = RuntimeLog;
+            ci.preset = preset;
 
             OfgContext* ctx = nullptr;
             const auto result = s_create(&ci, &ctx);
@@ -219,14 +253,17 @@ bool RecordInputs(ID3D12Device* device, ID3D12GraphicsCommandList* list, uint32_
     std::lock_guard<std::mutex> lock(s_mutex);
     slot %= OFG_SLOTS;
     s_slotReady[slot] = false;
+    format = RuntimeFormat(format);
 
-    if (!Load() || s_phase == Phase::Failed || device == nullptr || list == nullptr)
+    // a failure is final until the preset changes
+    if (!Load() || (s_phase == Phase::Failed && ConfigPreset() == s_preset) || device == nullptr || list == nullptr)
         return false;
 
     if (s_phase == Phase::Building)
         return false;
 
-    if (s_ctx == nullptr || device != s_device || width != s_width || height != s_height || format != s_format)
+    if (s_ctx == nullptr || device != s_device || width != s_width || height != s_height || format != s_format ||
+        ConfigPreset() != s_preset)
     {
         StartBuild(device, width, height, format);
         return false;
@@ -300,12 +337,23 @@ bool Generate(ID3D12GraphicsCommandList* list, uint32_t slot, ID3D12Resource* ba
 
     if (result == OFG_OK)
     {
-        if ((++s_generated % 600) == 1)
+        s_lastCount = d.count;
+        OfgInfo info { sizeof(info) };
+
+        if (s_info(s_ctx, &info) == OFG_OK && info.gpu_ms_real > 0.0f)
         {
-            OfgInfo info { sizeof(info) };
-            s_info(s_ctx, &info);
-            LOG_INFO("OpenFG: {} frames, {} interpolated, GPU {:.3f} ms real + {:.3f} ms per generated ({})",
-                     info.frames, info.interpolated, info.gpu_ms_real, info.gpu_ms_generated, info.gpu_name);
+            s_sumReal += info.gpu_ms_real;
+            s_sumGenerated += info.gpu_ms_generated;
+
+            if (++s_timedFrames >= 300)
+            {
+                LOG_INFO("OpenFG timing: real {:.3f} ms, generated {:.3f} ms/frame, count {}, preset {}, {}x{} fmt {} "
+                         "({} frames, {} interpolated)",
+                         s_sumReal / s_timedFrames, s_sumGenerated / s_timedFrames, d.count, PresetName(s_preset),
+                         s_width, s_height, (UINT) s_format, info.frames, info.interpolated);
+                s_timedFrames = 0;
+                s_sumReal = s_sumGenerated = 0.0;
+            }
         }
 
         return true;
@@ -338,16 +386,17 @@ std::string Status()
     case Phase::Building:
         return std::format("building pipelines for {}x{} (first run: a few seconds)", s_width, s_height);
     case Phase::Ready:
-        return std::format("running at {}x{}", s_width, s_height);
+        return std::format("running at {}x{}, preset {}", s_width, s_height, PresetName(s_preset));
     default:
         return "off: " + s_reason;
     }
 }
 
-void Timings(float& realMs, float& generatedMs)
+void Timings(float& realMs, float& generatedMs, uint32_t& count)
 {
     std::lock_guard<std::mutex> lock(s_mutex);
     realMs = generatedMs = 0.0f;
+    count = s_lastCount;
 
     if (s_ctx == nullptr || s_info == nullptr)
         return;
