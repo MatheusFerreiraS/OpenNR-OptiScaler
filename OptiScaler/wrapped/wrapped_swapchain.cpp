@@ -523,10 +523,62 @@ static HRESULT LocalPresent(IDXGISwapChain* pSwapChain, UINT SyncInterval, UINT 
     // swapchain present
     const auto presentStart = std::chrono::steady_clock::now();
 
+    // OpenFG as the game's DLSS-FG at 3X and up: Streamline presents every generated frame itself, and above what the
+    // display takes a present waited 200 ms for the swapchain (4X+, Cyberpunk, 165 Hz), holding the game's next real
+    // frame. A present that would wait is dropped instead (the next one shows a newer frame), so the real frame is
+    // never held; the frame latency is raised once so Streamline's own waits have room for the frames in flight.
+    const bool openFgMulti = willPresent && State::Instance().activeFgNvngx == FGNvngxReplacement::OpenFG &&
+                             State::Instance().dlssgDetectedInterpolationCount >= 2;
+
+    if (openFgMulti)
+    {
+        static IDXGISwapChain* raised = nullptr;
+
+        if (raised != pSwapChain)
+        {
+            raised = pSwapChain;
+            IDXGISwapChain2* sc2 = nullptr;
+            DXGI_SWAP_CHAIN_DESC d {};
+            pSwapChain->GetDesc(&d);
+
+            if ((d.Flags & DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT) &&
+                pSwapChain->QueryInterface(IID_PPV_ARGS(&sc2)) == S_OK)
+            {
+                UINT before = 0;
+                sc2->GetMaximumFrameLatency(&before);
+                const auto hr = before < 16 ? sc2->SetMaximumFrameLatency(16) : S_OK;
+                LOG_INFO("OpenFG: swapchain frame latency {} -> 16 ({:X}), {} buffers", before, (UINT) hr, d.BufferCount);
+                sc2->Release();
+            }
+        }
+
+        Flags |= DXGI_PRESENT_DO_NOT_WAIT;
+    }
+
     if (pPresentParameters == nullptr)
         presentResult = pSwapChain->Present(SyncInterval, Flags);
     else
         presentResult = ((IDXGISwapChain1*) pSwapChain)->Present1(SyncInterval, Flags, pPresentParameters);
+
+    if (openFgMulti)
+    {
+        static uint32_t dropped = 0, shown = 0;
+        static auto window = std::chrono::steady_clock::now();
+
+        if (presentResult == DXGI_ERROR_WAS_STILL_DRAWING)
+            ++dropped, presentResult = S_OK;
+        else
+            ++shown;
+
+        if (std::chrono::steady_clock::now() - window > std::chrono::seconds(5))
+        {
+            if (dropped > 0)
+                LOG_INFO("OpenFG: last 5 s: {} presents shown, {} dropped instead of waiting", shown, dropped);
+
+            dropped = shown = 0;
+            window = std::chrono::steady_clock::now();
+        }
+    }
 
     // OpenFG under the game's DLSS-FG at 3X and up: presents that block (the swapchain full, the display behind)
     if (willPresent && State::Instance().activeFgNvngx == FGNvngxReplacement::OpenFG &&

@@ -33,6 +33,7 @@
 #include <proxies/Streamline_Proxy.h>
 
 #include <framegen/nvngx/Nvngx_FG.h>
+#include <framegen/nvngx/Nvngx_OpenFG.h>
 #include <framegen/dlssg/MfgUnlock.h>
 #include <framegen/reprojection/Reprojection_Dx12.h>
 
@@ -2885,7 +2886,11 @@ void MenuCommon::RenderPerformanceOverlay(RenderMenuContext& ctx)
 
             if (interpolatedFrameCount)
             {
-                const double baseFps = frameRate / (double) (interpolatedFrameCount + 1);
+                double baseFps = frameRate / (double) (interpolatedFrameCount + 1);
+
+                // OpenFG under the game's DLSS-FG counts its real frames itself (presents that would wait are dropped)
+                if (activeNvngxFg == FGNvngxReplacement::OpenFG && Nvngx_OpenFG::RealFps() > 0.0f)
+                    baseFps = Nvngx_OpenFG::RealFps();
 
                 switch (overlayType)
                 {

@@ -21,6 +21,8 @@ struct Nvngx_OpenFG_Handle
     std::chrono::steady_clock::time_point lastEval {};
     uint32_t lastCount = 0;
     uint32_t verbose = 0; // calls still logged one by one
+    std::chrono::steady_clock::time_point lastReal {};
+    double realFps = 0.0;
     float clipToPrevClip[16] {}; // the game's Streamline constants of this real frame
     float prevClipToClip[16] {};
 };
@@ -71,4 +73,6 @@ class Nvngx_OpenFG : public IFGNvngx
 
     int getMaxFakeFramesCount() override;
     FGNvngxReplacement getType() override { return FGNvngxReplacement::OpenFG; }
+    // Real frames per second while it serves the game's DLSS-FG, 0 when unknown
+    static float RealFps();
 };

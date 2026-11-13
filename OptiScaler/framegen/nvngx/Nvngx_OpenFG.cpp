@@ -117,6 +117,10 @@ NVSDK_NGX_Result Nvngx_OpenFG::D3D12_GetFeatureRequirements(IDXGIAdapter* Adapte
 
 // What Evaluate got, logged for the first calls and whenever the multi frame shape changes: the parameter names and
 // the matrix / MV conventions of this path are not confirmed in a game yet
+// Real frames per second, from the index 1 calls (the FPS overlay's real part: the presented count can drop frames)
+static std::atomic<float> s_realFps { 0.0f };
+float Nvngx_OpenFG::RealFps() { return s_realFps.load(); }
+
 static void LogEvaluate(const Nvngx_OpenFG_Handle* h, NVSDK_NGX_Parameter* p, bool hasIndex, bool hasCount,
                         uint32_t index, uint32_t count, const OpenFG::FrameInputs& in, const float* ngxM,
                         const SLConstantsSnapshot& sl, ID3D12Resource* backbuffer, ID3D12Resource* output)
@@ -204,6 +208,17 @@ NVSDK_NGX_Result Nvngx_OpenFG::D3D12_EvaluateFeature(ID3D12GraphicsCommandList* 
 
     if (index == 1)
     {
+        if (h->lastReal.time_since_epoch().count() != 0)
+        {
+            const double dt = std::chrono::duration<double>(t0 - h->lastReal).count();
+            if (dt > 0.0 && dt < 1.0)
+                h->realFps = h->realFps > 0.0 ? h->realFps * 0.95 + (1.0 / dt) * 0.05 : 1.0 / dt;
+            else
+                h->realFps = 0.0;
+            s_realFps.store((float) h->realFps);
+        }
+        h->lastReal = t0;
+
         OpenFG::FrameInputs in {};
         InParameters->Get("DLSSG.Depth", &in.depth);
         InParameters->Get("DLSSG.MVecs", &in.motionVectors);

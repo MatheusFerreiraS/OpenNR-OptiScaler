@@ -65,39 +65,6 @@ float FrameLimit::targetFps()
         return state.xefgDynamicCapFps;
     }
 
-    // OpenFG as the game's DLSS-FG at 3X and up: Streamline presents every frame itself, and with more presented
-    // frames than the display shows the presents wait on the swapchain and its pacing stalls ~200 ms per real frame
-    // (Cyberpunk 4X, RX 9070 XT, with Anti-Lag 2 and with the FPS limiter alike). The presented rate is held just under
-    // the refresh rate, as XeFG's Dynamic MFG target (116 at 120 Hz); the output divides it by the DLSSG count.
-    if (state.activeFgNvngx == FGNvngxReplacement::OpenFG && state.dlssgDetectedInterpolationCount >= 2)
-    {
-        static int refresh = 0;
-        static uint64_t checked = 0;
-        const uint64_t now = Util::GetTimestamp();
-
-        if (refresh <= 0 || now - checked > 2'000'000'000ull)
-        {
-            checked = now;
-            // the window can be gone for a moment (0 Hz read while the game was minimised): the last rate stays
-            const int r = Util::GetActiveRefreshRate(state.currentSwapchainDesc.OutputWindow);
-
-            if (r > 0 && r != refresh)
-            {
-                LOG_INFO("OpenFG: display {} Hz, presented frames held under {:.0f} fps at 3X and up", r,
-                         std::floor(r - r * r / 3600.0));
-                refresh = r;
-            }
-        }
-
-        if (refresh > 0)
-        {
-            const float cap = std::floor((float) refresh - (float) refresh * (float) refresh / 3600.0f);
-
-            if (fpsLimit <= 0.0f || cap < fpsLimit)
-                return cap;
-        }
-    }
-
     return fpsLimit;
 }
 
