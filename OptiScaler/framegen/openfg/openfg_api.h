@@ -102,6 +102,12 @@ OFG_API OfgResult OfgRecordFrameInputs(OfgContext* ctx, void* command_list, uint
 /* *interpolated = 1 when outputs hold generated frames, 0 when they got the backbuffer (no history yet). */
 OFG_API OfgResult OfgRecordGenerate(OfgContext* ctx, void* command_list, uint32_t slot, const OfgGenerateDesc* desc,
                                     uint32_t* interpolated);
+/* One generated frame per call, as a DLSS-FG host's Evaluate: index 1 (of count) makes the real-frame half of `slot`
+ * (OfgRecordFrameInputs first) and frame 1; index k makes frame k (t = k / (count + 1)) from that real frame; the pair
+ * closes at index == count or when the next index 1 comes. Without a matching pair the output gets the backbuffer.
+ * Same states rule as OfgRecordGenerate. */
+OFG_API OfgResult OfgRecordGenerateIndexed(OfgContext* ctx, void* command_list, uint32_t slot, const OfgTexture* backbuffer,
+                                           const OfgTexture* output, uint32_t index, uint32_t count, uint32_t* interpolated);
 OFG_API OfgResult OfgGetInfo(OfgContext* ctx, OfgInfo* info);
 /* last error of the context, or of the last OfgCreate when ctx is null */
 OFG_API const char* OfgGetLastError(OfgContext* ctx);

@@ -57,6 +57,13 @@ bool Generate(ID3D12GraphicsCommandList* list, uint32_t slot, ID3D12Resource* ba
               D3D12_RESOURCE_STATES backbufferState, ID3D12Resource* const* outputs,
               const D3D12_RESOURCE_STATES* outputStates, uint32_t count);
 
+// One generated frame per call, as the game's DLSS-FG calls Evaluate: index 1 (after RecordInputs for `slot`) makes the
+// real-frame half and frame 1, index k frame k of that real frame. True: the output was written (generated, or the
+// backbuffer when the runtime has no real frame for it). False: nothing written.
+bool GenerateIndexed(ID3D12GraphicsCommandList* list, uint32_t slot, uint32_t index, uint32_t count,
+                     ID3D12Resource* backbuffer, D3D12_RESOURCE_STATES backbufferState, ID3D12Resource* output,
+                     D3D12_RESOURCE_STATES outputState);
+
 // One line for the menu / log: "running ...", "building ...", "off: <why>"
 std::string Status();
 // GPU time of the last frames (ms), zero when unknown; count = generated frames of the last real one

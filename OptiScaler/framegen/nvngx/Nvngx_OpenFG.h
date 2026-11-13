@@ -3,24 +3,20 @@
 #include <d3d12.h>
 
 // OpenFgRuntime.dll as the DLSS-FG provider: Streamline's DLSS-FG presents and paces, calling Evaluate once per
-// generated frame (DLSSG.MultiFrameIndex k of DLSSG.MultiFrameCount N). The first call of a real frame records the
-// inputs and makes all N frames, frame 1 straight into its output and the others into textures of ours, which the
-// later calls copy out.
+// generated frame (DLSSG.MultiFrameIndex k of DLSSG.MultiFrameCount N). Each call makes its own frame, the first one
+// also the real-frame half (inputs recorded just before), as the DLSS-FG DLL does.
 struct Nvngx_OpenFG_Handle
 {
     unsigned int Id = 0;
     ID3D12Device* device = nullptr;
     uint32_t realFrames = 0;
-    uint32_t count = 0;    // generated frames of the current real frame, 0 when nothing was made
-    ID3D12Resource* extra[4] {}; // frames 2..N
-    uint64_t extraWidth = 0;
-    uint32_t extraHeight = 0;
-    DXGI_FORMAT extraFormat = DXGI_FORMAT_UNKNOWN;
+    uint32_t slot = 0;     // inputs slot of the current real frame
     ID3D12Resource* lastBackbuffer = nullptr; // index without DLSSG.MultiFrameIndex
     uint32_t lastIndex = 0;
     uint32_t evals = 0;
     uint32_t loggedShape = 0;
-    bool warnedShape = false;
+    uint32_t outOfOrder = 0;
+    double maxCpuMs = 0.0;
     float clipToPrevClip[16] {}; // the game's Streamline constants of this real frame
     float prevClipToClip[16] {};
 };

@@ -25,6 +25,8 @@ using PFN_Destroy = void (*)(OfgContext*);
 using PFN_Inputs = OfgResult (*)(OfgContext*, void*, uint32_t, const OfgFrameInputs*);
 using PFN_Generate = OfgResult (*)(OfgContext*, void*, uint32_t, const OfgGenerateDesc*, uint32_t*);
 using PFN_Info = OfgResult (*)(OfgContext*, OfgInfo*);
+using PFN_Indexed = OfgResult (*)(OfgContext*, void*, uint32_t, const OfgTexture*, const OfgTexture*, uint32_t, uint32_t,
+                                  uint32_t*);
 using PFN_Error = const char* (*) (OfgContext*);
 using PFN_Download = OfgResult (*)(OfgContext*, const char*, void*, uint64_t*);
 
@@ -44,6 +46,7 @@ PFN_Destroy s_destroy = nullptr;
 PFN_Inputs s_inputs = nullptr;
 PFN_Generate s_generate = nullptr;
 PFN_Info s_info = nullptr;
+PFN_Indexed s_indexed = nullptr;
 PFN_Error s_error = nullptr;
 PFN_Download s_download = nullptr; // validation export of the runtime, for the dump below
 
@@ -104,10 +107,11 @@ bool Load()
     s_inputs = reinterpret_cast<PFN_Inputs>(GetProcAddress(s_module, "OfgRecordFrameInputs"));
     s_generate = reinterpret_cast<PFN_Generate>(GetProcAddress(s_module, "OfgRecordGenerate"));
     s_info = reinterpret_cast<PFN_Info>(GetProcAddress(s_module, "OfgGetInfo"));
+    s_indexed = reinterpret_cast<PFN_Indexed>(GetProcAddress(s_module, "OfgRecordGenerateIndexed"));
     s_error = reinterpret_cast<PFN_Error>(GetProcAddress(s_module, "OfgGetLastError"));
     s_download = reinterpret_cast<PFN_Download>(GetProcAddress(s_module, "OfgDebugDownload"));
 
-    if (!abi || abi() != OFG_ABI_VERSION || !s_create || !s_destroy || !s_inputs || !s_generate || !s_info || !s_error)
+    if (!abi || abi() != OFG_ABI_VERSION || !s_create || !s_destroy || !s_inputs || !s_generate || !s_info || !s_error || !s_indexed)
     {
         s_reason = std::format("OpenFgRuntime.dll does not offer ABI {}", OFG_ABI_VERSION);
         LOG_ERROR("OpenFG: {}", s_reason);
@@ -352,33 +356,16 @@ void DumpOnce()
     LOG_INFO("OpenFG: dump in {}:{}", wstring_to_string(dir.wstring()), written);
 }
 
-bool Generate(ID3D12GraphicsCommandList* list, uint32_t slot, ID3D12Resource* backbuffer,
-              D3D12_RESOURCE_STATES backbufferState, ID3D12Resource* const* outputs,
-              const D3D12_RESOURCE_STATES* outputStates, uint32_t count)
+// After a runtime record call (s_mutex held): timing on real frames, a failure turns the runtime off
+bool Finish(OfgResult result, uint32_t count, bool realFrame)
 {
-    std::lock_guard<std::mutex> lock(s_mutex);
-    slot %= OFG_SLOTS;
-
-    if (s_phase != Phase::Ready || s_ctx == nullptr || !s_slotReady[slot] || list == nullptr || backbuffer == nullptr ||
-        count == 0)
-        return false;
-
-    s_slotReady[slot] = false;
-
-    OfgGenerateDesc d {};
-    d.size = sizeof(d);
-    d.backbuffer = { backbuffer, (uint32_t) backbufferState };
-    d.count = std::min<uint32_t>(count, OFG_MAX_GENERATED);
-
-    for (uint32_t i = 0; i < d.count; ++i)
-        d.outputs[i] = { outputs[i], (uint32_t) outputStates[i] };
-
-    uint32_t interpolated = 0;
-    const auto result = s_generate(s_ctx, list, slot, &d, &interpolated);
-
     if (result == OFG_OK)
     {
-        s_lastCount = d.count;
+        s_lastCount = count;
+
+        if (!realFrame)
+            return true;
+
         OfgInfo info { sizeof(info) };
         DumpOnce();
 
@@ -391,7 +378,7 @@ bool Generate(ID3D12GraphicsCommandList* list, uint32_t slot, ID3D12Resource* ba
             {
                 LOG_INFO("OpenFG timing: real {:.3f} ms, generated {:.3f} ms/frame, count {}, preset {}, {}x{} fmt {} "
                          "({} frames, {} interpolated)",
-                         s_sumReal / s_timedFrames, s_sumGenerated / s_timedFrames, d.count, PresetName(s_preset),
+                         s_sumReal / s_timedFrames, s_sumGenerated / s_timedFrames, count, PresetName(s_preset),
                          s_width, s_height, (UINT) s_format, info.frames, info.interpolated);
                 s_timedFrames = 0;
                 s_sumReal = s_sumGenerated = 0.0;
@@ -415,6 +402,60 @@ bool Generate(ID3D12GraphicsCommandList* list, uint32_t slot, ID3D12Resource* ba
     }
 
     return false;
+}
+
+bool Generate(ID3D12GraphicsCommandList* list, uint32_t slot, ID3D12Resource* backbuffer,
+              D3D12_RESOURCE_STATES backbufferState, ID3D12Resource* const* outputs,
+              const D3D12_RESOURCE_STATES* outputStates, uint32_t count)
+{
+    std::lock_guard<std::mutex> lock(s_mutex);
+    slot %= OFG_SLOTS;
+
+    if (s_phase != Phase::Ready || s_ctx == nullptr || !s_slotReady[slot] || list == nullptr || backbuffer == nullptr ||
+        count == 0)
+        return false;
+
+    s_slotReady[slot] = false;
+
+    OfgGenerateDesc d {};
+    d.size = sizeof(d);
+    d.backbuffer = { backbuffer, (uint32_t) backbufferState };
+    d.count = std::min<uint32_t>(count, OFG_MAX_GENERATED);
+
+    for (uint32_t i = 0; i < d.count; ++i)
+        d.outputs[i] = { outputs[i], (uint32_t) outputStates[i] };
+
+    uint32_t interpolated = 0;
+    return Finish(s_generate(s_ctx, list, slot, &d, &interpolated), d.count, true);
+}
+
+bool GenerateIndexed(ID3D12GraphicsCommandList* list, uint32_t slot, uint32_t index, uint32_t count,
+                     ID3D12Resource* backbuffer, D3D12_RESOURCE_STATES backbufferState, ID3D12Resource* output,
+                     D3D12_RESOURCE_STATES outputState)
+{
+    std::lock_guard<std::mutex> lock(s_mutex);
+    slot %= OFG_SLOTS;
+
+    if (s_phase != Phase::Ready || s_ctx == nullptr || list == nullptr || backbuffer == nullptr || output == nullptr ||
+        count == 0 || index == 0 || index > count)
+        return false;
+
+    // index 1 needs this real frame's inputs; later ones need nothing (the runtime holds the backbuffer when it has
+    // no pair for them)
+    if (index == 1)
+    {
+        if (!s_slotReady[slot])
+            return false;
+
+        s_slotReady[slot] = false;
+    }
+
+    const OfgTexture bb { backbuffer, (uint32_t) backbufferState };
+    const OfgTexture out { output, (uint32_t) outputState };
+    uint32_t interpolated = 0;
+    return Finish(s_indexed(s_ctx, list, slot, &bb, &out, index, std::min<uint32_t>(count, OFG_MAX_GENERATED),
+                            &interpolated),
+                  count, index == 1);
 }
 
 std::string Status()

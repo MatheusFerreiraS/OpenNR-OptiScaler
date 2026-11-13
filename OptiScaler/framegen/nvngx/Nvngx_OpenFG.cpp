@@ -5,13 +5,12 @@
 #include <framegen/openfg/OpenFG_Bridge.h>
 #include <misc/DeferredRelease.h>
 #include <hooks/Streamline_Hooks.h>
-#include <hooks/Reflex_Hooks.h>
+#include <chrono>
 
 // As Streamline's DLSS-FG hands them over (the other replacements read them the same way)
 constexpr auto BackbufferState = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
 constexpr auto InputState = D3D12_RESOURCE_STATE_COPY_DEST;
 constexpr auto OutputState = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
-constexpr auto ExtraState = D3D12_RESOURCE_STATE_COPY_SOURCE;
 
 static void Copy(ID3D12GraphicsCommandList* list, ID3D12Resource* dst, D3D12_RESOURCE_STATES dstState,
                  ID3D12Resource* src, D3D12_RESOURCE_STATES srcState)
@@ -45,49 +44,6 @@ static void Copy(ID3D12GraphicsCommandList* list, ID3D12Resource* dst, D3D12_RES
 
     if (n > 0)
         list->ResourceBarrier(n, barriers);
-}
-
-static void ReleaseExtra(Nvngx_OpenFG_Handle* h)
-{
-    for (auto& r : h->extra)
-        DeferredRelease::Release(r);
-
-    h->extraWidth = 0;
-}
-
-// Frames 2..count live in textures like the output until their own Evaluate copies them out
-static bool EnsureExtra(Nvngx_OpenFG_Handle* h, ID3D12Resource* output, uint32_t count)
-{
-    auto desc = output->GetDesc();
-
-    if (h->extraWidth != desc.Width || h->extraHeight != desc.Height || h->extraFormat != desc.Format)
-        ReleaseExtra(h);
-
-    desc.MipLevels = 1;
-    desc.DepthOrArraySize = 1;
-    desc.SampleDesc = { 1, 0 };
-    desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
-    D3D12_HEAP_PROPERTIES heap { D3D12_HEAP_TYPE_DEFAULT };
-
-    for (uint32_t i = 0; i + 1 < count; ++i)
-    {
-        if (h->extra[i] != nullptr)
-            continue;
-
-        if (h->device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, ExtraState, nullptr,
-                                               IID_PPV_ARGS(&h->extra[i])) != S_OK)
-        {
-            LOG_ERROR("OpenFG: could not make the texture for generated frame {}", i + 2);
-            return false;
-        }
-
-        h->extra[i]->SetName(L"OpenFG generated frame");
-    }
-
-    h->extraWidth = desc.Width;
-    h->extraHeight = desc.Height;
-    h->extraFormat = desc.Format;
-    return true;
 }
 
 bool Nvngx_OpenFG::isDx12Available()
@@ -139,7 +95,6 @@ NVSDK_NGX_Result Nvngx_OpenFG::D3D12_ReleaseFeature(NVSDK_NGX_Handle* InHandle)
     if (!handle)
         return NVSDK_NGX_Result_FAIL_InvalidParameter;
 
-    ReleaseExtra(handle);
     handle->device->Release();
     delete handle;
 
@@ -210,6 +165,8 @@ NVSDK_NGX_Result Nvngx_OpenFG::D3D12_EvaluateFeature(ID3D12GraphicsCommandList* 
     if (!h || !InParameters || !InCmdList)
         return NVSDK_NGX_Result_FAIL_InvalidParameter;
 
+    const auto t0 = std::chrono::steady_clock::now();
+
     ID3D12Resource* backbuffer = nullptr;
     ID3D12Resource* output = nullptr;
     InParameters->Get("DLSSG.Backbuffer", &backbuffer);
@@ -218,43 +175,35 @@ NVSDK_NGX_Result Nvngx_OpenFG::D3D12_EvaluateFeature(ID3D12GraphicsCommandList* 
     if (!backbuffer || !output)
         return NVSDK_NGX_Result_FAIL_InvalidParameter;
 
-    // k of N. Without the index, calls on the same backbuffer are the next frames of the same real one; without the
-    // count, the multiplier the game set
+    // Evaluate k of N, one generated frame per call (as the DLSS-FG DLL: t = k / (N + 1), the real-frame work at the
+    // first call). Without the parameters: calls on the same backbuffer are the next frames of the same real one, N the
+    // multiplier the game set.
     uint32_t index = 1;
     uint32_t count = 1;
     const bool hasIndex = InParameters->Get("DLSSG.MultiFrameIndex", &index) == NVSDK_NGX_Result_Success;
     const bool hasCount = InParameters->Get("DLSSG.MultiFrameCount", &count) == NVSDK_NGX_Result_Success;
 
-    // Streamline set N > 1 but the call says 1 of 1: the calls of one real frame are told apart by order, a new
-    // backbuffer starting the next real frame
-    const uint32_t gameN = (uint32_t) std::clamp(State::Instance().dlssgLastSetFrames, 1, (int) OpenFG::MaxGenerated);
-    const bool shapeMissing = !hasIndex || !hasCount || (count < gameN && index == 1);
+    if (!hasIndex)
+        index = backbuffer == h->lastBackbuffer ? h->lastIndex + 1 : 1;
 
-    if (shapeMissing && !h->warnedShape && gameN > 1)
-    {
-        h->warnedShape = true;
-        LOG_WARN("OpenFG: Streamline asks {} generated frames but Evaluate says index {}{} of {}{}; counting the calls",
-                 gameN, index, hasIndex ? "" : " (none)", count, hasCount ? "" : " (none)");
-    }
-
-    if (shapeMissing)
-    {
-        const bool next = backbuffer == h->lastBackbuffer && h->lastIndex < gameN;
-        index = next ? h->lastIndex + 1 : 1;
-        count = std::max(count, gameN);
-    }
+    if (!hasCount)
+        count = (uint32_t) std::clamp(State::Instance().dlssgLastSetFrames, 1, (int) OpenFG::MaxGenerated);
 
     count = std::clamp<uint32_t>(std::max(count, index), 1, OpenFG::MaxGenerated);
     index = std::clamp<uint32_t>(index, 1, count);
+
+    // the order Streamline calls in: 1..N per real frame; anything else is counted (a late or lost call recovers by
+    // itself, the next index 1 starts a new real frame)
+    const bool inOrder = index == 1 || (index == h->lastIndex + 1 && backbuffer == h->lastBackbuffer);
+    if (!inOrder)
+        ++h->outOfOrder;
+
     h->lastBackbuffer = backbuffer;
     h->lastIndex = index;
     ++h->evals;
 
-    // First call of a real frame: inputs, then every generated frame of it
     if (index == 1)
     {
-        h->count = 0;
-
         OpenFG::FrameInputs in {};
         InParameters->Get("DLSSG.Depth", &in.depth);
         InParameters->Get("DLSSG.MVecs", &in.motionVectors);
@@ -271,8 +220,9 @@ NVSDK_NGX_Result Nvngx_OpenFG::D3D12_EvaluateFeature(ID3D12GraphicsCommandList* 
         in.invertedDepth = depthInverted != 0;
         in.reset = reset != 0 && !Config::Instance()->FGSkipReset.value_or_default();
 
-        // Camera matrices and MV scale from the game's Streamline constants, as the FSR FG path takes them (it showed
-        // a good image in Cyberpunk); the NGX parameters only when the game sets no constants
+        // MV scale from the game's Streamline constants: DLSSG.MvecScale is that scale times the render size (Cyberpunk:
+        // (1280, 720) for (1, 1)), the image broke with it. The matrices are the same on both (test 3); the Streamline
+        // ones are taken with the scale, the NGX ones only when the game sets no constants.
         void* ngxClipToPrevClip = nullptr;
         void* ngxPrevClipToClip = nullptr;
         InParameters->Get("DLSSG.ClipToPrevClip", &ngxClipToPrevClip);
@@ -293,8 +243,14 @@ NVSDK_NGX_Result Nvngx_OpenFG::D3D12_EvaluateFeature(ID3D12GraphicsCommandList* 
         {
             in.clipToPrevClip = (const float*) ngxClipToPrevClip;
             in.prevClipToClip = (const float*) ngxPrevClipToClip;
-            InParameters->Get("DLSSG.MvecScaleX", &in.mvScale[0]);
-            InParameters->Get("DLSSG.MvecScaleY", &in.mvScale[1]);
+            float scale[2] {};
+            InParameters->Get("DLSSG.MvecScaleX", &scale[0]);
+            InParameters->Get("DLSSG.MvecScaleY", &scale[1]);
+            const auto mv = in.motionVectors ? in.motionVectors->GetDesc() : D3D12_RESOURCE_DESC {};
+            const float w = in.renderWidth ? (float) in.renderWidth : (float) mv.Width;
+            const float hgt = in.renderHeight ? (float) in.renderHeight : (float) mv.Height;
+            in.mvScale[0] = w > 0 ? scale[0] / w : scale[0];
+            in.mvScale[1] = hgt > 0 ? scale[1] / hgt : scale[1];
         }
 
         const uint32_t shape = count | (hasIndex ? 16u : 0u) | (hasCount ? 32u : 0u);
@@ -306,43 +262,38 @@ NVSDK_NGX_Result Nvngx_OpenFG::D3D12_EvaluateFeature(ID3D12GraphicsCommandList* 
         }
 
         const auto bbDesc = backbuffer->GetDesc();
-        const uint32_t slot = h->realFrames++; // the bridge wraps it to its slots
+        h->slot = h->realFrames++; // the bridge wraps it to its slots
 
-        if (in.depth && in.motionVectors && (count == 1 || EnsureExtra(h, output, count)) &&
-            OpenFG::RecordInputs(h->device, InCmdList, slot, (uint32_t) bbDesc.Width, bbDesc.Height, bbDesc.Format,
-                                 in))
-        {
-            ID3D12Resource* outputs[OpenFG::MaxGenerated] { output };
-            D3D12_RESOURCE_STATES states[OpenFG::MaxGenerated] { OutputState };
-
-            for (uint32_t i = 1; i < count; ++i)
-            {
-                outputs[i] = h->extra[i - 1];
-                states[i] = ExtraState;
-            }
-
-            if (OpenFG::Generate(InCmdList, slot, backbuffer, BackbufferState, outputs, states, count))
-                h->count = count;
-        }
-
-        ID3D12Resource* outputReal = nullptr;
-        InParameters->Get("DLSSG.OutputReal", &outputReal);
-
-        if (outputReal)
-            Copy(InCmdList, outputReal, OutputState, backbuffer, BackbufferState);
-    }
-    else if (index <= h->count)
-    {
-        Copy(InCmdList, output, OutputState, h->extra[index - 2], ExtraState);
+        if (in.depth && in.motionVectors)
+            OpenFG::RecordInputs(h->device, InCmdList, h->slot, (uint32_t) bbDesc.Width, bbDesc.Height, bbDesc.Format,
+                                 in);
     }
 
-    // Nothing made for this one: the real frame again rather than an old or empty texture
-    if (index > h->count)
-        Copy(InCmdList, output, OutputState, backbuffer, BackbufferState);
+    if (!OpenFG::GenerateIndexed(InCmdList, h->slot, index, count, backbuffer, BackbufferState, output, OutputState))
+        Copy(InCmdList, output, OutputState, backbuffer, BackbufferState); // not running: the real frame again
 
-    // the FPS overlay's real / shown split and Reflex's pacing, with the count actually made
+    ID3D12Resource* outputReal = nullptr;
+    InParameters->Get("DLSSG.OutputReal", &outputReal);
+
+    if (outputReal)
+        Copy(InCmdList, outputReal, OutputState, backbuffer, BackbufferState);
+
+    // the FPS overlay's real / shown split
     State::Instance().dlssgDetectedInterpolationCount = (int) count;
-    ReflexHooks::setDlssgFrameCount((uint8_t) count);
+
+    // A slow Evaluate holds Streamline's present lock: report it, and calls out of order, once in a while
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    h->maxCpuMs = std::max(h->maxCpuMs, ms);
+
+    if (h->evals % 1000 == 0)
+    {
+        if (h->maxCpuMs > 2.0 || h->outOfOrder > 0)
+            LOG_INFO("OpenFG: last 1000 Evaluate calls: slowest {:.2f} ms on the CPU, {} out of order (count {})",
+                     h->maxCpuMs, h->outOfOrder, count);
+
+        h->maxCpuMs = 0.0;
+        h->outOfOrder = 0;
+    }
 
     return NVSDK_NGX_Result_Success;
 }
