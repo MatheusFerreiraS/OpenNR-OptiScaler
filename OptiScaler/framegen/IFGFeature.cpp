@@ -240,6 +240,15 @@ void IFGFeature::SetCameraData(float cameraPosition[3], float cameraUp[3], float
     std::memcpy(_cameraForward[index], cameraForward, 3 * sizeof(float));
 }
 
+void IFGFeature::SetClipMatrices(const float clipToPrevClip[16], const float prevClipToClip[16], int index)
+{
+    if (index < 0)
+        index = GetIndex();
+
+    std::memcpy(_clipToPrevClip[index], clipToPrevClip, 16 * sizeof(float));
+    std::memcpy(_prevClipToClip[index], prevClipToClip, 16 * sizeof(float));
+}
+
 void IFGFeature::SetFrameTimeDelta(double delta, int index)
 {
     if (index < 0)

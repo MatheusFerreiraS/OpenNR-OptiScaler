@@ -240,6 +240,9 @@ bool Sl_Inputs::setConstants(const sl::Constants& values, uint32_t frameId)
         fgOutput->SetCameraData(reinterpret_cast<float*>(&data.cameraPos), reinterpret_cast<float*>(&data.cameraUp),
                                 reinterpret_cast<float*>(&data.cameraRight), reinterpret_cast<float*>(&data.cameraFwd));
 
+        fgOutput->SetClipMatrices(reinterpret_cast<const float*>(&data.clipToPrevClip),
+                                  reinterpret_cast<const float*>(&data.prevClipToClip));
+
         fgOutput->SetReset(data.reset == sl::Boolean::eTrue);
 
         fgOutput->SetFrameTimeDelta(static_cast<float>(State::Instance().lastFGFrameTime));

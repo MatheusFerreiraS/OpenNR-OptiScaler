@@ -1,0 +1,377 @@
+#include "pch.h"
+#include "OpenFG_Bridge.h"
+#include "openfg_api.h"
+
+#include <Config.h>
+#include <State.h>
+#include <Util.h>
+
+#include <atomic>
+#include <filesystem>
+#include <format>
+#include <mutex>
+#include <thread>
+
+namespace OpenFG
+{
+
+namespace
+{
+
+using PFN_GetAbi = uint32_t (*)();
+using PFN_Create = OfgResult (*)(const OfgCreateInfo*, OfgContext**);
+using PFN_Destroy = void (*)(OfgContext*);
+using PFN_Inputs = OfgResult (*)(OfgContext*, void*, uint32_t, const OfgFrameInputs*);
+using PFN_Generate = OfgResult (*)(OfgContext*, void*, uint32_t, const OfgGenerateDesc*, uint32_t*);
+using PFN_Info = OfgResult (*)(OfgContext*, OfgInfo*);
+using PFN_Error = const char* (*) (OfgContext*);
+
+enum class Phase
+{
+    Idle,
+    Building,
+    Ready,
+    Failed
+};
+
+std::mutex s_mutex;
+bool s_loadTried = false;
+HMODULE s_module = nullptr;
+PFN_Create s_create = nullptr;
+PFN_Destroy s_destroy = nullptr;
+PFN_Inputs s_inputs = nullptr;
+PFN_Generate s_generate = nullptr;
+PFN_Info s_info = nullptr;
+PFN_Error s_error = nullptr;
+
+OfgContext* s_ctx = nullptr;
+Phase s_phase = Phase::Idle;
+std::string s_reason;
+ID3D12Device* s_device = nullptr;
+uint32_t s_width = 0, s_height = 0;
+DXGI_FORMAT s_format = DXGI_FORMAT_UNKNOWN;
+bool s_slotReady[OFG_SLOTS] {};
+uint64_t s_generated = 0;
+std::atomic<uint64_t> s_buildId { 0 };
+
+void RuntimeLog(int level, const char* message)
+{
+    if (level >= 2)
+        LOG_ERROR("OpenFG: {}", message);
+    else if (level == 1)
+        LOG_WARN("OpenFG: {}", message);
+    else
+        LOG_INFO("OpenFG: {}", message);
+}
+
+// Caller holds s_mutex
+bool Load()
+{
+    if (s_loadTried)
+        return s_module != nullptr;
+
+    s_loadTried = true;
+    const auto path = Util::DllPath().parent_path() / L"OpenFgRuntime.dll";
+    std::error_code ec;
+
+    if (!std::filesystem::exists(path, ec))
+    {
+        s_reason = "OpenFgRuntime.dll is not in OptiScaler's folder";
+        LOG_WARN("OpenFG: {} ({})", s_reason, wstring_to_string(path.wstring()));
+        return false;
+    }
+
+    s_module = LoadLibraryExW(path.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
+
+    if (s_module == nullptr)
+    {
+        s_reason = std::format("OpenFgRuntime.dll did not load (error {})", GetLastError());
+        LOG_ERROR("OpenFG: {}", s_reason);
+        return false;
+    }
+
+    auto abi = reinterpret_cast<PFN_GetAbi>(GetProcAddress(s_module, "OfgGetAbiVersion"));
+    s_create = reinterpret_cast<PFN_Create>(GetProcAddress(s_module, "OfgCreate"));
+    s_destroy = reinterpret_cast<PFN_Destroy>(GetProcAddress(s_module, "OfgDestroy"));
+    s_inputs = reinterpret_cast<PFN_Inputs>(GetProcAddress(s_module, "OfgRecordFrameInputs"));
+    s_generate = reinterpret_cast<PFN_Generate>(GetProcAddress(s_module, "OfgRecordGenerate"));
+    s_info = reinterpret_cast<PFN_Info>(GetProcAddress(s_module, "OfgGetInfo"));
+    s_error = reinterpret_cast<PFN_Error>(GetProcAddress(s_module, "OfgGetLastError"));
+
+    if (!abi || abi() != OFG_ABI_VERSION || !s_create || !s_destroy || !s_inputs || !s_generate || !s_info || !s_error)
+    {
+        s_reason = std::format("OpenFgRuntime.dll does not offer ABI {}", OFG_ABI_VERSION);
+        LOG_ERROR("OpenFG: {}", s_reason);
+        FreeLibrary(s_module);
+        s_module = nullptr;
+        return false;
+    }
+
+    LOG_INFO("OpenFG: runtime loaded ({})", wstring_to_string(path.wstring()));
+    return true;
+}
+
+std::wstring FindDlssg()
+{
+    std::error_code ec;
+    std::vector<std::filesystem::path> candidates;
+
+    if (State::Instance().NVNGX_DLSSG_Path.has_value())
+    {
+        std::filesystem::path p = State::Instance().NVNGX_DLSSG_Path.value();
+        candidates.push_back(std::filesystem::is_directory(p, ec) ? p / L"nvngx_dlssg.dll" : p);
+    }
+
+    auto exe = Util::ExePath();
+    candidates.push_back((std::filesystem::is_directory(exe, ec) ? exe : exe.parent_path()) / L"nvngx_dlssg.dll");
+    candidates.push_back(Util::DllPath().parent_path() / L"nvngx_dlssg.dll");
+
+    for (auto& c : candidates)
+    {
+        if (std::filesystem::exists(c, ec))
+            return c.wstring();
+    }
+
+    return {};
+}
+
+// Caller holds s_mutex
+void StartBuild(ID3D12Device* device, uint32_t width, uint32_t height, DXGI_FORMAT format)
+{
+    if (s_ctx != nullptr)
+    {
+        s_destroy(s_ctx); // the runtime releases it two seconds later
+        s_ctx = nullptr;
+    }
+
+    for (auto& r : s_slotReady)
+        r = false;
+
+    auto dlssg = FindDlssg();
+
+    if (dlssg.empty())
+    {
+        s_phase = Phase::Failed;
+        s_reason = "no nvngx_dlssg.dll found (the game's folder or OptiScaler's); the network weights come from it";
+        LOG_ERROR("OpenFG: {}", s_reason);
+        return;
+    }
+
+    s_device = device;
+    s_width = width;
+    s_height = height;
+    s_format = format;
+    s_phase = Phase::Building;
+    s_reason.clear();
+    const uint64_t id = ++s_buildId;
+    device->AddRef();
+
+    LOG_INFO("OpenFG: building for {}x{} format {} with {}", width, height, (UINT) format, wstring_to_string(dlssg));
+
+    std::thread(
+        [device, width, height, format, dlssg, id]()
+        {
+            OfgCreateInfo ci {};
+            ci.size = sizeof(ci);
+            ci.device = device;
+            ci.width = width;
+            ci.height = height;
+            ci.format = (uint32_t) format;
+            ci.dlssg_dll = dlssg.c_str();
+            ci.log = RuntimeLog;
+
+            OfgContext* ctx = nullptr;
+            const auto result = s_create(&ci, &ctx);
+
+            std::lock_guard<std::mutex> lock(s_mutex);
+
+            if (id != s_buildId.load() || result != OFG_OK)
+            {
+                if (result != OFG_OK && id == s_buildId.load())
+                {
+                    s_phase = Phase::Failed;
+                    s_reason = s_error(nullptr);
+                    LOG_ERROR("OpenFG: not running: {}", s_reason);
+                }
+
+                if (ctx != nullptr)
+                    s_destroy(ctx);
+            }
+            else
+            {
+                s_ctx = ctx;
+                s_phase = Phase::Ready;
+                LOG_INFO("OpenFG: running");
+            }
+
+            device->Release();
+        })
+        .detach();
+}
+
+} // namespace
+
+bool Active() { return State::Instance().openFgActive; }
+
+bool RecordInputs(ID3D12Device* device, ID3D12GraphicsCommandList* list, uint32_t slot, uint32_t width, uint32_t height,
+                  DXGI_FORMAT format, const FrameInputs& in)
+{
+    std::lock_guard<std::mutex> lock(s_mutex);
+    slot %= OFG_SLOTS;
+    s_slotReady[slot] = false;
+
+    if (!Load() || s_phase == Phase::Failed || device == nullptr || list == nullptr)
+        return false;
+
+    if (s_phase == Phase::Building)
+        return false;
+
+    if (s_ctx == nullptr || device != s_device || width != s_width || height != s_height || format != s_format)
+    {
+        StartBuild(device, width, height, format);
+        return false;
+    }
+
+    OfgFrameInputs fi {};
+    fi.size = sizeof(fi);
+    fi.depth = { in.depth, (uint32_t) in.depthState };
+    fi.motion_vectors = { in.motionVectors, (uint32_t) in.motionVectorsState };
+    fi.hudless = { in.hudless, (uint32_t) in.hudlessState };
+    fi.ui = { in.ui, (uint32_t) in.uiState };
+    fi.render_width = in.renderWidth;
+    fi.render_height = in.renderHeight;
+    fi.mv_scale[0] = in.mvScale[0];
+    fi.mv_scale[1] = in.mvScale[1];
+
+    if (in.clipToPrevClip != nullptr)
+        memcpy(fi.clip_to_prev_clip, in.clipToPrevClip, sizeof(fi.clip_to_prev_clip));
+
+    if (in.prevClipToClip != nullptr)
+        memcpy(fi.prev_clip_to_clip, in.prevClipToClip, sizeof(fi.prev_clip_to_clip));
+
+    fi.depth_inverted = in.invertedDepth ? 1 : 0;
+    fi.reset = in.reset ? 1 : 0;
+
+    const auto result = s_inputs(s_ctx, list, slot, &fi);
+
+    if (result == OFG_OK)
+    {
+        s_slotReady[slot] = true;
+        return true;
+    }
+
+    if (result == OFG_ERROR)
+    {
+        s_phase = Phase::Failed;
+        s_reason = s_error(s_ctx);
+        LOG_ERROR("OpenFG: inputs failed, FG off: {}", s_reason);
+    }
+    else
+    {
+        LOG_WARN("OpenFG: inputs refused: {}", s_error(s_ctx));
+    }
+
+    return false;
+}
+
+bool Generate(ID3D12GraphicsCommandList* list, uint32_t slot, ID3D12Resource* backbuffer,
+              D3D12_RESOURCE_STATES backbufferState, ID3D12Resource* const* outputs,
+              const D3D12_RESOURCE_STATES* outputStates, uint32_t count)
+{
+    std::lock_guard<std::mutex> lock(s_mutex);
+    slot %= OFG_SLOTS;
+
+    if (s_phase != Phase::Ready || s_ctx == nullptr || !s_slotReady[slot] || list == nullptr || backbuffer == nullptr ||
+        count == 0)
+        return false;
+
+    s_slotReady[slot] = false;
+
+    OfgGenerateDesc d {};
+    d.size = sizeof(d);
+    d.backbuffer = { backbuffer, (uint32_t) backbufferState };
+    d.count = std::min<uint32_t>(count, OFG_MAX_GENERATED);
+
+    for (uint32_t i = 0; i < d.count; ++i)
+        d.outputs[i] = { outputs[i], (uint32_t) outputStates[i] };
+
+    uint32_t interpolated = 0;
+    const auto result = s_generate(s_ctx, list, slot, &d, &interpolated);
+
+    if (result == OFG_OK)
+    {
+        if ((++s_generated % 600) == 1)
+        {
+            OfgInfo info { sizeof(info) };
+            s_info(s_ctx, &info);
+            LOG_INFO("OpenFG: {} frames, {} interpolated, GPU {:.3f} ms real + {:.3f} ms per generated ({})",
+                     info.frames, info.interpolated, info.gpu_ms_real, info.gpu_ms_generated, info.gpu_name);
+        }
+
+        return true;
+    }
+
+    if (result == OFG_ERROR)
+    {
+        s_phase = Phase::Failed;
+        s_reason = s_error(s_ctx);
+        LOG_ERROR("OpenFG: generation failed, FG off: {}", s_reason);
+    }
+    else
+    {
+        // a size / format change: rebuilt at the next inputs
+        LOG_WARN("OpenFG: generation refused: {}", s_error(s_ctx));
+        s_width = 0;
+    }
+
+    return false;
+}
+
+std::string Status()
+{
+    std::lock_guard<std::mutex> lock(s_mutex);
+
+    switch (s_phase)
+    {
+    case Phase::Idle:
+        return s_reason.empty() ? "waiting for the first frame" : "off: " + s_reason;
+    case Phase::Building:
+        return std::format("building pipelines for {}x{} (first run: a few seconds)", s_width, s_height);
+    case Phase::Ready:
+        return std::format("running at {}x{}", s_width, s_height);
+    default:
+        return "off: " + s_reason;
+    }
+}
+
+void Timings(float& realMs, float& generatedMs)
+{
+    std::lock_guard<std::mutex> lock(s_mutex);
+    realMs = generatedMs = 0.0f;
+
+    if (s_ctx == nullptr || s_info == nullptr)
+        return;
+
+    OfgInfo info { sizeof(info) };
+
+    if (s_info(s_ctx, &info) == OFG_OK)
+    {
+        realMs = info.gpu_ms_real;
+        generatedMs = info.gpu_ms_generated;
+    }
+}
+
+void Shutdown()
+{
+    std::lock_guard<std::mutex> lock(s_mutex);
+    ++s_buildId;
+
+    if (s_ctx != nullptr)
+        s_destroy(s_ctx);
+
+    s_ctx = nullptr;
+    s_phase = Phase::Idle;
+    s_width = 0;
+}
+
+} // namespace OpenFG

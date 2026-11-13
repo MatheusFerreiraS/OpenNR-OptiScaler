@@ -1,0 +1,103 @@
+/* SPDX-License-Identifier: MIT
+ * OpenFG runtime: frame generation (DLSS-FG reimplementation, preset C / FG Lite) recorded into the host's D3D12
+ * command lists. RX 9000 (RDNA4) only for now. docs/FASE8-RUNTIME.md.
+ *
+ * Per real frame, two recordings with the same slot (0..OFG_SLOTS-1, e.g. frame id % 4):
+ *   1. OfgRecordFrameInputs: depth, motion vectors, HUD-less and UI are copied into the slot (on a list that runs
+ *      while the game still owns them, e.g. where an FG prepare pass runs).
+ *   2. OfgRecordGenerate: the backbuffer of the same frame, then the real-frame half of the algorithm and `count`
+ *      generated frames between the previous real frame and this one, written to outputs[0..count-1].
+ * Texture states are given by the host and left as given. Buffers of the runtime are released late (the runtime
+ * does not wait for the host's queues): keep a context alive while its lists may still run.
+ */
+#ifndef OPENFG_API_H
+#define OPENFG_API_H
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#if defined(OPENFG_BUILD)
+#define OFG_API __declspec(dllexport)
+#else
+#define OFG_API __declspec(dllimport)
+#endif
+
+#define OFG_ABI_VERSION 1u
+#define OFG_SLOTS 4u
+#define OFG_MAX_GENERATED 4u
+
+typedef enum OfgResult {
+    OFG_OK = 0,
+    OFG_ERROR = 1,        /* see OfgGetLastError; the context should be dropped */
+    OFG_UNSUPPORTED = 2,  /* size, format or GPU not supported */
+    OFG_BAD_ARGS = 3
+} OfgResult;
+
+typedef struct OfgContext OfgContext;
+
+typedef struct OfgTexture {
+    void* resource;   /* ID3D12Resource* (2D, one mip) */
+    uint32_t state;   /* D3D12_RESOURCE_STATES it is in, left so */
+} OfgTexture;
+
+typedef void (*OfgLogFn)(int level /* 0 info, 1 warn, 2 error */, const char* message);
+
+typedef struct OfgCreateInfo {
+    uint32_t size;               /* sizeof(OfgCreateInfo) */
+    void* device;                /* ID3D12Device* of the host */
+    uint32_t width, height;      /* backbuffer / generated frame size */
+    uint32_t format;             /* DXGI_FORMAT of backbuffer and outputs */
+    const wchar_t* dlssg_dll;    /* nvngx_dlssg.dll the weights are read from */
+    const wchar_t* shader_dir;   /* folder of the .spv files; null: "openfg" beside OpenFgRuntime.dll */
+    const wchar_t* cache_dir;    /* pipeline cache; null: %LOCALAPPDATA%\OpenFG */
+    OfgLogFn log;                /* optional */
+} OfgCreateInfo;
+
+typedef struct OfgFrameInputs {
+    uint32_t size;               /* sizeof(OfgFrameInputs) */
+    OfgTexture depth;            /* required: R32 / D32 / D32S8 / R16 / D16 */
+    OfgTexture motion_vectors;   /* required: RG16F / RG32F / RGBA16F (xy), current -> previous */
+    OfgTexture hudless;          /* optional: the frame without UI; null = the backbuffer */
+    OfgTexture ui;               /* optional: UI color + alpha (premultiplied); null = from HUD-less as the DLL's path C (max |bb - hl| > 0.07) */
+    uint32_t render_width, render_height;   /* used area of depth (and MVs) from (0, 0); 0 = texture size */
+    float mv_scale[2];           /* MV texel * mv_scale = offset in UV (0..1) units (Streamline mvecScale) */
+    float clip_to_prev_clip[16]; /* row-major, row vector (Streamline); all zero = identity */
+    float prev_clip_to_clip[16]; /* its inverse as the game gives it (Streamline); all zero = inverted here */
+    uint32_t depth_inverted;     /* 1: near = 1 (reverse Z) */
+    uint32_t reset;              /* 1: camera cut, no history */
+} OfgFrameInputs;
+
+typedef struct OfgGenerateDesc {
+    uint32_t size;               /* sizeof(OfgGenerateDesc) */
+    OfgTexture backbuffer;       /* the real frame with UI, `format` */
+    OfgTexture outputs[OFG_MAX_GENERATED];
+    uint32_t count;              /* generated frames: output k at t = (k + 1) / (count + 1) */
+} OfgGenerateDesc;
+
+typedef struct OfgInfo {
+    uint32_t size;               /* sizeof(OfgInfo) */
+    uint32_t frames;             /* OfgRecordGenerate calls */
+    uint32_t interpolated;       /* of them with history (the others copied the backbuffer) */
+    float gpu_ms_real;           /* last measured GPU time of the real-frame part (incl. copies) */
+    float gpu_ms_generated;      /* ... per generated frame */
+    char gpu_name[64];
+} OfgInfo;
+
+OFG_API uint32_t OfgGetAbiVersion(void);
+/* Builds the pipelines (first run: a few seconds, then cached) and converts the weights. */
+OFG_API OfgResult OfgCreate(const OfgCreateInfo* info, OfgContext** out);
+OFG_API void OfgDestroy(OfgContext* ctx);
+OFG_API OfgResult OfgRecordFrameInputs(OfgContext* ctx, void* command_list, uint32_t slot, const OfgFrameInputs* in);
+/* *interpolated = 1 when outputs hold generated frames, 0 when they got the backbuffer (no history yet). */
+OFG_API OfgResult OfgRecordGenerate(OfgContext* ctx, void* command_list, uint32_t slot, const OfgGenerateDesc* desc,
+                                    uint32_t* interpolated);
+OFG_API OfgResult OfgGetInfo(OfgContext* ctx, OfgInfo* info);
+/* last error of the context, or of the last OfgCreate when ctx is null */
+OFG_API const char* OfgGetLastError(OfgContext* ctx);
+
+#ifdef __cplusplus
+}
+#endif
+#endif

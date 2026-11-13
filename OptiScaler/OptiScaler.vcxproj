@@ -324,6 +324,8 @@ copy NUL "$(SolutionDir)x64\Release\a\!! EXTRACT ALL FILES TO GAME FOLDER !!" /Y
     <ClInclude Include="upscalers\fsr31\FSRDFeature_Dx12.h" />
     <ClInclude Include="upscalers\opennr_rr\opennr_rr_api.h" />
     <ClInclude Include="upscalers\opennr_rr\OpenNrRrFeature_Dx12.h" />
+    <ClInclude Include="framegen\openfg\OpenFG_Bridge.h" />
+    <ClInclude Include="framegen\openfg\openfg_api.h" />
     <ClInclude Include="upscalers\opennr_rr\OpenNrRrOutputNr.h" />
     <ClInclude Include="upscalers\opennr_rr\OpenNrRrFeature_Vk.h" />
     <ClInclude Include="framegen\reprojection\Reprojection_Dx12.h" />
@@ -672,6 +674,7 @@ copy NUL "$(SolutionDir)x64\Release\a\!! EXTRACT ALL FILES TO GAME FOLDER !!" /Y
     <ClCompile Include="shaders\fsrd_preprocess\FSRDPreprocessor_Dx12.cpp" />
     <ClCompile Include="upscalers\fsr31\FSRDFeature_Dx12.cpp" />
     <ClCompile Include="upscalers\opennr_rr\OpenNrRrFeature_Dx12.cpp" />
+    <ClCompile Include="framegen\openfg\OpenFG_Bridge.cpp" />
     <ClCompile Include="upscalers\opennr_rr\OpenNrRrFeature_Vk.cpp" />
     <ClCompile Include="upscalers\fsr31\FSR31Feature_Dx12.cpp" />
     <ClCompile Include="shaders\reproject\mouseInputs\InputCollection.cpp" />

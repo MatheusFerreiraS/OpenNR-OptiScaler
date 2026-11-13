@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "menu_common.h"
+#include <framegen/openfg/OpenFG_Bridge.h>
 #include <dlssnr/DlssNr_ExposureScan.h>
 
 #include <algorithm>
@@ -6322,6 +6323,7 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
         { FGOutput::DLSSG, "DLSSG", "DLSSG output\nCan be used in conjuction with Nukem's for example" },
         { FGOutput::XeFG, "XeFG", "XeFG - heaviest, but best universal FG\n\nXeFG 3 overall deals best with HUD\n\nEnable UI Composition if HUD ghosting" },
         { FGOutput::Reprojection, "Reprojection (WIP)", "Reprojects the game image using new mouse data\nKinda like Reflex 2, perceived latency improvement\n\n- REQUIRES DLSSG VIA STREAMLINE AS INPUT\n- Only works with first person perspective games\n- Only mouse, no controller\n- If possible, disable any mouse/camera smoothing in the game\n" },
+        { FGOutput::OpenFG, "OpenFG (experimental)", "OpenFG: our DLSS-FG reimplementation (FG Lite network), RX 9000 only\n\nRuns on the FSR FG swapchain and pacing, the frames come from OpenFgRuntime.dll\nNeeds nvngx_dlssg.dll in the game's folder (the weights come from it)\n2X; 1280x720 to 2048x1440, SDR only for now" },
     };
 
     // clang-format on
@@ -6376,12 +6378,17 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
     // D3D9 presents generated frames through its XeFG presenter only
     const bool d3d9Route = state.swapchainApi == API::DX9 || state.swapchainInteropApi == SwapchainInteropApi::Dx9wDx12;
     outputOptions[fsrfgOutputIndex].set_disabled(d3d9Route, "Unsupported API");
+
+    // OpenFG output requirements: D3D12 through the FSR FG output
+    auto constexpr openfgOutputIndex = (uint32_t) FGOutput::OpenFG;
+    outputOptions[openfgOutputIndex].set_disabled(state.swapchainApi != API::DX12 || d3d9Route, "D3D12 only");
     outputOptions[dlssgOutputIndex].set_disabled(d3d9Route, "Unsupported API");
 
     if (finalImageOptiFg)
     {
         const std::string xefgOnly = "With NR without upscaling, OptiFG runs on XeFG or DLSSG only";
         outputOptions[fsrfgOutputIndex].set_disabled(true, xefgOnly);
+        outputOptions[(uint32_t) FGOutput::OpenFG].set_disabled(true, xefgOnly);
 
         const auto output = config->FGOutput.value_or_default();
         const bool finalImageOutput =
@@ -6547,7 +6554,12 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
             state.activeFgInput == FGInput::NoFG)
             configFgOutput = FGOutput::NoFG;
 
-        state.fgSettingsChanged = state.activeFgOutput != configFgOutput ||
+        // OpenFG runs as the FSR FG output
+        const bool configOpenFg = configFgOutput == FGOutput::OpenFG;
+        if (configOpenFg)
+            configFgOutput = FGOutput::FSRFG;
+
+        state.fgSettingsChanged = state.activeFgOutput != configFgOutput || state.openFgActive != configOpenFg ||
                                   state.activeFgInput != config->FGInput.value_or_default() || nvngxFgChanged;
 
         if (state.fgSettingsChanged)
@@ -6555,6 +6567,16 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
             ImGui::Spacing();
             ImGui::TextColored(StatusError(), "Save Settings and restart to apply the changes");
             ImGui::Spacing();
+        }
+
+        if (state.openFgActive)
+        {
+            ImGui::Text("OpenFG: %s", OpenFG::Status().c_str());
+            float realMs = 0.0f, generatedMs = 0.0f;
+            OpenFG::Timings(realMs, generatedMs);
+
+            if (realMs > 0.0f)
+                ImGui::Text("OpenFG GPU: %.2f ms per real frame + %.2f ms per generated", realMs, generatedMs);
         }
 
         // XeFG input to XeFG output: the game's own XeFG, like Override DLSSG Ratio

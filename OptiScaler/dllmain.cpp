@@ -1918,6 +1918,14 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReserv
         }
         State::Instance().activeFgInput = Config::Instance()->FGInput.value_or_default();
         State::Instance().activeFgOutput = Config::Instance()->FGOutput.value_or_default();
+
+        // OpenFG rides on the FSR FG output (the FFX swapchain), only the generation is its own
+        if (State::Instance().activeFgOutput == FGOutput::OpenFG)
+        {
+            State::Instance().activeFgOutput = FGOutput::FSRFG;
+            State::Instance().openFgActive = true;
+        }
+
         State::Instance().activeFgNvngx = Config::Instance()->FGNvngxReplacement.value_or_default();
 
         // Ensure valid FG configuration

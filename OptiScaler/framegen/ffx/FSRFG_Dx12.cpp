@@ -5,6 +5,7 @@
 #include <State.h>
 #include <Util.h>
 
+#include <framegen/openfg/OpenFG_Bridge.h>
 #include <hudfix/Hudfix_Dx11.h>
 #include <hudfix/Hudfix_Dx12.h>
 
@@ -625,6 +626,53 @@ bool FSRFG_Dx12::Dispatch()
         LOG_DEBUG("D3D12_Dispatch result: {0}, frame: {1}, fIndex: {2}, commandList: {3:X}", retCode, willDispatchFrame,
                   fIndex, (size_t) dfgPrepare.commandList);
 
+        // OpenFG: this frame's depth, motion vectors, HUD-less and UI copied on the same list, while they are valid
+        if (retCode == FFX_API_RETURN_OK && OpenFG::Active())
+        {
+            DXGI_SWAP_CHAIN_DESC scDesc {};
+
+            if (_swapChain->GetDesc(&scDesc) == S_OK)
+            {
+                auto velocity = GetResource(FG_ResourceType::Velocity, fIndex);
+                auto depth = GetResource(FG_ResourceType::Depth, fIndex);
+
+                OpenFG::FrameInputs in {};
+                in.depth = depth->GetResource();
+                in.depthState = depth->state;
+                in.motionVectors = velocity->GetResource();
+                in.motionVectorsState = velocity->state;
+
+                if (auto hudless = GetResource(FG_ResourceType::HudlessColor, fIndex);
+                    hudless && IsResourceReady(FG_ResourceType::HudlessColor, fIndex))
+                {
+                    in.hudless = hudless->GetResource();
+                    in.hudlessState = hudless->state;
+                }
+
+                if (auto ui = GetResource(FG_ResourceType::UIColor, fIndex);
+                    ui && IsResourceReady(FG_ResourceType::UIColor, fIndex))
+                {
+                    in.ui = ui->GetResource();
+                    in.uiState = ui->state;
+                }
+
+                in.renderWidth = dfgPrepare.renderSize.width;
+                in.renderHeight = dfgPrepare.renderSize.height;
+                // as the DLSSG output: the MV texel times the scale is in pixels of the MV texture
+                const float mvWidth = velocity->width > 0 ? (float) velocity->width : 1.0f;
+                const float mvHeight = velocity->height > 0 ? (float) velocity->height : 1.0f;
+                in.mvScale[0] = _mvScaleX[fIndex] / mvWidth;
+                in.mvScale[1] = _mvScaleY[fIndex] / mvHeight;
+                in.clipToPrevClip = _clipToPrevClip[fIndex];
+                in.prevClipToClip = _prevClipToClip[fIndex];
+                in.invertedDepth = IsInvertedDepth();
+                in.reset = !config->FGSkipReset.value_or_default() && _reset[fIndex] != 0;
+
+                OpenFG::RecordInputs(_device, _fgCommandList[fIndex], (uint32_t) (willDispatchFrame % BUFFER_COUNT),
+                                     scDesc.BufferDesc.Width, scDesc.BufferDesc.Height, scDesc.BufferDesc.Format, in);
+            }
+        }
+
         if (retCode == FFX_API_RETURN_OK)
         {
             _fgCommandList[fIndex]->Close();
@@ -1041,6 +1089,34 @@ ffxReturnCode_t FSRFG_Dx12::DispatchCallback(ffxDispatchDescFrameGeneration* par
 
     callbackLock.unlock();
 
+    // OpenFG generates instead of the FFX interpolation; anything short of that: no generated frames this time
+    if (OpenFG::Active())
+    {
+        if (params->numGeneratedFrames > 0)
+        {
+            ID3D12Resource* outputs[4] {};
+            D3D12_RESOURCE_STATES outputStates[4] {};
+            const uint32_t count = std::min<uint32_t>(params->numGeneratedFrames, 4);
+
+            for (uint32_t i = 0; i < count; ++i)
+            {
+                outputs[i] = (ID3D12Resource*) params->outputs[i].resource;
+                outputStates[i] = GetD3D12State((FfxApiResourceState) params->outputs[i].state);
+            }
+
+            if (!OpenFG::Generate(cmdList, (uint32_t) (params->frameID % BUFFER_COUNT),
+                                  (ID3D12Resource*) params->presentColor.resource,
+                                  GetD3D12State((FfxApiResourceState) params->presentColor.state), outputs, outputStates,
+                                  count))
+            {
+                params->numGeneratedFrames = 0;
+            }
+        }
+
+        _lastFrameId = params->frameID;
+        return FFX_API_RETURN_OK;
+    }
+
     auto dispatchResult = FfxApiProxy::D3D12_Dispatch(&_fgContext, &params->header);
     LOG_DEBUG("D3D12_Dispatch result: {}, fIndex: {}", (UINT) dispatchResult, fIndex);
 
@@ -1099,6 +1175,9 @@ bool FSRFG_Dx12::Shutdown()
     }
 
     ReleaseObjects();
+
+    if (OpenFG::Active())
+        OpenFG::Shutdown();
 
     return true;
 }

@@ -60,7 +60,8 @@ enum class FGOutput : uint32_t
     FSRFG,
     DLSSG,
     XeFG,
-    Reprojection
+    Reprojection,
+    OpenFG // runs as FSRFG (FFX swapchain and pacing), the OpenFG runtime generates the frames
 };
 
 template <> struct EnumConfig<FGOutput>
@@ -73,6 +74,7 @@ template <> struct EnumConfig<FGOutput>
         { FGOutput::DLSSG, "DLSSG" },
         { FGOutput::XeFG, "XeFG" },
         { FGOutput::Reprojection, "Reprojection" },
+        { FGOutput::OpenFG, "OpenFG" },
     };
 };
 
@@ -211,6 +213,7 @@ class State
     FGInput activeFgInput = FGInput::NoFG;
     bool externalFrameGeneration = false; // startup-only: do not switch hook ownership live
     FGOutput activeFgOutput = FGOutput::NoFG;
+    bool openFgActive = false; // FGOutput=OpenFG: activeFgOutput is FSRFG, OpenFG generates in its callback
     // This should be set to a non-None value only if all other requirements are met and nvngx can be used
     FGNvngxReplacement activeFgNvngx = FGNvngxReplacement::None;
 
