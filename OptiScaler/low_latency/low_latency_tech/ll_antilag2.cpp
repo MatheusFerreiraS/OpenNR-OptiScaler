@@ -207,6 +207,15 @@ void AntiLag2::set_async_marker(IUnknown* pCommandQueue, const MarkerParams& mar
         // XT); with more than one generated frame per real one every present goes as a real frame.
         const bool multiFrame = ReflexHooks::dlssgFrameCountToGenerate() > 1;
         const bool repeated = previous_frame_id == marker_params.frame_id && !presentMarkersStalled;
+
+        // 4X and up: the driver's Anti-Lag waits inside every Present, up to 200 ms, for the GPU to reach the first work
+        // of one of the last 6 presents (amdxc64, OpenFG FASE10-PACING), unless frame generation was declared within
+        // the last 4 presents and this one is real. 4+ presents per real frame fit 6 presents in under 2 real frames
+        // and it stalled. So each present declares frame generation (an interpolated type, which only arms that
+        // countdown) and then goes as real. 2X / 3X stay as they were.
+        if (ReflexHooks::dlssgFrameCountToGenerate() >= 3)
+            set_fg_type(true, marker_params.frame_id);
+
         set_fg_type(!multiFrame && marker_params.interpolated.value_or(repeated), marker_params.frame_id);
         previous_frame_id = marker_params.frame_id;
     }

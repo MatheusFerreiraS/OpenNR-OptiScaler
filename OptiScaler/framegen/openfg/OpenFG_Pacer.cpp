@@ -3,6 +3,7 @@
 
 #ifndef OPENFG_PACER_STANDALONE
 #include <State.h>
+#include <hooks/Amdxc64_Hooks.h>
 #endif
 
 #include <atomic>
@@ -21,7 +22,7 @@ namespace
 
 using Clock = std::chrono::steady_clock;
 
-constexpr uint32_t Sets = 3;     // real frames in flight: one being generated, one being presented, one spare
+constexpr uint32_t Sets = 4;     // real frames in flight: one being generated, one being presented, two spare
 constexpr uint32_t Lists = 16;   // command allocators per ring
 constexpr uint32_t MaxGen = 5;
 constexpr uint64_t MaxCopiesAhead = 2; // copies into the swapchain not yet done on the GPU before the next one waits
@@ -59,6 +60,74 @@ void WaitUntil(Clock::time_point t)
         YieldProcessor();
     }
 }
+
+// The AMD driver's Anti-Lag interface (Anti-Lag 2 SDK, MIT: ffx_antilag2_dx12.h), only for the frame generation
+// declaration below
+struct DECLSPEC_UUID("44085fbe-e839-40c5-bf38-0ebc5ab4d0a6") AmdAntiLagApi : public IUnknown
+{
+    virtual HRESULT STDMETHODCALLTYPE UpdateAntiLagState(void* data) = 0;
+};
+
+struct AmdAntiLagData2 // APIData_v2
+{
+    uint32_t size;
+    uint32_t version;
+    uint32_t flags; // bit 2: signalFgFrameType, bit 3: isInterpolatedFrame
+    uint64_t frameIndex;
+    uint64_t reserved[19];
+};
+static_assert(sizeof(AmdAntiLagData2) == 176);
+
+// The driver's Anti-Lag (amdxc64, regular or Anti-Lag 2) waits inside Present, up to 200 ms, for the GPU to reach the
+// first work of one of the last 6 presents, unless an interpolated frame was declared within the last 4 presents and
+// this present is real. With 4+ presents per real frame that wait came every real frame (test 13/14). Before each of
+// our presents: "interpolated" (arms the countdown), then "real". No state change otherwise (no enable / disable).
+class FrameGenDeclaration
+{
+  public:
+    void Init(ID3D12Device* device)
+    {
+        HMODULE amd = GetModuleHandleW(L"amdxc64.dll");
+        using Create = HRESULT(__cdecl*)(IUnknown*, REFIID, void**);
+        auto create = amd ? reinterpret_cast<Create>(GetProcAddress(amd, "AmdExtD3DCreateInterface")) : nullptr;
+
+        if (create == nullptr)
+            return;
+
+#ifndef OPENFG_PACER_STANDALONE
+        Amdxc64Hooks::giveGameAl2Proxy = false;
+#endif
+        create(device, __uuidof(AmdAntiLagApi), reinterpret_cast<void**>(&_api));
+#ifndef OPENFG_PACER_STANDALONE
+        Amdxc64Hooks::giveGameAl2Proxy = true;
+#endif
+        LOG_INFO("OpenFG pacer: driver Anti-Lag interface {}", _api ? "found, frame generation declared per present"
+                                                                   : "not found");
+    }
+
+    void BeforePresent()
+    {
+        if (_api == nullptr)
+            return;
+
+        AmdAntiLagData2 d {};
+        d.size = sizeof(d);
+        d.version = 2;
+        d.flags = 4 | 8;
+        _api->UpdateAntiLagState(&d);
+        d.flags = 4;
+        _api->UpdateAntiLagState(&d);
+    }
+
+    ~FrameGenDeclaration()
+    {
+        if (_api)
+            _api->Release();
+    }
+
+  private:
+    AmdAntiLagApi* _api = nullptr;
+};
 
 // Plain format of the same layout (the runtime writes typed UAVs; a copy to the swapchain only needs the family)
 DXGI_FORMAT PlainFormat(DXGI_FORMAT f)
@@ -211,6 +280,7 @@ class Pacer final : public IDXGISwapChain4
 
         _game.Init(_device, gameQueue);
         _present.Init(_device, presentQueue);
+        _declare.Init(_device);
 
         CreateBuffers();
         RefreshCache();
@@ -879,6 +949,10 @@ class Pacer final : public IDXGISwapChain4
             }
         }
 
+        // our own presents (4X+): frame generation declared to the driver's Anti-Lag; straight-through ones as before
+        if (!protect)
+            _declare.BeforePresent();
+
         const auto t = Clock::now();
         t_presenting = true;
         const HRESULT hr = params ? _inner->Present1(sync, flags, params) : _inner->Present(sync, flags);
@@ -1074,6 +1148,7 @@ class Pacer final : public IDXGISwapChain4
 
     Ring _game;    // the queue Streamline and the game use (where it writes our buffers)
     Ring _present; // the real swapchain's queue
+    FrameGenDeclaration _declare;
 
     // copies of what Streamline asks the swapchain for
     std::mutex _cacheMutex;
