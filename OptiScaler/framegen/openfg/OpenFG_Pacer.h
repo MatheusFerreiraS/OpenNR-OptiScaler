@@ -11,6 +11,12 @@
 //   out buffers of its own, drops Streamline's generated present, keeps a copy of the real one and returns at once;
 // - a thread of the pacer presents the N generated frames and then the real one to OptiScaler's own swapchain wrapper,
 //   one present at a time, spaced on the CPU over the real frame interval, no GPU waits ahead of a present.
+// - the real swapchain presents on a queue of the pacer (as the FFX swapchain does): the game's queue, where Streamline
+//   paces with GPU waits, never holds our presents, and the AMD driver's Anti-Lag wait inside Present (it waits for the
+//   GPU to reach work of the last 6 presents, up to 200 ms) sees only our copies there, which never wait on the GPU.
+// - Streamline's calls that would reach DXGI while we present (GetFullscreenState, GetDesc, frame statistics) are
+//   answered from copies: DXGI holds a swapchain lock for the whole Present, and Streamline's pacer thread blocked on
+//   it could not signal the GPU waits the driver's Anti-Lag wait was waiting for (test 13: 200 ms each time).
 // The real frame is never held: Streamline's calls return at once, and when frames come faster than they are
 // shown the waits are skipped (catch-up) instead of dropping or slowing anything. Below 4X (or with the game's
 // DLSS-FG off) every present goes straight through, as before, with one copy from the pacer's buffer.
@@ -24,9 +30,13 @@
 namespace OpenFG
 {
 
-// Puts the pacer between Streamline and `inner` (OptiScaler's wrapper of the real swapchain) when the ini asks for it
-// on this route. Returns what the caller gets as its swapchain: the pacer, or `inner` unchanged.
-IDXGISwapChain1* WrapWithPacer(IDXGISwapChain1* inner, IUnknown* queue);
+// The queue the real swapchain should be created on: a queue of the pacer's (AddRef'd, the caller releases it after
+// creation) when the pacer goes on this swapchain, else `gameQueue` itself (AddRef'd too).
+IUnknown* PacerPresentQueue(IUnknown* gameQueue);
+
+// Puts the pacer between Streamline and `inner` (OptiScaler's wrapper of the real swapchain, created on
+// `presentQueue`). Returns what the caller gets as its swapchain: the pacer, or `inner` unchanged.
+IDXGISwapChain1* WrapWithPacer(IDXGISwapChain1* inner, IUnknown* gameQueue, IUnknown* presentQueue);
 
 // A pacer is installed (Evaluate may hand frames to it)
 bool PacerInstalled();

@@ -1128,9 +1128,21 @@ HRESULT DxgiFactoryHooks::CreateSwapChainForHwnd(IDXGIFactory2* realFactory, IUn
                 State::Instance().skipHeapCapture = true;
         }
 
+        // OpenFG 4X and up: the real swapchain presents on a queue of the pacer, not on the game's (where Streamline
+        // paces with GPU waits); nullptr when the pacer does not go on this swapchain
+        IUnknown* pacerQueue = nullptr;
+        if (!_skipFGSwapChainCreation)
+        {
+            IUnknown* realQueue = nullptr;
+            if (!Util::CheckForRealObject(__FUNCTION__, pDevice, &realQueue))
+                realQueue = pDevice;
+            pacerQueue = OpenFG::PacerPresentQueue(realQueue);
+        }
+        IUnknown* createDevice = pacerQueue != nullptr ? pacerQueue : pDevice;
+
         {
             ScopedSkipParentWrapping skipParentWrapping {};
-            result = o_CreateSwapChainForHwnd(realFactory, pDevice, hWnd, &localDesc,
+            result = o_CreateSwapChainForHwnd(realFactory, createDevice, hWnd, &localDesc,
                                               pFullscreenDesc != nullptr ? &localFullscreenDesc : nullptr,
                                               pRestrictToOutput, ppSwapChain);
 
@@ -1145,7 +1157,7 @@ HRESULT DxgiFactoryHooks::CreateSwapChainForHwnd(IDXGIFactory2* realFactory, IUn
 
                 DeferredRelease::Collect();
                 std::this_thread::sleep_for(std::chrono::milliseconds(50));
-                result = o_CreateSwapChainForHwnd(realFactory, pDevice, hWnd, &localDesc,
+                result = o_CreateSwapChainForHwnd(realFactory, createDevice, hWnd, &localDesc,
                                                   pFullscreenDesc != nullptr ? &localFullscreenDesc : nullptr,
                                                   pRestrictToOutput, ppSwapChain);
 
@@ -1190,7 +1202,8 @@ HRESULT DxgiFactoryHooks::CreateSwapChainForHwnd(IDXGIFactory2* realFactory, IUn
             WrappedIDXGISwapChain4* wrapped;
             if ((*ppSwapChain)->QueryInterface(IID_PPV_ARGS(&wrapped)) != S_OK)
             {
-                *ppSwapChain = new WrappedIDXGISwapChain4(realSC, readDevice, hWnd, localDesc.Flags, false);
+                *ppSwapChain = new WrappedIDXGISwapChain4(realSC, pacerQueue != nullptr ? pacerQueue : readDevice, hWnd,
+                                                          localDesc.Flags, false);
 
                 LOG_DEBUG("Created new WrappedIDXGISwapChain4: {0:X}, pDevice: {1:X}", (uintptr_t) *ppSwapChain,
                           (uintptr_t) pDevice);
@@ -1202,8 +1215,8 @@ HRESULT DxgiFactoryHooks::CreateSwapChainForHwnd(IDXGIFactory2* realFactory, IUn
 
                 // OpenFG 4X and up: its pacer goes between Streamline and the wrapper (the State pointers stay on the
                 // wrapper, which the pacer keeps alive)
-                if (!_skipFGSwapChainCreation)
-                    *ppSwapChain = OpenFG::WrapWithPacer(*ppSwapChain, readDevice);
+                if (pacerQueue != nullptr)
+                    *ppSwapChain = OpenFG::WrapWithPacer(*ppSwapChain, readDevice, pacerQueue);
             }
             else
             {
@@ -1214,6 +1227,10 @@ HRESULT DxgiFactoryHooks::CreateSwapChainForHwnd(IDXGIFactory2* realFactory, IUn
         {
             LOG_ERROR("CreateSwapChainForHwnd failed: {:X}", (UINT) result);
         }
+
+        // the swapchain (and the pacer) hold their own references to it
+        if (pacerQueue != nullptr)
+            pacerQueue->Release();
     }
 
     if (firstCall)
