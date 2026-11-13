@@ -52,7 +52,12 @@ bool Nvngx_OpenFG::isDx12Available()
     return std::filesystem::exists(Util::DllPath().parent_path() / L"OpenFgRuntime.dll", ec);
 }
 
-int Nvngx_OpenFG::getMaxFakeFramesCount() { return (int) OpenFG::MaxGenerated; }
+static int MaxGeneratedSetting()
+{
+    return std::clamp(Config::Instance()->OpenFGMaxGenerated.value_or_default(), 1, (int) OpenFG::MaxGenerated);
+}
+
+int Nvngx_OpenFG::getMaxFakeFramesCount() { return MaxGeneratedSetting(); }
 
 NVSDK_NGX_Result Nvngx_OpenFG::D3D12_GetScratchBufferSize(NVSDK_NGX_Feature InFeatureId,
                                                           const NVSDK_NGX_Parameter* InParameters,
@@ -337,7 +342,7 @@ static NVSDK_NGX_Result GetCurrentSettingsCallback(Nvngx_OpenFG_Handle* InHandle
 
     InParameters->Set("DLSSG.MustCallEval", 1);
     InParameters->Set("DLSSG.BurstCaptureRunning", 0);
-    InParameters->Set("DLSSG.MultiFrameCountMax", (int) OpenFG::MaxGenerated);
+    InParameters->Set("DLSSG.MultiFrameCountMax", MaxGeneratedSetting());
 
     return NVSDK_NGX_Result_Success;
 }
@@ -358,7 +363,7 @@ NVSDK_NGX_Result Nvngx_OpenFG::D3D12_PopulateParameters_Impl(NVSDK_NGX_Parameter
 
     InParameters->Set("DLSSG.GetCurrentSettingsCallback", &GetCurrentSettingsCallback);
     InParameters->Set("DLSSG.EstimateVRAMCallback", &EstimateVRAMCallback);
-    InParameters->Set("DLSSG.MultiFrameCountMax", (int) OpenFG::MaxGenerated);
+    InParameters->Set("DLSSG.MultiFrameCountMax", MaxGeneratedSetting());
 
     return NVSDK_NGX_Result_Success;
 }

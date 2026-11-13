@@ -553,6 +553,19 @@ static HRESULT LocalPresent(IDXGISwapChain* pSwapChain, UINT SyncInterval, UINT 
         }
 
         Flags |= DXGI_PRESENT_DO_NOT_WAIT;
+
+        static bool told = false;
+        if (!told)
+        {
+            told = true;
+            void* fn = (*reinterpret_cast<void***>(pSwapChain))[8]; // IDXGISwapChain::Present
+            HMODULE mod = nullptr;
+            wchar_t name[MAX_PATH] = L"?";
+            if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                                   (LPCWSTR) fn, &mod))
+                GetModuleFileNameW(mod, name, MAX_PATH);
+            LOG_INFO("OpenFG: the swapchain's Present at {} is in {}", fn, wstring_to_string(name));
+        }
     }
 
     if (pPresentParameters == nullptr)

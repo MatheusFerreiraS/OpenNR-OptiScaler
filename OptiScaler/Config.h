@@ -1397,6 +1397,9 @@ class Config
     // FGOutput=OpenFG on the FSR FG swapchain (inputs other than the game's DLSS-FG): its own on/off, on by default
     CustomOptional<bool> OpenFGEnabled { true };
     CustomOptional<int> OpenFGPreset { 0 }; // OfgPreset: 0 = C (FG Lite), 1 = A
+    // Most generated frames per real one offered to the game as its DLSS-FG: 2 (3X); 3..5 go through Streamline's
+    // own multi frame pacing, which holds the present ~200 ms per real frame on this route (Cyberpunk, RX 9070 XT)
+    CustomOptional<int> OpenFGMaxGenerated { 2 };
     CustomOptional<bool> FGUseMutexForSwapchain { true };
     CustomOptional<bool> FGMakeMVCopy { true };
     CustomOptional<bool> FGMakeDepthCopy { true };
