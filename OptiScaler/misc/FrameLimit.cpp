@@ -78,13 +78,15 @@ float FrameLimit::targetFps()
         if (refresh <= 0 || now - checked > 2'000'000'000ull)
         {
             checked = now;
+            // the window can be gone for a moment (0 Hz read while the game was minimised): the last rate stays
             const int r = Util::GetActiveRefreshRate(state.currentSwapchainDesc.OutputWindow);
 
-            if (r != refresh)
-                LOG_INFO("OpenFG: display {} Hz, presented frames held under {:.0f} fps at {}X and up", r,
-                         r > 0 ? std::floor(r - r * r / 3600.0) : 0.0, 3);
-
-            refresh = r;
+            if (r > 0 && r != refresh)
+            {
+                LOG_INFO("OpenFG: display {} Hz, presented frames held under {:.0f} fps at 3X and up", r,
+                         std::floor(r - r * r / 3600.0));
+                refresh = r;
+            }
         }
 
         if (refresh > 0)
