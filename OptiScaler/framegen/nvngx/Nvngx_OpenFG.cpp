@@ -282,8 +282,25 @@ NVSDK_NGX_Result Nvngx_OpenFG::D3D12_EvaluateFeature(ID3D12GraphicsCommandList* 
     State::Instance().dlssgDetectedInterpolationCount = (int) count;
 
     // A slow Evaluate holds Streamline's present lock: report it, and calls out of order, once in a while
-    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    const auto t1 = std::chrono::steady_clock::now();
+    const double ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
+    const double gapMs = h->lastEval.time_since_epoch().count() ? std::chrono::duration<double, std::milli>(t0 - h->lastEval).count() : 0.0;
+    h->lastEval = t1;
     h->maxCpuMs = std::max(h->maxCpuMs, ms);
+
+    // Every call for a while after the multiplier changes or calls stop for a moment (focus lost, a print): the gap
+    // between calls says whether the stall is before Evaluate (presents held) or in it
+    if (count != h->lastCount || gapMs > 250.0)
+        h->verbose = 90;
+
+    h->lastCount = count;
+
+    if (h->verbose > 0)
+    {
+        --h->verbose;
+        LOG_INFO("OpenFG call {}: index {} of {}, {:.2f} ms here, {:.1f} ms since the last call", h->evals, index, count,
+                 ms, gapMs);
+    }
 
     if (h->evals % 1000 == 0)
     {

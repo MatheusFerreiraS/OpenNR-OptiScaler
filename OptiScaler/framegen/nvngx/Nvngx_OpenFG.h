@@ -1,6 +1,7 @@
 #pragma once
 #include "IFGNvngx.h"
 #include <d3d12.h>
+#include <chrono>
 
 // OpenFgRuntime.dll as the DLSS-FG provider: Streamline's DLSS-FG presents and paces, calling Evaluate once per
 // generated frame (DLSSG.MultiFrameIndex k of DLSSG.MultiFrameCount N). Each call makes its own frame, the first one
@@ -17,6 +18,9 @@ struct Nvngx_OpenFG_Handle
     uint32_t loggedShape = 0;
     uint32_t outOfOrder = 0;
     double maxCpuMs = 0.0;
+    std::chrono::steady_clock::time_point lastEval {};
+    uint32_t lastCount = 0;
+    uint32_t verbose = 0; // calls still logged one by one
     float clipToPrevClip[16] {}; // the game's Streamline constants of this real frame
     float prevClipToClip[16] {};
 };

@@ -2,6 +2,7 @@
 #include "ll_antilag2.h"
 #include <nvapi/fakenvapi/log.h>
 #include <hooks/Amdxc64_Hooks.h>
+#include <hooks/Reflex_Hooks.h>
 
 inline HRESULT AntiLag2::al2_sleep()
 {
@@ -200,9 +201,13 @@ void AntiLag2::set_async_marker(IUnknown* pCommandQueue, const MarkerParams& mar
             last_present_marker_framecount != 0 &&
             State::Instance().frameCount > last_present_marker_framecount + present_marker_stall_threshold;
 
-        set_fg_type(marker_params.interpolated.value_or(previous_frame_id == marker_params.frame_id &&
-                                                        !presentMarkersStalled),
-                    marker_params.frame_id);
+        // Anti-Lag 2's frame generation type knows one interpolated frame between real ones (FSR FG). Under a game's
+        // multi frame DLSS-FG (Streamline repeats the frame id for every generated present) the driver held the presents
+        // about 100 ms each and the game fell to a few frames per second, staying there (Cyberpunk, OpenFG 3X/4X, RX 9070
+        // XT); with more than one generated frame per real one every present goes as a real frame.
+        const bool multiFrame = ReflexHooks::dlssgFrameCountToGenerate() > 1;
+        const bool repeated = previous_frame_id == marker_params.frame_id && !presentMarkersStalled;
+        set_fg_type(!multiFrame && marker_params.interpolated.value_or(repeated), marker_params.frame_id);
         previous_frame_id = marker_params.frame_id;
     }
 }
