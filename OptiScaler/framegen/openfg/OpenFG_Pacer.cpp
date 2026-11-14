@@ -31,10 +31,7 @@ constexpr uint32_t MaxGen = 5;
 constexpr uint32_t Loose = 4;    // copies of Streamline's own presents that come while the pacer is in charge
 constexpr uint32_t LooseSet = ~0u;
 constexpr uint64_t MaxCopiesAhead = 4;
-#ifndef OPENFG_PACER_LEAD_MS
-#define OPENFG_PACER_LEAD_MS 1.0
-#endif
-constexpr double CopyLeadMs = OPENFG_PACER_LEAD_MS; // the copy's head start on its Present // copies into the swapchain not yet done on the GPU before the next one waits
+constexpr double CopyLeadMs = 4.0;    // the copy's head start on its Present, at most (and 0.9 of a step)
 
 thread_local bool t_presenting = false;
 std::atomic<bool> s_installed { false };
@@ -42,6 +39,37 @@ std::atomic<uint32_t> s_gameFrames { 0 };
 std::atomic<int64_t> s_lastOwnPresent { 0 }; // steady clock ticks of the pacer's last own present
 
 double Ms(Clock::duration d) { return std::chrono::duration<double, std::milli>(d).count(); }
+
+// The high resolution timer alone, no spin: wakes up to ~1 ms late (the timer's resolution is ~0.5 ms), for waits
+// that need no precision (a copy's head start)
+void WaitRoughly(Clock::time_point t)
+{
+    static thread_local HANDLE timer =
+        CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+
+    for (double left = Ms(t - Clock::now()); left > 0.6 && timer != nullptr; left = Ms(t - Clock::now()))
+    {
+        LARGE_INTEGER due { .QuadPart = -static_cast<LONGLONG>(std::min(left - 0.5, 1.0) * 10000.0) };
+
+        if (!SetWaitableTimerEx(timer, &due, 0, nullptr, nullptr, nullptr, 0))
+            return;
+
+        WaitForSingleObject(timer, 50);
+    }
+}
+
+// One sleep on the high resolution timer (it wakes ~0.5 ms after the time asked, up to ~1 ms)
+void Nap(double ms)
+{
+    static thread_local HANDLE timer =
+        CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+    LARGE_INTEGER due { .QuadPart = -static_cast<LONGLONG>(std::max(ms, 0.01) * 10000.0) };
+
+    if (timer != nullptr && SetWaitableTimerEx(timer, &due, 0, nullptr, nullptr, nullptr, 0))
+        WaitForSingleObject(timer, 50);
+    else
+        Sleep(0);
+}
 
 // A high resolution timer a millisecond at a time, then a spin
 void WaitUntil(Clock::time_point t)
@@ -1166,9 +1194,11 @@ class Pacer final : public IDXGISwapChain4
 
             _stats.baseSum += Ms(base - ready);
 
-            // each copy into the swapchain goes this much before its spot (the GPU may be busy with the game's work)
+            // each copy into the swapchain goes this much before its spot (the GPU may be busy with the game's work):
+            // most of a step, so right after the previous Present; only the Present waits for its spot, to the
+            // tenth of a millisecond (4X at 60: flips' spacing off by 0.5 ms rms with 0.4 of a step, 0.05 with this)
             const auto lead = std::chrono::duration_cast<Clock::duration>(
-                std::chrono::duration<double, std::milli>(std::min(CopyLeadMs, step * 0.4)));
+                std::chrono::duration<double, std::milli>(std::min(CopyLeadMs, step * 0.9)));
 
             auto spot = [&](uint32_t k)
             {
@@ -1183,7 +1213,7 @@ class Pacer final : public IDXGISwapChain4
                 else
                 {
                     const auto g = Clock::now();
-                    WaitUntil(target);
+                    WaitRoughly(target); // only the copies wait here: no spin
                     _stats.gridMs += Ms(Clock::now() - g);
                 }
             };
@@ -1344,12 +1374,18 @@ class Pacer final : public IDXGISwapChain4
                 return false;
             }
 
-            // fine-grained: a 1 ms sleep here was up to a millisecond on every real frame
-            if (ms > 1.0)
-                WaitUntil(Clock::now() + std::chrono::microseconds(200));
+            // Asleep until shortly before the generation usually ends, then fine-grained (a spin): the whole wait
+            // spun before (~1 s of CPU every 5 s at 6X/90). Running long past it: polled on the timer.
+            if (ms < _markExpect - 1.0)
+                Nap(std::min(_markExpect - 1.0 - ms, 1.0));
+            else if (ms > _markExpect + 1.0)
+                Nap(0.1);
             else
                 YieldProcessor();
         }
+
+        // how long the generation usually takes after the pick-up (slow average, a long one counts little)
+        _markExpect = _markExpect * 0.9 + std::min(Ms(Clock::now() - start), _markExpect + 2.0) * 0.1;
 
         if (told)
             LOG_WARN("OpenFG pacer: {}: done after {:.0f} ms", what, Ms(Clock::now() - start));
@@ -1902,6 +1938,7 @@ class Pacer final : public IDXGISwapChain4
     } _stats;
 
     double _cpuLast = 0.0;
+    double _markExpect = 0.0; // ms the pacer thread usually waits for a set's generation
     uint32_t _traced = 0;
     uint32_t _slowLogged = 0;
     uint32_t _errorsLogged = 0;
