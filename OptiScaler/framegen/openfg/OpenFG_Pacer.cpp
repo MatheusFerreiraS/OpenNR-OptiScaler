@@ -1121,6 +1121,19 @@ class Pacer final : public IDXGISwapChain4
             // held or capped.
             uint32_t keepEvery = 1;
 
+            // Picked up late (the previous frames still on screen when this one was handed over): the span of this
+            // one shrinks by that much, down to half, so the lateness goes away within a frame or two with every
+            // generated frame kept. Without it a late frame stayed late (the grid only had 2% of slack): with uneven
+            // frame times the thread fell 2-3 frames behind and dropped (pacer_game with jitter).
+            const double behind = Ms(markStart - job.start);
+
+            if (behind > 0.5 && waiting < 2)
+            {
+                const double squeezed = std::max(interval * 0.5, interval - behind);
+                _stats.squeezeMs += interval - squeezed;
+                interval = squeezed;
+            }
+
             if (waiting >= 3)
             {
                 _stats.dropped += gens;
@@ -1713,7 +1726,8 @@ class Pacer final : public IDXGISwapChain4
                      "game present -> real shown avg {:.1f} ms max {:.1f}; pacer thread ms: idle {:.0f}, picked up late "
                      "avg {:.1f}, generated wait {:.0f}, real hand-over wait {:.0f}, real copy wait {:.0f}, grid wait {:.0f}, "
                      "presenting {:.0f}; frames queued avg {:.2f} max {}; copy to the swapchain done on the GPU after the "
-                     "Present call above the window's best avg {:.2f} ms max {:.1f} (best {:.1f}, clocks calibrated), spacing off by {:.2f} ms (rms)",
+                     "Present call above the window's best avg {:.2f} ms max {:.1f} (best {:.1f}, clocks calibrated), spacing off by {:.2f} ms (rms); "
+                     "spans shortened to catch up {:.0f} ms",
                      secs, _stats.presents / secs, _stats.real / secs, _stats.generated, _stats.shownReal,
                      _stats.lostReal, _stats.lateReal, _stats.through, _stats.catchUp,
                      _stats.lateCount ? _stats.lateSum / _stats.lateCount : 0.0, _stats.lateMax, _stats.presentMax,
@@ -1726,7 +1740,7 @@ class Pacer final : public IDXGISwapChain4
                      _stats.markMs, _stats.handMs, _stats.realCopyMs, _stats.gridMs, _stats.presentMs,
                      _stats.readyCount ? (double) _stats.queuedSum / _stats.readyCount : 0.0, _stats.queuedMax,
                      _stats.copyLagCount ? _stats.copyLagSum / _stats.copyLagCount - _stats.copyLagMin : 0.0,
-                     _stats.copyLagCount ? _stats.copyLagMax - _stats.copyLagMin : 0.0, _stats.copyLagCount ? _stats.copyLagMin : 0.0, _stats.gapCount ? std::sqrt(_stats.gapDevSum / _stats.gapCount) : 0.0);
+                     _stats.copyLagCount ? _stats.copyLagMax - _stats.copyLagMin : 0.0, _stats.copyLagCount ? _stats.copyLagMin : 0.0, _stats.gapCount ? std::sqrt(_stats.gapDevSum / _stats.gapCount) : 0.0, _stats.squeezeMs);
 
         _stats = {};
         _stats.since = now;
@@ -1840,7 +1854,7 @@ class Pacer final : public IDXGISwapChain4
         double lateSum = 0.0, lateMax = 0.0, presentMax = 0.0, gpuWaitMs = 0.0;
         // where the pacer thread's time goes, and the game's present to the real frame on screen
         double idleMs = 0.0, markMs = 0.0, handMs = 0.0, realCopyMs = 0.0, gridMs = 0.0, presentMs = 0.0, pickSum = 0.0;
-        double e2rSum = 0.0, e2rMax = 0.0;
+        double e2rSum = 0.0, e2rMax = 0.0, squeezeMs = 0.0;
         uint32_t e2rCount = 0, queuedSum = 0, queuedMax = 0;
         double copyLagSum = 0.0, copyLagMax = -1e9, copyLagMin = 1e9, gapDevSum = 0.0;
         uint32_t copyLagCount = 0, gapCount = 0;
