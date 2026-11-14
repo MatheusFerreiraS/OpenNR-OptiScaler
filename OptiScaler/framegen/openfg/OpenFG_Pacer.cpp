@@ -1127,7 +1127,7 @@ class Pacer final : public IDXGISwapChain4
             // frame times the thread fell 2-3 frames behind and dropped (pacer_game with jitter).
             const double behind = Ms(markStart - job.start);
 
-            if (behind > 0.5 && waiting < 2)
+            if (behind > 0.5)
             {
                 const double squeezed = std::max(interval * 0.5, interval - behind);
                 _stats.squeezeMs += interval - squeezed;
@@ -1136,8 +1136,11 @@ class Pacer final : public IDXGISwapChain4
 
             if (waiting >= 3)
             {
+                // the real frame right away: with a whole interval for it (as before) the thread never caught up and
+                // stayed there, every generated frame dropped (6X at 120 real/s with uneven frame times)
                 _stats.dropped += gens;
                 gens = 0;
+                interval = std::min(interval, 1.0);
             }
             else if (waiting >= 2 && gens > 1)
             {
