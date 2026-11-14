@@ -1406,6 +1406,8 @@ class Config
     // Anti-Lag 2's latency sleep (game thread, frame start) at OpenFG 4X and up: off by default there (test 15: the game
     // thread stalled ~190 ms every few seconds at 4X with it on)
     CustomOptional<bool> OpenFGAntiLagAt4X { false };
+    // Tearing on the pacer's presents (4X+): false = whole frames, the newest at each refresh above the refresh rate
+    CustomOptional<bool> OpenFGAllowTearing { true };
     CustomOptional<bool> FGUseMutexForSwapchain { true };
     CustomOptional<bool> FGMakeMVCopy { true };
     CustomOptional<bool> FGMakeDepthCopy { true };

@@ -7,6 +7,7 @@
 #endif
 #include "OpenFG_StallWatch.h"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -26,6 +27,8 @@ using Clock = std::chrono::steady_clock;
 constexpr uint32_t Sets = 6;     // real frames in flight: generated, waiting for the GPU, being presented, spares
 constexpr uint32_t Lists = 16;   // command allocators per ring
 constexpr uint32_t MaxGen = 5;
+constexpr uint32_t Loose = 4;    // copies of Streamline's own presents that come while the pacer is in charge
+constexpr uint32_t LooseSet = ~0u;
 constexpr uint64_t MaxCopiesAhead = 4; // copies into the swapchain not yet done on the GPU before the next one waits
 
 thread_local bool t_presenting = false;
@@ -263,6 +266,8 @@ struct Job
     uint64_t gensReady = 0;     // game queue point after the generation
     uint32_t token = 0;         // written by the generation list when it is done (0: not marked)
     uint64_t realReady = 0;     // game queue point after the real frame's copy
+    uint32_t loose = 0;         // set == LooseSet: Streamline's own present, in _loose[loose]
+    Clock::time_point realArrived {}; // Streamline handed the real frame over
     bool hasReal = false;       // the real frame is in the set's copy
     bool noReal = false;        // it will not come (Streamline went straight through)
 };
@@ -334,6 +339,10 @@ class Pacer final : public IDXGISwapChain4
         ReleaseBuffers();
 
         for (auto& s : _staging)
+            if (s)
+                s->Release();
+
+        for (auto& s : _loose)
             if (s)
                 s->Release();
 
@@ -504,6 +513,24 @@ class Pacer final : public IDXGISwapChain4
         _readyGenerated = generated;
         _readyTime = Clock::now();
         _readyThread = GetCurrentThreadId();
+
+        // the real frame interval: median of the last 9 Evaluate intervals (Streamline's present calls bunch up)
+        if (_lastEvaluate.time_since_epoch().count() != 0)
+        {
+            const double dt = Ms(_readyTime - _lastEvaluate);
+
+            if (dt > 0.5 && dt < 100.0)
+            {
+                _evalDt[_evalDtNext++ % 9] = dt;
+                double sorted[9];
+                const uint32_t n = std::min<uint32_t>(_evalDtNext, 9);
+                std::copy(_evalDt, _evalDt + n, sorted);
+                std::sort(sorted, sorted + n);
+                _frameInterval = sorted[n / 2];
+            }
+        }
+
+        _lastEvaluate = _readyTime;
     }
 
     // ---- IUnknown ---------------------------------------------------------------------------------------------
@@ -631,7 +658,7 @@ class Pacer final : public IDXGISwapChain4
     {
         if (!c)
             return E_INVALIDARG;
-        *c = _presentCount.load();
+        *c = _slPresents.load(); // Streamline's own presents (ours are more)
         return S_OK;
     }
 
@@ -748,6 +775,7 @@ class Pacer final : public IDXGISwapChain4
 
         std::unique_lock call(_callMutex);
         const auto now = Clock::now();
+        ++_slPresents;
         const uint32_t current = _index;
         _index = (_index + 1) % (uint32_t) _buffers.size();
 
@@ -772,9 +800,9 @@ class Pacer final : public IDXGISwapChain4
             job.generated = _readyGenerated;
             job.token = _setToken[_readySet];
             job.start = now;
-            job.interval = _interval;
+            job.interval = _frameInterval > 0.0 ? _frameInterval : _interval;
             job.sync = sync;
-            job.flags = flags & ~DXGI_PRESENT_DO_NOT_WAIT;
+            job.flags = OwnFlags(flags);
             job.gensReady = _game.Signal(); // the generation is on the game's queue before this present
             _jobs.push_back(job);
             _waitingReal = true;
@@ -805,6 +833,8 @@ class Pacer final : public IDXGISwapChain4
                 // the thread may have given up on it meanwhile (it is gone then)
                 if (Job* j = FindJob(seq))
                 {
+                    j->realArrived = now;
+
                     if (ready)
                         j->realReady = ready, j->hasReal = true;
                     else
@@ -817,6 +847,44 @@ class Pacer final : public IDXGISwapChain4
 
                 Trace("real present of Streamline taken, set {}, {:.2f} ms after its generated one", set,
                       Ms(now - _lastStart));
+                lock.unlock();
+                _jobCv.notify_all();
+                return S_OK;
+            }
+        }
+
+        // While the pacer is in charge (4X+), a present of Streamline's own (a frame Evaluate did not hand over, or
+        // Streamline presenting by itself for a moment) goes on the pacer's thread in order, as it is, instead of
+        // waiting here for the pacer (that held Streamline's thread, the game noticed: test 17, on and off at high fps)
+        if (OpenFG::PacerOwnFrames() >= 3)
+        {
+            const uint32_t loose = _nextLoose++ % Loose;
+            lock.unlock();
+
+            if (!WaitFence(_present.fence, _looseFence[loose], 30))
+                ++_stats.busy;
+
+            const uint64_t ready = CaptureLoose(_buffers[current], loose);
+            lock.lock();
+
+            if (ready)
+            {
+                if (!_jobs.empty() && !_jobs.back().hasReal)
+                    _jobs.back().noReal = true;
+
+                Job job;
+                job.seq = ++_seq;
+                job.set = LooseSet;
+                job.loose = loose;
+                job.start = now;
+                job.realArrived = now;
+                job.interval = _frameInterval > 0.0 ? _frameInterval : _interval;
+                job.sync = sync;
+                job.flags = OwnFlags(flags);
+                job.hasReal = true;
+                job.realReady = ready;
+                _jobs.push_back(job);
+                ++_stats.through;
                 lock.unlock();
                 _jobCv.notify_all();
                 return S_OK;
@@ -860,7 +928,29 @@ class Pacer final : public IDXGISwapChain4
 
             const Job job = _jobs.front();
             _busyPresenting = true;
+            const size_t waiting = _jobs.size() - 1;
             lock.unlock();
+
+            if (job.set == LooseSet)
+            {
+                // Streamline's own present, as it came, in order
+                if (!WaitGame(job.realReady, "game queue behind Streamline's own present copy"))
+                    ++_stats.gameLate;
+
+                CopyAndPresent(_loose[job.loose], D3D12_RESOURCE_STATE_COMMON, job.sync, job.flags, nullptr, 0, false);
+                _looseFence[job.loose] = _present.value;
+                lock.lock();
+
+                if (!_jobs.empty() && _jobs.front().seq == job.seq)
+                    _jobs.pop_front();
+
+                _busyPresenting = false;
+                lock.unlock();
+                _jobCv.notify_all();
+                Report();
+                lock.lock();
+                continue;
+            }
 
             // the generation done on the GPU (CPU wait here: our queue never waits on the GPU): the token the
             // generation list writes at its end, else the game's queue point taken at Streamline's generated present
@@ -885,7 +975,14 @@ class Pacer final : public IDXGISwapChain4
             // a hair under the measured real frame interval: a job never takes longer than real frames come, so the
             // presents never fall behind and hold Streamline (that would cap the real fps); the grid catches up with
             // the frames' ready time instead
-            const double interval = (job.interval > 0.0 ? job.interval : 1000.0 / 60.0) * 0.98;
+            double interval = (job.interval > 0.0 ? job.interval : 1000.0 / 60.0) * 0.98;
+
+            // two or more real frames already waiting: this one in half the time until caught up (never a cap)
+            if (waiting >= 2)
+            {
+                interval *= 0.5;
+                ++_stats.compressed;
+            }
             const double step = interval / (gens + 1);
             auto base = ready;
 
@@ -937,6 +1034,7 @@ class Pacer final : public IDXGISwapChain4
             if (!_stop && now != nullptr && now->hasReal)
             {
                 const uint64_t realReady = now->realReady;
+                const auto realArrived = now->realArrived;
                 lock.unlock();
 
                 if (!WaitGame(realReady, "game queue behind the real frame copy"))
@@ -947,6 +1045,15 @@ class Pacer final : public IDXGISwapChain4
                 Track(realTarget);
                 CopyAndPresent(_staging[job.set], D3D12_RESOURCE_STATE_COMMON, job.sync, job.flags, nullptr, 0, false);
                 ++_stats.shownReal;
+
+                // how long the real frame waited between Streamline handing it over and its present
+                if (realArrived.time_since_epoch().count() != 0)
+                {
+                    const double d = Ms(Clock::now() - realArrived);
+                    _stats.delaySum += d;
+                    _stats.delayMax = std::max(_stats.delayMax, d);
+                    ++_stats.delayCount;
+                }
                 lock.lock();
             }
             else if (!_stop)
@@ -1025,6 +1132,37 @@ class Pacer final : public IDXGISwapChain4
     }
 
     // ---- GPU work -------------------------------------------------------------------------------------------
+
+    uint64_t CaptureLoose(ID3D12Resource* buffer, uint32_t loose)
+    {
+        std::unique_lock gpu(_gameMutex);
+
+        if (_loose[loose] == nullptr)
+        {
+            auto d = buffer->GetDesc();
+            d.Flags = D3D12_RESOURCE_FLAG_NONE;
+            D3D12_HEAP_PROPERTIES heap { D3D12_HEAP_TYPE_DEFAULT };
+
+            if (FAILED(_device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &d, D3D12_RESOURCE_STATE_COMMON,
+                                                        nullptr, IID_PPV_ARGS(&_loose[loose]))))
+                return 0;
+        }
+
+        Copy(_game.Begin(), _loose[loose], D3D12_RESOURCE_STATE_COMMON, buffer, D3D12_RESOURCE_STATE_PRESENT);
+        return _game.Submit();
+    }
+
+    // Flags of our own presents: tearing off when asked ([FrameGen] OpenFGAllowTearing=false: above the refresh the
+    // display shows whole frames, the newest at each refresh; nothing is held or capped)
+    static UINT OwnFlags(UINT flags)
+    {
+        flags &= ~DXGI_PRESENT_DO_NOT_WAIT;
+#ifndef OPENFG_PACER_STANDALONE
+        if (!Config::Instance()->OpenFGAllowTearing.value_or_default())
+            flags &= ~DXGI_PRESENT_ALLOW_TEARING;
+#endif
+        return flags;
+    }
 
     // Streamline's real frame out of the buffer it wrote, on the game's queue right after it handed it over; the
     // returned point on that queue is when the copy is done (0: no copy)
@@ -1138,6 +1276,10 @@ class Pacer final : public IDXGISwapChain4
             std::unique_lock lock(_jobMutex);
 
             for (auto& s : _staging)
+                if (s)
+                    s->Release(), s = nullptr;
+
+            for (auto& s : _loose)
                 if (s)
                     s->Release(), s = nullptr;
 
@@ -1264,11 +1406,13 @@ class Pacer final : public IDXGISwapChain4
         if (_stats.presents > 0 || _stats.through > 0)
             LOG_INFO("OpenFG pacer: last {:.1f} s: {:.0f} presents/s ({:.0f} real/s, {} generated, {} real shown, {} real "
                      "lost, {} late), {} straight through, {} catch-up, late avg {:.2f} ms max {:.1f}, Present max "
-                     "{:.1f} ms, GPU wait {:.1f} ms, game queue late {}, generated not ready {}, set busy {}, interval {:.2f} ms",
+                     "{:.1f} ms, GPU wait {:.1f} ms, game queue late {}, generated not ready {}, set busy {}, interval {:.2f} ms, "
+                     "real frame delay avg {:.1f} ms max {:.1f}, compressed {}",
                      secs, _stats.presents / secs, _stats.real / secs, _stats.generated, _stats.shownReal,
                      _stats.lostReal, _stats.lateReal, _stats.through, _stats.catchUp,
                      _stats.lateCount ? _stats.lateSum / _stats.lateCount : 0.0, _stats.lateMax, _stats.presentMax,
-                     _stats.gpuWaitMs, _stats.gameLate, _stats.gensStale, _stats.busy, _interval);
+                     _stats.gpuWaitMs, _stats.gameLate, _stats.gensStale, _stats.busy, _frameInterval,
+                     _stats.delayCount ? _stats.delaySum / _stats.delayCount : 0.0, _stats.delayMax, _stats.compressed);
 
         _stats = {};
         _stats.since = now;
@@ -1320,6 +1464,14 @@ class Pacer final : public IDXGISwapChain4
     void* _marksMapped = nullptr;
     uint32_t _token = 0;
     uint32_t _setToken[Sets] {};
+    ID3D12Resource* _loose[Loose] {};
+    uint64_t _looseFence[Loose] {};
+    uint32_t _nextLoose = 0;
+    Clock::time_point _lastEvaluate {};
+    double _evalDt[9] {};
+    uint32_t _evalDtNext = 0;
+    double _frameInterval = 0.0;
+    std::atomic<UINT> _slPresents { 0 };
     uint64_t _setFence[Sets] {};
     bool _setBusy[Sets] {};
     uint32_t _nextSet = 0;
@@ -1351,7 +1503,8 @@ class Pacer final : public IDXGISwapChain4
     {
         Clock::time_point since {};
         uint32_t presents = 0, generated = 0, real = 0, shownReal = 0, lostReal = 0, lateReal = 0, through = 0,
-                 catchUp = 0, busy = 0, gameLate = 0, gensStale = 0;
+                 catchUp = 0, busy = 0, gameLate = 0, gensStale = 0, compressed = 0, delayCount = 0;
+        double delaySum = 0.0, delayMax = 0.0;
         uint32_t lateCount = 0;
         double lateSum = 0.0, lateMax = 0.0, presentMax = 0.0, gpuWaitMs = 0.0;
     } _stats;
