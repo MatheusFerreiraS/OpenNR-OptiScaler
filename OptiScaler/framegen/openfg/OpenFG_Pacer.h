@@ -67,4 +67,8 @@ void PacerMarkGenerated(ID3D12GraphicsCommandList* list, const PacerFrame& frame
 // True on the pacer's own present thread (LocalPresent leaves the 3X drop-instead-of-wait path to Streamline's presents)
 bool PacerPresenting();
 
+// The pacer presented frames of its own within the last 3 s (leaving 4X+: the driver's Anti-Lag stays as it was at
+// 4X+ for a moment, its sleep and waits would meet a GPU still full of the 4X+ frames)
+bool PacerOwnRecently();
+
 } // namespace OpenFG

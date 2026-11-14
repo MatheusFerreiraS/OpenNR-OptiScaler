@@ -34,6 +34,7 @@ constexpr uint64_t MaxCopiesAhead = 4; // copies into the swapchain not yet done
 thread_local bool t_presenting = false;
 std::atomic<bool> s_installed { false };
 std::atomic<uint32_t> s_gameFrames { 0 };
+std::atomic<int64_t> s_lastOwnPresent { 0 }; // steady clock ticks of the pacer's last own present
 
 double Ms(Clock::duration d) { return std::chrono::duration<double, std::milli>(d).count(); }
 
@@ -813,6 +814,13 @@ class Pacer final : public IDXGISwapChain4
                   job.set, job.generated, Ms(now - _readyTime), GetCurrentThreadId(), _readyThread);
             lock.unlock();
             _jobCv.notify_all();
+
+            // GPU-bound: the game must not run ahead of the GPU. With the generated presents answered at once
+            // nothing held it, the GPU queue grew to 30-110 ms of work (test 20, ~120 real/s asked without path
+            // tracing) and everything was dropped. Like a swapchain's frame latency: while more than one real frame's
+            // generation is still not done on the GPU (this one included), Streamline's thread waits here on the CPU. No fps target,
+            // nothing capped: the real fps becomes what the GPU does with FG.
+            ThrottleToGpu();
             return S_OK;
         }
 
@@ -937,7 +945,16 @@ class Pacer final : public IDXGISwapChain4
 
             const Job job = _jobs.front();
             _busyPresenting = true;
-            const size_t waiting = _jobs.size() - 1;
+            // real frames waiting behind this one that are ready to show (a frame the GPU is still generating is
+            // not a backlog of ours: the game is held for those in ThrottleToGpu)
+            size_t waiting = 0;
+            for (size_t i = 1; i < _jobs.size(); ++i)
+            {
+                const Job& w = _jobs[i];
+                if (w.set == LooseSet || w.token == 0 || _marksMapped == nullptr ||
+                    reinterpret_cast<volatile uint32_t*>(_marksMapped)[w.set] == w.token)
+                    ++waiting;
+            }
             lock.unlock();
 
             if (job.set == LooseSet)
@@ -1097,6 +1114,45 @@ class Pacer final : public IDXGISwapChain4
             _jobCv.notify_all();
             Report();
             lock.lock();
+        }
+    }
+
+    // Real frames handed over whose generation the GPU has not finished
+    uint32_t PendingOnGpu()
+    {
+        if (_marksMapped == nullptr)
+            return 0;
+
+        uint32_t n = 0;
+        std::unique_lock lock(_jobMutex);
+
+        for (const auto& j : _jobs)
+            if (j.set != LooseSet && j.token != 0 &&
+                reinterpret_cast<volatile uint32_t*>(_marksMapped)[j.set] != j.token)
+                ++n;
+
+        return n;
+    }
+
+    void ThrottleToGpu()
+    {
+        const auto start = Clock::now();
+
+        while (PendingOnGpu() > 1)
+        {
+            // safety only (a token that never comes): far above any real frame
+            if (Ms(Clock::now() - start) > 250.0)
+                break;
+
+            WaitUntil(Clock::now() + std::chrono::microseconds(200));
+        }
+
+        const double ms = Ms(Clock::now() - start);
+
+        if (ms > 0.05)
+        {
+            std::unique_lock lock(_jobMutex);
+            _stats.throttleMs += ms;
         }
     }
 
@@ -1261,7 +1317,10 @@ class Pacer final : public IDXGISwapChain4
         _stats.presentMax = std::max(_stats.presentMax, ms);
 
         if (!protect)
+        {
             _lastShown = t, _declareUntil = t + std::chrono::seconds(2);
+            s_lastOwnPresent = t.time_since_epoch().count();
+        }
         ++_stats.presents;
         ++_presentCount;
 
@@ -1439,14 +1498,15 @@ class Pacer final : public IDXGISwapChain4
                      "lost, {} late), {} straight through, {} catch-up, late avg {:.2f} ms max {:.1f}, Present max "
                      "{:.1f} ms, GPU wait {:.1f} ms, game queue late {}, generated not ready {}, set busy {}, interval {:.2f} ms, "
                      "real frame delay avg {:.1f} ms max {:.1f}, generated ready {:.1f} ms after hand-over, grid start "
-                     "+{:.1f} ms, dropped {}, Streamline's own presents skipped {}",
+                     "+{:.1f} ms, dropped {}, Streamline's own presents skipped {}, game held for the GPU {:.0f} ms",
                      secs, _stats.presents / secs, _stats.real / secs, _stats.generated, _stats.shownReal,
                      _stats.lostReal, _stats.lateReal, _stats.through, _stats.catchUp,
                      _stats.lateCount ? _stats.lateSum / _stats.lateCount : 0.0, _stats.lateMax, _stats.presentMax,
                      _stats.gpuWaitMs, _stats.gameLate, _stats.gensStale, _stats.busy, _frameInterval,
                      _stats.delayCount ? _stats.delaySum / _stats.delayCount : 0.0, _stats.delayMax,
                      _stats.readyCount ? _stats.readySum / _stats.readyCount : 0.0,
-                     _stats.readyCount ? _stats.baseSum / _stats.readyCount : 0.0, _stats.dropped, _stats.looseDropped);
+                     _stats.readyCount ? _stats.baseSum / _stats.readyCount : 0.0, _stats.dropped, _stats.looseDropped,
+                     _stats.throttleMs);
 
         _stats = {};
         _stats.since = now;
@@ -1540,7 +1600,7 @@ class Pacer final : public IDXGISwapChain4
         uint32_t presents = 0, generated = 0, real = 0, shownReal = 0, lostReal = 0, lateReal = 0, through = 0,
                  catchUp = 0, busy = 0, gameLate = 0, gensStale = 0, dropped = 0, delayCount = 0, readyCount = 0,
                  looseDropped = 0;
-        double delaySum = 0.0, delayMax = 0.0, readySum = 0.0, baseSum = 0.0;
+        double delaySum = 0.0, delayMax = 0.0, readySum = 0.0, baseSum = 0.0, throttleMs = 0.0;
         uint32_t lateCount = 0;
         double lateSum = 0.0, lateMax = 0.0, presentMax = 0.0, gpuWaitMs = 0.0;
     } _stats;
@@ -1691,5 +1751,12 @@ void PacerEndFrame(const PacerFrame& frame, uint32_t generated)
 }
 
 bool PacerPresenting() { return t_presenting; }
+
+bool PacerOwnRecently()
+{
+    const int64_t last = s_lastOwnPresent.load();
+    return last != 0 && Clock::now().time_since_epoch().count() - last <
+                            std::chrono::duration_cast<Clock::duration>(std::chrono::seconds(3)).count();
+}
 
 } // namespace OpenFG
