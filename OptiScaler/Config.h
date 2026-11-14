@@ -1408,6 +1408,9 @@ class Config
     CustomOptional<bool> OpenFGAntiLagAt4X { false };
     // Tearing on the pacer's presents (4X+): false = whole frames, the newest at each refresh above the refresh rate
     CustomOptional<bool> OpenFGAllowTearing { true };
+    // Sharper generated frames (preset C): where the game's MVs warp both real frames onto the same colour, that warp
+    // instead of the DLSS-FG blend (text, highlights); ~+0.15 ms per generated frame at 1080p; read when the runtime is built
+    CustomOptional<bool> OpenFGSharpWarp { false };
     CustomOptional<bool> FGUseMutexForSwapchain { true };
     CustomOptional<bool> FGMakeMVCopy { true };
     CustomOptional<bool> FGMakeDepthCopy { true };

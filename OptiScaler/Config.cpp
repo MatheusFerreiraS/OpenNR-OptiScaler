@@ -167,6 +167,7 @@ bool Config::Reload(std::filesystem::path iniPath)
             OpenFGOwnPacing.set_from_config(readBool("FrameGen", "OpenFGOwnPacing"));
             OpenFGAntiLagAt4X.set_from_config(readBool("FrameGen", "OpenFGAntiLagAt4X"));
             OpenFGAllowTearing.set_from_config(readBool("FrameGen", "OpenFGAllowTearing"));
+            OpenFGSharpWarp.set_from_config(readBool("FrameGen", "OpenFGSharpWarp"));
             ExternalFrameGeneration.set_from_config(readBool("FrameGen", "External"));
             FGDebugView.set_from_config(readBool("FrameGen", "DebugView"));
 
@@ -1402,6 +1403,7 @@ bool Config::SaveIni()
         ini.SetValue("FrameGen", "OpenFGOwnPacing", GetBoolValue(Instance()->OpenFGOwnPacing.value_for_config()).c_str());
         ini.SetValue("FrameGen", "OpenFGAntiLagAt4X", GetBoolValue(Instance()->OpenFGAntiLagAt4X.value_for_config()).c_str());
         ini.SetValue("FrameGen", "OpenFGAllowTearing", GetBoolValue(Instance()->OpenFGAllowTearing.value_for_config()).c_str());
+        ini.SetValue("FrameGen", "OpenFGSharpWarp", GetBoolValue(Instance()->OpenFGSharpWarp.value_for_config()).c_str());
         ini.SetValue("FrameGen", "External",
                      GetBoolValue(Instance()->ExternalFrameGeneration.value_for_config()).c_str());
         ini.SetValue("FrameGen", "DebugView", GetBoolValue(Instance()->FGDebugView.value_for_config()).c_str());

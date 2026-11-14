@@ -60,6 +60,9 @@ typedef struct OfgCreateInfo {
     const wchar_t* cache_dir;    /* pipeline cache; null: %LOCALAPPDATA%\OpenFG */
     OfgLogFn log;                /* optional */
     uint32_t preset;             /* OfgPreset */
+    float sharp_warp;            /* optional (preset C): 0 = off, the DLSS-FG blend as is; > 0 = where the game's MVs
+                                    warp f-1 and f onto the same colour (mean |difference| below this, e.g. 0.04) the
+                                    output is that warp; sharper text / highlights, ~+0.15 ms per generated frame at 1080p */
 } OfgCreateInfo;
 
 typedef struct OfgFrameInputs {

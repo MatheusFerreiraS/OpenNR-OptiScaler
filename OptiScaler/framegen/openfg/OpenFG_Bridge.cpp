@@ -221,6 +221,7 @@ void StartBuild(ID3D12Device* device, uint32_t width, uint32_t height, DXGI_FORM
             ci.dlssg_dll = dlssg.c_str();
             ci.log = RuntimeLog;
             ci.preset = preset;
+            ci.sharp_warp = Config::Instance()->OpenFGSharpWarp.value_or_default() ? 0.04f : 0.f;
 
             OfgContext* ctx = nullptr;
             const auto result = s_create(&ci, &ctx);
