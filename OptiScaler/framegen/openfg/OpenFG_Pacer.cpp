@@ -858,6 +858,15 @@ class Pacer final : public IDXGISwapChain4
         // waiting here for the pacer (that held Streamline's thread, the game noticed: test 17, on and off at high fps)
         if (OpenFG::PacerOwnFrames() >= 3)
         {
+            // one of them waiting is enough: the next goes instead (test 19: with OptiScaler's menu open Streamline
+            // presented ~5000 times a second, and copying every one starved the generated frames)
+            for (const auto& j : _jobs)
+                if (j.set == LooseSet)
+                {
+                    ++_stats.looseDropped;
+                    return S_OK;
+                }
+
             const uint32_t loose = _nextLoose++ % Loose;
             lock.unlock();
 
@@ -1430,14 +1439,14 @@ class Pacer final : public IDXGISwapChain4
                      "lost, {} late), {} straight through, {} catch-up, late avg {:.2f} ms max {:.1f}, Present max "
                      "{:.1f} ms, GPU wait {:.1f} ms, game queue late {}, generated not ready {}, set busy {}, interval {:.2f} ms, "
                      "real frame delay avg {:.1f} ms max {:.1f}, generated ready {:.1f} ms after hand-over, grid start "
-                     "+{:.1f} ms, dropped {}",
+                     "+{:.1f} ms, dropped {}, Streamline's own presents skipped {}",
                      secs, _stats.presents / secs, _stats.real / secs, _stats.generated, _stats.shownReal,
                      _stats.lostReal, _stats.lateReal, _stats.through, _stats.catchUp,
                      _stats.lateCount ? _stats.lateSum / _stats.lateCount : 0.0, _stats.lateMax, _stats.presentMax,
                      _stats.gpuWaitMs, _stats.gameLate, _stats.gensStale, _stats.busy, _frameInterval,
                      _stats.delayCount ? _stats.delaySum / _stats.delayCount : 0.0, _stats.delayMax,
                      _stats.readyCount ? _stats.readySum / _stats.readyCount : 0.0,
-                     _stats.readyCount ? _stats.baseSum / _stats.readyCount : 0.0, _stats.dropped);
+                     _stats.readyCount ? _stats.baseSum / _stats.readyCount : 0.0, _stats.dropped, _stats.looseDropped);
 
         _stats = {};
         _stats.since = now;
@@ -1529,7 +1538,8 @@ class Pacer final : public IDXGISwapChain4
     {
         Clock::time_point since {};
         uint32_t presents = 0, generated = 0, real = 0, shownReal = 0, lostReal = 0, lateReal = 0, through = 0,
-                 catchUp = 0, busy = 0, gameLate = 0, gensStale = 0, dropped = 0, delayCount = 0, readyCount = 0;
+                 catchUp = 0, busy = 0, gameLate = 0, gensStale = 0, dropped = 0, delayCount = 0, readyCount = 0,
+                 looseDropped = 0;
         double delaySum = 0.0, delayMax = 0.0, readySum = 0.0, baseSum = 0.0;
         uint32_t lateCount = 0;
         double lateSum = 0.0, lateMax = 0.0, presentMax = 0.0, gpuWaitMs = 0.0;
