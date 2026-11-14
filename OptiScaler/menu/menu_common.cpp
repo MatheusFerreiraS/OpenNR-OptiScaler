@@ -26,6 +26,7 @@
 #include <upscalers/ffx/FFXFeature.h>
 #include <upscalers/opennr_rr/OpenNrRrFeature_Dx12.h>
 #include <upscalers/opennr_rr/OpenNrRrFeature_Vk.h>
+#include <upscalers/opensr/OpenSrFeature_Dx12.h>
 #include <fsr4/FSR4Models.h>
 #include <fsr4/FSR4Presets.h>
 #include <fsr4/FSR4DriverProviderVk.h>
@@ -1089,10 +1090,26 @@ static bool OpenNrRrOffered(std::string* reason)
 // Vulkan: whether OpenRR runs on the game's device (made for it at vkCreateDevice); reason says why not
 static bool OpenNrRrOfferedVk(std::string* reason) { return OpenNrRr::VkUsable(VK_NULL_HANDLE, VK_NULL_HANDLE, reason); }
 
+// Whether OpenSR can run this game's Super Resolution; reason says why not. Asks the runtime once.
+static bool OpenSrOffered(std::string* reason)
+{
+    if (!OpenSr::Checked())
+        OpenSr::Usable(IdentifyGpu::getPrimaryGpu().luid);
+
+    *reason = OpenSr::Reason();
+    return reason->empty();
+}
+
 void MenuCommon::AddDx12Backends(Upscaler upscaler)
 {
     std::vector<Upscaler> options { Upscaler::XeSS, Upscaler::FSR21, Upscaler::FSR22, Upscaler::FFX, Upscaler::DLSS };
     std::string reason;
+
+    // Super Resolution is running: OpenSR is one more upscaler for it
+    if (upscaler == Upscaler::OpenSr ||
+        (upscaler != Upscaler::FSR_RR && upscaler != Upscaler::DLSSD && upscaler != Upscaler::OpenNrRr &&
+         IdentifyGpu::getPrimaryGpu().vendorId != VendorId::Nvidia && OpenSrOffered(&reason)))
+        options.push_back(Upscaler::OpenSr);
 
     // Ray Reconstruction is running: OpenRR is one more provider for it
     if ((upscaler == Upscaler::FSR_RR || upscaler == Upscaler::DLSSD || upscaler == Upscaler::OpenNrRr) &&
@@ -3432,6 +3449,11 @@ void MenuCommon::RenderUpscalerPicker(RenderMenuContext& ctx)
                 (state.newBackend == Upscaler::OpenNrRr || currentBackend == Upscaler::OpenNrRr))
                 config->OpenNrRrEnabled = state.newBackend == Upscaler::OpenNrRr;
 
+            // Picking OpenSR, or leaving it, is what the next launch starts with
+            if (!usesRr && state.api == DX12 &&
+                (state.newBackend == Upscaler::OpenSr || currentBackend == Upscaler::OpenSr))
+                config->OpenSrEnabled = state.newBackend == Upscaler::OpenSr;
+
             if (vkRr && state.newBackend != Upscaler::OpenNrRr && !noDenoiserToasted)
             {
                 noDenoiserToasted = true;
@@ -3452,6 +3474,15 @@ void MenuCommon::RenderUpscalerPicker(RenderMenuContext& ctx)
     {
         ImGui::Spacing();
         ImGui::TextDisabled("OpenRR: %s", openNrRrReason.c_str());
+    }
+
+    if (state.api == DX12 && !usesRr && primaryGpu.vendorId != VendorId::Nvidia && currentBackend != Upscaler::OpenSr)
+    {
+        if (std::string openSrReason; !OpenSrOffered(&openSrReason))
+        {
+            ImGui::Spacing();
+            ImGui::TextDisabled("OpenSR: %s", openSrReason.c_str());
+        }
     }
 
     if (primaryGpu.dlssCapable && !state.NVNGX_DLSS_Path.has_value())
@@ -3594,6 +3625,34 @@ void MenuCommon::RenderActiveUpscalerSettings(RenderMenuContext& ctx)
 
             ImGui::PopItemWidth();
 
+            ImGui::Spacing();
+            ImGui::Spacing();
+        }
+    }
+
+    // OpenSR -----------------------------
+    if (currentFeature->GetUpscalerType() == Upscaler::OpenSr)
+    {
+        ImGui::Spacing();
+        if (auto ch = ScopedCollapsingHeader("OpenSR"); ch.IsHeaderOpen())
+        {
+            ScopedIndent indent {};
+            ImGui::Spacing();
+
+            if (OsrInfo info {}; OpenSr::Info(info))
+            {
+                ImGui::Text("Preset %s, network %ux%u", info.preset == OSR_PRESET_M   ? "M"
+                                                        : info.preset == OSR_PRESET_L ? "L"
+                                                                                      : "K",
+                            info.network_width, info.network_height);
+                ImGui::Text("GPU %.2f ms (average): copies %.2f, input %.2f, network %.2f, output %.2f",
+                            info.gpu_ms_average, info.gpu_ms_parts[0], info.gpu_ms_parts[1], info.gpu_ms_parts[2],
+                            info.gpu_ms_parts[3]);
+                if (info.message[0] != 0)
+                    ImGui::TextWrapped("%s", info.message);
+            }
+
+            ImGui::TextDisabled("Weights: %s", wstring_to_string(OpenSr::DlssPath()).c_str());
             ImGui::Spacing();
             ImGui::Spacing();
         }

@@ -1158,6 +1158,12 @@ class Config
     CustomOptional<bool> OpenNrRrUseReflectionMotionVectors { true };
     CustomOptional<bool> OpenNrRrUseLayerOpacityAndMotion { true };
 
+    // OpenSR: DLSS Super Resolution (preset K) on AMD (OpenSrRuntime.dll), D3D12, RDNA4. Off by default: when on, a DLSS
+    // SR request runs it where the runtime takes the GPU and an nvngx_dlss.dll it knows, FSR otherwise
+    CustomOptional<bool> OpenSrEnabled { false };
+    // K for now; L and M once the runtime builds them
+    CustomOptional<std::string> OpenSrPreset { "K" };
+
     // FSR-RR
     CustomOptional<int> FfxDenoiserIndex { 0 };
     CustomOptional<uint64_t> FfxDenoiserDebugMode { 0 };

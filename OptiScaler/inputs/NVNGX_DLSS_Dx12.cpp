@@ -16,6 +16,7 @@
 #include "upscalers/dlss/DLSSFeature_Dx12.h"
 #include "upscalers/dlssd/DLSSDFeature.h"
 #include "upscalers/opennr_rr/OpenNrRrFeature_Dx12.h"
+#include "upscalers/opensr/OpenSrFeature_Dx12.h"
 
 #include <framegen/nvngx/Nvngx_FG.h>
 #include "FG/FSR3_Dx12_FG.h"
@@ -730,7 +731,46 @@ static Upscaler GetUpscalerBackend()
     if (upscaler == Upscaler::FSR_RR || upscaler == Upscaler::OpenNrRr)
         upscaler = Upscaler::FFX;
 
+    // OpenSR is decided per Super Resolution request (OpenSrBackend)
+    if (upscaler == Upscaler::OpenSr)
+        upscaler = Upscaler::FFX;
+
     return upscaler;
+}
+
+// OpenSR for a DLSS Super Resolution request when [OpenSR] Enabled (or the menu's pick, saved as Dx12Upscaler=opensr)
+// and the runtime takes this GPU, an nvngx_dlss.dll it knows and the game's flags and sizes; otherwise `fallback`.
+static Upscaler OpenSrBackend(NVSDK_NGX_Parameter* params, Upscaler fallback)
+{
+    const auto& cfg = *Config::Instance();
+    const bool wanted = cfg.OpenSrEnabled.value_or_default() ||
+                        (cfg.Dx12Upscaler.has_value() && cfg.Dx12Upscaler.value() == Upscaler::OpenSr);
+
+    if (!wanted || IdentifyGpu::getPrimaryGpu().vendorId == VendorId::Nvidia || D3D12Device == nullptr)
+        return fallback;
+
+    if (!OpenSr::Usable(D3D12Device->GetAdapterLuid()))
+    {
+        LOG_INFO("OpenSR not used: {}", OpenSr::Reason());
+        return fallback;
+    }
+
+    int flags = 0;
+    unsigned int width = 0, height = 0, outWidth = 0, outHeight = 0;
+    params->Get(NVSDK_NGX_Parameter_DLSS_Feature_Create_Flags, &flags);
+    params->Get(NVSDK_NGX_Parameter_Width, &width);
+    params->Get(NVSDK_NGX_Parameter_Height, &height);
+    params->Get(NVSDK_NGX_Parameter_OutWidth, &outWidth);
+    params->Get(NVSDK_NGX_Parameter_OutHeight, &outHeight);
+
+    if (const auto why = OpenSr::Refusal(flags, width, height, outWidth, outHeight); !why.empty())
+    {
+        LOG_INFO("OpenSR not used for this feature: {}", why);
+        ImGui::InsertNotification({ ImGuiToastType::Info, 8000, "OpenSR not used: %s", why.c_str() });
+        return fallback;
+    }
+
+    return Upscaler::OpenSr;
 }
 
 static bool EnsureD3D12Device(ID3D12GraphicsCommandList* cmdList)
@@ -772,7 +812,7 @@ static NVSDK_NGX_Result TryCreateOptiFeature(ID3D12GraphicsCommandList* InCmdLis
     Upscaler upscalerBackend;
     if (InFeatureID == NVSDK_NGX_Feature_SuperSampling)
     {
-        upscalerBackend = GetUpscalerBackend();
+        upscalerBackend = OpenSrBackend(InParameters, GetUpscalerBackend());
         LOG_INFO("Creating {} upscaler feature", UpscalerDisplayName(upscalerBackend));
     }
     else
@@ -878,8 +918,13 @@ static NVSDK_NGX_Result TryCreateOptiFeature(ID3D12GraphicsCommandList* InCmdLis
         LOG_ERROR("Feature '{}' initialization failed falling back to FSR 2.1.2", UpscalerDisplayName(upscalerBackend));
         state.newBackend = Upscaler::FSR21;
 
+        if (upscalerBackend == Upscaler::OpenSr)
+        {
+            state.newBackend = Upscaler::FFX;
+            ImGui::InsertNotification({ ImGuiToastType::Warning, 10000, "OpenSR did not start, FSR instead (see the log)" });
+        }
         // OpenRR falls back to the provider Ray Reconstruction would have had without it
-        if (upscalerBackend == Upscaler::OpenNrRr)
+        else if (upscalerBackend == Upscaler::OpenNrRr)
         {
             OpenNrRr::Block("it did not initialise");
             state.newBackend = FfxApiProxy::IsDenoiserApiImplementedDx12() ? Upscaler::FSR_RR : Upscaler::FSR21;
