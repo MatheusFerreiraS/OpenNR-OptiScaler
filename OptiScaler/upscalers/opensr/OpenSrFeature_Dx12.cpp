@@ -12,6 +12,7 @@
 #include <filesystem>
 #include <format>
 #include <mutex>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -293,8 +294,12 @@ OpenSrFeatureDx12::~OpenSrFeatureDx12()
             s_infoContext = nullptr;
     }
 
-    // Util::DelayedDestroy keeps the feature until the GPU is done with its last frames
-    s_api.Destroy(_context);
+    // The game releases a feature without waiting for its lists (and ChangeFeature's DelayedDestroy only holds the
+    // feature two seconds): the context goes two seconds after, once the GPU is surely done with its buffers.
+    std::thread([context = _context] {
+        std::this_thread::sleep_for(std::chrono::seconds(2));
+        s_api.Destroy(context);
+    }).detach();
     _context = nullptr;
 }
 
