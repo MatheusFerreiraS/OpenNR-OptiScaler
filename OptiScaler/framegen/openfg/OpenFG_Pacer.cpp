@@ -312,6 +312,22 @@ class Pacer final : public IDXGISwapChain4
                 memset(_marksMapped, 0, 256);
         }
 
+        // the tokens the generation lists copy from (a slot per token, reused after TokenSlots frames)
+        {
+            D3D12_HEAP_PROPERTIES up { D3D12_HEAP_TYPE_UPLOAD };
+            D3D12_RESOURCE_DESC td = bd;
+            td.Width = TokenSlots * 4;
+
+            if (SUCCEEDED(_device->CreateCommittedResource(&up, D3D12_HEAP_FLAG_NONE, &td,
+                                                           D3D12_RESOURCE_STATE_GENERIC_READ, nullptr,
+                                                           IID_PPV_ARGS(&_tokens))))
+            {
+                D3D12_RANGE none {};
+                if (FAILED(_tokens->Map(0, &none, &_tokensMapped)))
+                    _tokensMapped = nullptr;
+            }
+        }
+
         CreateBuffers();
         RefreshCache();
         _waitable = _inner3 ? _inner3->GetFrameLatencyWaitableObject() : nullptr;
@@ -362,6 +378,9 @@ class Pacer final : public IDXGISwapChain4
 
         if (_marks)
             _marks->Release();
+
+        if (_tokens)
+            _tokens->Release();
         _game.Release();
 
         if (_device)
@@ -477,21 +496,30 @@ class Pacer final : public IDXGISwapChain4
 
     // At the end of the generation, on Streamline's list: the set's token, written when the GPU got there. The pacer
     // reads it before copying the set out, whatever queue Streamline runs the list on.
+    //
+    // A 4-byte copy from an upload buffer holding the token (any command list has CopyBufferRegion). Test 21: the
+    // WriteBufferImmediate of before needs ID3D12GraphicsCommandList2, which Streamline's list does not answer in the
+    // game, so no frame was ever marked: the pacer waited on the game queue's point instead (all the game's work
+    // queued by then, 40-70 ms) and the GPU brake never saw a pending frame.
     void Mark(ID3D12GraphicsCommandList* list, const PacerFrame& frame)
     {
-        ID3D12GraphicsCommandList2* list2 = nullptr;
-
-        if (_marks == nullptr || list->QueryInterface(IID_PPV_ARGS(&list2)) != S_OK)
+        if (_marks == nullptr || _tokensMapped == nullptr)
         {
             std::unique_lock lock(_jobMutex);
             _setToken[frame.set] = 0; // the game queue point at the generated present then
             return;
         }
 
-        D3D12_WRITEBUFFERIMMEDIATE_PARAMETER p { _marks->GetGPUVirtualAddress() + frame.set * 4u, frame.token };
-        D3D12_WRITEBUFFERIMMEDIATE_MODE mode = D3D12_WRITEBUFFERIMMEDIATE_MODE_MARKER_OUT;
-        list2->WriteBufferImmediate(1, &p, &mode);
-        list2->Release();
+        const uint32_t slot = frame.token % TokenSlots;
+        static_cast<volatile uint32_t*>(_tokensMapped)[slot] = frame.token;
+
+        // everything the list did before (the generation) done first
+        D3D12_RESOURCE_BARRIER b {};
+        b.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
+        b.UAV.pResource = nullptr;
+        list->ResourceBarrier(1, &b);
+        list->CopyBufferRegion(_marks, frame.set * 4u, _tokens, slot * 4u, 4);
+        ++_stats.marked;
     }
 
     void End(const PacerFrame& frame, uint32_t generated)
@@ -1498,7 +1526,7 @@ class Pacer final : public IDXGISwapChain4
                      "lost, {} late), {} straight through, {} catch-up, late avg {:.2f} ms max {:.1f}, Present max "
                      "{:.1f} ms, GPU wait {:.1f} ms, game queue late {}, generated not ready {}, set busy {}, interval {:.2f} ms, "
                      "real frame delay avg {:.1f} ms max {:.1f}, generated ready {:.1f} ms after hand-over, grid start "
-                     "+{:.1f} ms, dropped {}, Streamline's own presents skipped {}, game held for the GPU {:.0f} ms",
+                     "+{:.1f} ms, dropped {}, Streamline's own presents skipped {}, game held for the GPU {:.0f} ms, marked {}",
                      secs, _stats.presents / secs, _stats.real / secs, _stats.generated, _stats.shownReal,
                      _stats.lostReal, _stats.lateReal, _stats.through, _stats.catchUp,
                      _stats.lateCount ? _stats.lateSum / _stats.lateCount : 0.0, _stats.lateMax, _stats.presentMax,
@@ -1506,7 +1534,7 @@ class Pacer final : public IDXGISwapChain4
                      _stats.delayCount ? _stats.delaySum / _stats.delayCount : 0.0, _stats.delayMax,
                      _stats.readyCount ? _stats.readySum / _stats.readyCount : 0.0,
                      _stats.readyCount ? _stats.baseSum / _stats.readyCount : 0.0, _stats.dropped, _stats.looseDropped,
-                     _stats.throttleMs);
+                     _stats.throttleMs, _stats.marked);
 
         _stats = {};
         _stats.since = now;
@@ -1557,6 +1585,9 @@ class Pacer final : public IDXGISwapChain4
     std::deque<Dead> _graveyard;
     ID3D12Resource* _marks = nullptr;
     void* _marksMapped = nullptr;
+    static constexpr uint32_t TokenSlots = 1024;
+    ID3D12Resource* _tokens = nullptr;
+    void* _tokensMapped = nullptr;
     uint32_t _token = 0;
     uint32_t _setToken[Sets] {};
     ID3D12Resource* _loose[Loose] {};
@@ -1599,7 +1630,7 @@ class Pacer final : public IDXGISwapChain4
         Clock::time_point since {};
         uint32_t presents = 0, generated = 0, real = 0, shownReal = 0, lostReal = 0, lateReal = 0, through = 0,
                  catchUp = 0, busy = 0, gameLate = 0, gensStale = 0, dropped = 0, delayCount = 0, readyCount = 0,
-                 looseDropped = 0;
+                 looseDropped = 0, marked = 0;
         double delaySum = 0.0, delayMax = 0.0, readySum = 0.0, baseSum = 0.0, throttleMs = 0.0;
         uint32_t lateCount = 0;
         double lateSum = 0.0, lateMax = 0.0, presentMax = 0.0, gpuWaitMs = 0.0;
