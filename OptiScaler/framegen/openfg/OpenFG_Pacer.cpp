@@ -8,6 +8,7 @@
 #include "OpenFG_StallWatch.h"
 
 #include <algorithm>
+#include <cmath>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -329,6 +330,31 @@ class Pacer final : public IDXGISwapChain4
             }
         }
 
+        // GPU timestamps after each copy into the swapchain (when a frame can really reach the screen)
+        {
+            D3D12_QUERY_HEAP_DESC qh { D3D12_QUERY_HEAP_TYPE_TIMESTAMP, TsSlots, 0 };
+            D3D12_HEAP_PROPERTIES rb { D3D12_HEAP_TYPE_READBACK };
+            D3D12_RESOURCE_DESC rd = bd;
+            rd.Width = TsSlots * 8;
+
+            if (SUCCEEDED(_device->CreateQueryHeap(&qh, IID_PPV_ARGS(&_tsHeap))) &&
+                SUCCEEDED(_device->CreateCommittedResource(&rb, D3D12_HEAP_FLAG_NONE, &rd,
+                                                           D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
+                                                           IID_PPV_ARGS(&_tsReadback))) &&
+                SUCCEEDED(_tsReadback->Map(0, nullptr, &_tsMapped)) &&
+                SUCCEEDED(_present.queue->GetTimestampFrequency(&_tsFreq)))
+            {
+                LARGE_INTEGER f;
+                QueryPerformanceFrequency(&f);
+                _qpcFreq = (double) f.QuadPart;
+                _present.queue->GetClockCalibration(&_calGpu, &_calCpu);
+            }
+            else
+            {
+                _tsMapped = nullptr;
+            }
+        }
+
         CreateBuffers();
         RefreshCache();
         _waitable = _inner3 ? _inner3->GetFrameLatencyWaitableObject() : nullptr;
@@ -382,6 +408,10 @@ class Pacer final : public IDXGISwapChain4
 
         if (_tokens)
             _tokens->Release();
+        if (_tsReadback)
+            _tsReadback->Release();
+        if (_tsHeap)
+            _tsHeap->Release();
         _game.Release();
 
         if (_device)
@@ -1374,10 +1404,54 @@ class Pacer final : public IDXGISwapChain4
     // wrapper presents it (its overlay, Anti-Lag 2 markers, the real Present). `afterGame`: our queue first waits on
     // the GPU for that point of the game's queue (straight-through presents; the pacer's thread waits on the CPU
     // instead). `protect`: the game's queue waits for our copy before it goes on (Streamline reuses the buffer).
+    // Copies into the swapchain done on the GPU: how long after their Present call (the frame's time on screen slips
+    // by that much; the CPU grid alone can't see it) and how even the spacing between them is
+    void HarvestTimestamps()
+    {
+        const uint64_t completed = _present.fence->GetCompletedValue();
+
+        while (_tsDone < _tsNext && _tsFence[_tsDone % TsSlots] <= completed)
+        {
+            const uint32_t slot = _tsDone % TsSlots;
+            ++_tsDone;
+            const uint64_t gpu = static_cast<const volatile uint64_t*>(_tsMapped)[slot];
+
+            if (gpu == 0 || _tsCall[slot] == 0)
+                continue;
+
+            const double cpu = (double) _calCpu + ((double) gpu - (double) _calGpu) * _qpcFreq / (double) _tsFreq;
+            const double lag = (cpu - (double) _tsCall[slot]) * 1000.0 / _qpcFreq;
+            _stats.copyLagSum += lag;
+            _stats.copyLagMax = std::max(_stats.copyLagMax, lag);
+            _stats.copyLagMin = std::min(_stats.copyLagMin, lag);
+            ++_stats.copyLagCount;
+
+            if (_tsLastDone != 0.0)
+            {
+                const double gap = (cpu - _tsLastDone) * 1000.0 / _qpcFreq;
+                const double callGap = ((double) _tsCall[slot] - _tsLastCall) * 1000.0 / _qpcFreq;
+                const double d = gap - callGap; // how much the GPU spacing differs from the spacing we asked for
+                _stats.gapDevSum += d * d;
+                ++_stats.gapCount;
+            }
+
+            _tsLastDone = cpu;
+            _tsLastCall = (double) _tsCall[slot];
+        }
+
+        // the clocks drift apart slowly: recalibrate every few hundred presents
+        if ((_tsDone & 255) == 0 && _tsDone != _tsCalibratedAt)
+        {
+            _tsCalibratedAt = _tsDone;
+            _present.queue->GetClockCalibration(&_calGpu, &_calCpu);
+        }
+    }
+
     HRESULT CopyAndPresent(ID3D12Resource* src, D3D12_RESOURCE_STATES srcState, UINT sync, UINT flags,
                            const DXGI_PRESENT_PARAMETERS* params, uint64_t afterGame, bool protect)
     {
         const auto callStart = Clock::now();
+        uint32_t tsSlot = ~0u;
         {
             std::unique_lock gpu(_presentMutex);
 
@@ -1396,8 +1470,33 @@ class Pacer final : public IDXGISwapChain4
             if (index < _real.size() && _real[index] != nullptr && src != nullptr)
             {
                 // (on the present queue: a copy queue writing the swapchain's buffer removed the device, pacer_test)
-                Copy(_present.Begin(), _real[index], D3D12_RESOURCE_STATE_PRESENT, src, srcState);
+                auto* list = _present.Begin();
+                Copy(list, _real[index], D3D12_RESOURCE_STATE_PRESENT, src, srcState);
+
+                if (!protect && _tsMapped != nullptr)
+                {
+                    HarvestTimestamps();
+                    tsSlot = _tsNext % TsSlots;
+                    _tsCall[tsSlot] = 0;
+
+                    if (_tsNext - _tsDone < TsSlots)
+                    {
+                        list->EndQuery(_tsHeap, D3D12_QUERY_TYPE_TIMESTAMP, tsSlot);
+                        list->ResolveQueryData(_tsHeap, D3D12_QUERY_TYPE_TIMESTAMP, tsSlot, 1, _tsReadback, tsSlot * 8ull);
+                    }
+                    else
+                    {
+                        tsSlot = ~0u;
+                    }
+                }
+
                 const uint64_t copied = _present.Submit();
+
+                if (tsSlot != ~0u)
+                {
+                    _tsFence[tsSlot] = copied;
+                    ++_tsNext;
+                }
 
                 if (protect)
                     _game.queue->Wait(_present.fence, copied);
@@ -1411,6 +1510,14 @@ class Pacer final : public IDXGISwapChain4
             _declare.BeforePresent();
 
         const auto t = Clock::now();
+
+        if (tsSlot != ~0u)
+        {
+            LARGE_INTEGER q;
+            QueryPerformanceCounter(&q);
+            _tsCall[tsSlot] = q.QuadPart;
+        }
+
         t_presenting = true;
         const HRESULT hr = params ? _inner->Present1(sync, flags, params) : _inner->Present(sync, flags);
         t_presenting = false;
@@ -1605,7 +1712,8 @@ class Pacer final : public IDXGISwapChain4
                      "+{:.1f} ms, dropped {}, Streamline's own presents skipped {}, game held for the GPU {:.0f} ms, marked {}; "
                      "game present -> real shown avg {:.1f} ms max {:.1f}; pacer thread ms: idle {:.0f}, picked up late "
                      "avg {:.1f}, generated wait {:.0f}, real hand-over wait {:.0f}, real copy wait {:.0f}, grid wait {:.0f}, "
-                     "presenting {:.0f}; frames queued avg {:.2f} max {}",
+                     "presenting {:.0f}; frames queued avg {:.2f} max {}; copy to the swapchain done on the GPU after the "
+                     "Present call above the window's best avg {:.2f} ms max {:.1f} (best {:.1f}, clocks calibrated), spacing off by {:.2f} ms (rms)",
                      secs, _stats.presents / secs, _stats.real / secs, _stats.generated, _stats.shownReal,
                      _stats.lostReal, _stats.lateReal, _stats.through, _stats.catchUp,
                      _stats.lateCount ? _stats.lateSum / _stats.lateCount : 0.0, _stats.lateMax, _stats.presentMax,
@@ -1616,7 +1724,9 @@ class Pacer final : public IDXGISwapChain4
                      _stats.throttleMs, _stats.marked, _stats.e2rCount ? _stats.e2rSum / _stats.e2rCount : 0.0,
                      _stats.e2rMax, _stats.idleMs, _stats.readyCount ? _stats.pickSum / _stats.readyCount : 0.0,
                      _stats.markMs, _stats.handMs, _stats.realCopyMs, _stats.gridMs, _stats.presentMs,
-                     _stats.readyCount ? (double) _stats.queuedSum / _stats.readyCount : 0.0, _stats.queuedMax);
+                     _stats.readyCount ? (double) _stats.queuedSum / _stats.readyCount : 0.0, _stats.queuedMax,
+                     _stats.copyLagCount ? _stats.copyLagSum / _stats.copyLagCount - _stats.copyLagMin : 0.0,
+                     _stats.copyLagCount ? _stats.copyLagMax - _stats.copyLagMin : 0.0, _stats.copyLagCount ? _stats.copyLagMin : 0.0, _stats.gapCount ? std::sqrt(_stats.gapDevSum / _stats.gapCount) : 0.0);
 
         _stats = {};
         _stats.since = now;
@@ -1671,6 +1781,16 @@ class Pacer final : public IDXGISwapChain4
     ID3D12Resource* _tokens = nullptr;
     void* _tokensMapped = nullptr;
     uint32_t _token = 0;
+    static constexpr uint32_t TsSlots = 256;
+    ID3D12QueryHeap* _tsHeap = nullptr;
+    ID3D12Resource* _tsReadback = nullptr;
+    void* _tsMapped = nullptr;
+    uint64_t _tsFreq = 0, _calGpu = 0, _calCpu = 0;
+    double _qpcFreq = 1.0;
+    uint64_t _tsFence[TsSlots] {};
+    int64_t _tsCall[TsSlots] {};
+    uint64_t _tsNext = 0, _tsDone = 0, _tsCalibratedAt = 0;
+    double _tsLastDone = 0.0, _tsLastCall = 0.0;
     uint32_t _setToken[Sets] {};
     ID3D12Resource* _loose[Loose] {};
     uint64_t _looseFence[Loose] {};
@@ -1722,6 +1842,8 @@ class Pacer final : public IDXGISwapChain4
         double idleMs = 0.0, markMs = 0.0, handMs = 0.0, realCopyMs = 0.0, gridMs = 0.0, presentMs = 0.0, pickSum = 0.0;
         double e2rSum = 0.0, e2rMax = 0.0;
         uint32_t e2rCount = 0, queuedSum = 0, queuedMax = 0;
+        double copyLagSum = 0.0, copyLagMax = -1e9, copyLagMin = 1e9, gapDevSum = 0.0;
+        uint32_t copyLagCount = 0, gapCount = 0;
     } _stats;
 
     uint32_t _traced = 0;
