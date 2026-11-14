@@ -23,10 +23,10 @@ namespace
 
 using Clock = std::chrono::steady_clock;
 
-constexpr uint32_t Sets = 4;     // real frames in flight: one being generated, one being presented, two spare
+constexpr uint32_t Sets = 6;     // real frames in flight: generated, waiting for the GPU, being presented, spares
 constexpr uint32_t Lists = 16;   // command allocators per ring
 constexpr uint32_t MaxGen = 5;
-constexpr uint64_t MaxCopiesAhead = 2; // copies into the swapchain not yet done on the GPU before the next one waits
+constexpr uint64_t MaxCopiesAhead = 4; // copies into the swapchain not yet done on the GPU before the next one waits
 
 thread_local bool t_presenting = false;
 std::atomic<bool> s_installed { false };
@@ -177,12 +177,13 @@ struct Ring
     {
         queue = q;
         queue->AddRef();
+        const auto type = queue->GetDesc().Type;
         device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence));
 
         for (auto& a : allocators)
-            device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&a));
+            device->CreateCommandAllocator(type, IID_PPV_ARGS(&a));
 
-        device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, allocators[0], nullptr, IID_PPV_ARGS(&list));
+        device->CreateCommandList(0, type, allocators[0], nullptr, IID_PPV_ARGS(&list));
         list->Close();
     }
 
@@ -371,6 +372,7 @@ class Pacer final : public IDXGISwapChain4
         const uint32_t s = _nextSet;
 
         // the set's last real frame still being presented: only when presenting fell far behind
+        // (only waits when presenting fell several real frames behind; this is Streamline's thread)
         if (!_jobCv.wait_for(lock, std::chrono::milliseconds(30), [&] { return !_setBusy[s] || _stop; }) || _stop)
         {
             ++_stats.busy;
@@ -423,7 +425,7 @@ class Pacer final : public IDXGISwapChain4
             for (uint32_t i = 0; i < Sets; ++i)
                 for (uint32_t k = 0; k < MaxGen; ++k)
                     if (FAILED(device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &d,
-                                                               D3D12_RESOURCE_STATE_UNORDERED_ACCESS, nullptr,
+                                                               D3D12_RESOURCE_STATE_COMMON, nullptr,
                                                                IID_PPV_ARGS(&_gens[i][k]))))
                     {
                         LOG_ERROR("OpenFG pacer: can't create the generated frame textures");
@@ -858,11 +860,6 @@ class Pacer final : public IDXGISwapChain4
 
             const Job job = _jobs.front();
             _busyPresenting = true;
-
-            // spacing: the generated frames and the real one evenly over a little less than the real frame interval
-            // from the moment Streamline handed the frame over; none when the next real frame is already waiting
-            const double span = job.interval * 0.95;
-            const double step = job.generated > 0 ? span / (job.generated + 1) : 0.0;
             lock.unlock();
 
             // the generation done on the GPU (CPU wait here: our queue never waits on the GPU): the token the
@@ -878,31 +875,56 @@ class Pacer final : public IDXGISwapChain4
                 ++_stats.gensStale;
             }
 
-            lock.lock();
+            // The display grid: one real frame interval per real frame, the generated frames and then the real one
+            // evenly over it (t = k / (N + 1) on screen as in the image). It starts when the frames are ready on the
+            // GPU, not when Streamline handed them over (test 16: they were ready about a frame later, every spot was
+            // already past and everything went out in bursts), and never earlier than one interval after the last
+            // real frame's grid start, so the spacing holds while the delay stays put. More than an interval behind
+            // the grid: that present goes now (catch-up), nothing is dropped or held back.
+            const auto ready = Clock::now();
+            // a hair under the measured real frame interval: a job never takes longer than real frames come, so the
+            // presents never fall behind and hold Streamline (that would cap the real fps); the grid catches up with
+            // the frames' ready time instead
+            const double interval = (job.interval > 0.0 ? job.interval : 1000.0 / 60.0) * 0.98;
+            const double step = interval / (gens + 1);
+            auto base = ready;
 
-            for (uint32_t k = 0; k < gens && !_stop; ++k)
+            if (_nextBase.time_since_epoch().count() != 0 && _nextBase > base &&
+                _nextBase - base < std::chrono::duration_cast<Clock::duration>(
+                                       std::chrono::duration<double, std::milli>(interval)))
+                base = _nextBase;
+
+            _nextBase = base + std::chrono::duration_cast<Clock::duration>(
+                                   std::chrono::duration<double, std::milli>(interval));
+
+            auto spot = [&](uint32_t k)
             {
-                const auto target = job.start + std::chrono::duration_cast<Clock::duration>(
-                                                    std::chrono::duration<double, std::milli>(step * k));
-                const bool behind = _jobs.size() > 1;
-                lock.unlock();
+                return base + std::chrono::duration_cast<Clock::duration>(
+                                  std::chrono::duration<double, std::milli>(step * k));
+            };
 
-                if (behind)
+            auto waitFor = [&](Clock::time_point target)
+            {
+                if (Ms(Clock::now() - target) > interval)
                     ++_stats.catchUp;
                 else
                     WaitUntil(target);
+            };
 
+            for (uint32_t k = 0; k < gens && !_stop; ++k)
+            {
+                const auto target = spot(k);
+                waitFor(target);
                 Track(target);
-                CopyAndPresent(_gens[job.set][k], D3D12_RESOURCE_STATE_UNORDERED_ACCESS, job.sync, job.flags, nullptr,
-                               0, false);
+                CopyAndPresent(_gens[job.set][k], D3D12_RESOURCE_STATE_COMMON, job.sync, job.flags, nullptr, 0, false);
                 ++_stats.generated;
-                lock.lock();
             }
 
-            // the real frame: Streamline hands it over right after the generated one
-            const auto realTarget = job.start + std::chrono::duration_cast<Clock::duration>(
-                                                    std::chrono::duration<double, std::milli>(step * gens));
-            const auto giveUp = std::max(Clock::now(), job.start) + std::chrono::milliseconds(100);
+            lock.lock();
+
+            // the real frame: Streamline hands it over about half a frame after the generated one
+            const auto realTarget = spot(gens);
+            const auto giveUp = std::max(Clock::now(), realTarget) + std::chrono::milliseconds(100);
             _jobCv.wait_until(lock, giveUp,
                               [&]
                               {
@@ -914,17 +936,13 @@ class Pacer final : public IDXGISwapChain4
 
             if (!_stop && now != nullptr && now->hasReal)
             {
-                const uint64_t ready = now->realReady;
-                const bool behind = _jobs.size() > 1;
+                const uint64_t realReady = now->realReady;
                 lock.unlock();
 
-                if (!WaitGame(ready, "game queue behind the real frame copy"))
+                if (!WaitGame(realReady, "game queue behind the real frame copy"))
                     ++_stats.gameLate;
 
-                if (behind)
-                    ++_stats.catchUp;
-                else
-                    WaitUntil(realTarget);
+                waitFor(realTarget);
 
                 Track(realTarget);
                 CopyAndPresent(_staging[job.set], D3D12_RESOURCE_STATE_COMMON, job.sync, job.flags, nullptr, 0, false);
@@ -1056,6 +1074,7 @@ class Pacer final : public IDXGISwapChain4
 
             if (index < _real.size() && _real[index] != nullptr && src != nullptr)
             {
+                // (on the present queue: a copy queue writing the swapchain's buffer removed the device, pacer_test)
                 Copy(_present.Begin(), _real[index], D3D12_RESOURCE_STATE_PRESENT, src, srcState);
                 const uint64_t copied = _present.Submit();
 
@@ -1263,6 +1282,7 @@ class Pacer final : public IDXGISwapChain4
 
     Ring _game;    // the queue Streamline and the game use (where it writes our buffers)
     Ring _present; // the real swapchain's queue
+    Clock::time_point _nextBase {}; // grid start of the next real frame
     FrameGenDeclaration _declare;
 
     // copies of what Streamline asks the swapchain for

@@ -4,6 +4,7 @@
 #include <hooks/Amdxc64_Hooks.h>
 #include <hooks/Reflex_Hooks.h>
 #include <chrono>
+#include <framegen/openfg/OpenFG_Pacer.h>
 
 inline HRESULT AntiLag2::al2_sleep()
 {
@@ -30,7 +31,8 @@ inline HRESULT AntiLag2::al2_sleep()
     // OpenFG 4X and up: no latency sleep at the start of the game's frame unless asked for (the driver's sleep held the
     // game ~190 ms every few seconds there, test 15); an fps limit set through it stays
     bool enabled = is_enabled();
-    if (enabled && State::Instance().openFgActive && ReflexHooks::dlssgFrameCountToGenerate() >= 3 &&
+    if (enabled && (OpenFG::PacerOwnFrames() >= 3 ||
+                    (State::Instance().openFgActive && ReflexHooks::dlssgFrameCountToGenerate() >= 3)) &&
         !Config::Instance()->OpenFGAntiLagAt4X.value_or_default())
         enabled = false;
 
@@ -231,7 +233,7 @@ void AntiLag2::set_async_marker(IUnknown* pCommandQueue, const MarkerParams& mar
         // the last 4 presents and this one is real. 4+ presents per real frame fit 6 presents in under 2 real frames
         // and it stalled. So each present declares frame generation (an interpolated type, which only arms that
         // countdown) and then goes as real. 2X / 3X stay as they were.
-        if (ReflexHooks::dlssgFrameCountToGenerate() >= 3)
+        if (ReflexHooks::dlssgFrameCountToGenerate() >= 3 || OpenFG::PacerOwnFrames() >= 3)
             set_fg_type(true, marker_params.frame_id);
 
         set_fg_type(!multiFrame && marker_params.interpolated.value_or(repeated), marker_params.frame_id);

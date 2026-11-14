@@ -49,7 +49,7 @@ uint32_t PacerForwardFrames(uint32_t frames);
 uint32_t PacerOwnFrames();
 
 // Evaluate side. BeginFrame: textures for `count` generated frames of this real frame (backbuffer desc `bb`), in
-// D3D12_RESOURCE_STATE_UNORDERED_ACCESS; false: not now (the frame goes Streamline's way). EndFrame after the
+// D3D12_RESOURCE_STATE_COMMON; false: not now (the frame goes Streamline's way). EndFrame after the
 // generation was recorded on the list Streamline runs before its next present (generated = 0: nothing written).
 struct PacerFrame
 {

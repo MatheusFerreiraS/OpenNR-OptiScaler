@@ -1,4 +1,5 @@
 #include "pch.h"
+#include <framegen/openfg/OpenFG_Pacer.h>
 #include <dlssnr/amd/AmdBridge.h>
 #include "Util.h"
 #include "Config.h"
@@ -1268,6 +1269,11 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_EvaluateFeature(ID3D12GraphicsCom
 
         int frameCount = 0;
         InParameters->Get("DLSSG.MultiFrameCount", &frameCount);
+
+        // OpenFG 4X and up: Streamline runs 2X for the pacer, the count is the game's (the 1 it passes here flipped
+        // the shared count every frame, and Anti-Lag 2 read it at the wrong moment now and then)
+        if (const uint32_t own = OpenFG::PacerOwnFrames(); own >= 3)
+            frameCount = (int) own;
         State::Instance().dlssgDetectedInterpolationCount = frameCount;
         ReflexHooks::setDlssgFrameCount(frameCount);
 
