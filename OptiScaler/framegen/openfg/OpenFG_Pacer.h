@@ -63,6 +63,11 @@ bool PacerBeginFrame(ID3D12Device* device, const D3D12_RESOURCE_DESC& bb, uint32
 void PacerEndFrame(const PacerFrame& frame, uint32_t generated);
 // Right after the generation on the same list: marks the set done when the GPU gets there
 void PacerMarkGenerated(ID3D12GraphicsCommandList* list, const PacerFrame& frame);
+// Before the mark on the same list: the real frame copied out of the game's backbuffer Evaluate got, so the pacer
+// never waits for Streamline's own real present (half a frame later, its copy behind the game's next frame on the queue)
+#define OPENFG_PACER_CAPTURES_REAL 1
+void PacerCaptureReal(ID3D12GraphicsCommandList* list, const PacerFrame& frame, ID3D12Resource* backbuffer,
+                      D3D12_RESOURCE_STATES state);
 
 // True on the pacer's own present thread (LocalPresent leaves the 3X drop-instead-of-wait path to Streamline's presents)
 bool PacerPresenting();

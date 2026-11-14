@@ -523,6 +523,32 @@ class Pacer final : public IDXGISwapChain4
         ++_stats.marked;
     }
 
+    // The real frame out of the backbuffer Evaluate got, on Streamline's list before the mark: ready on the GPU with
+    // the generated frames. Before (test 22) it was copied at Streamline's real present, half a frame later on the
+    // game's queue behind the work the game had queued by then for its next frame; the pacer's thread, one frame at a
+    // time, waited for that copy while the next frame's generated ones were already done (generated ready ~40 ms
+    // late, ~450 dropped every 5 s at 65-72 real/s).
+    void CaptureReal(ID3D12GraphicsCommandList* list, const PacerFrame& frame, ID3D12Resource* backbuffer,
+                     D3D12_RESOURCE_STATES state)
+    {
+        std::unique_lock lock(_jobMutex);
+        _setEarlyReal[frame.set] = false;
+
+        if (_staging[frame.set] == nullptr)
+        {
+            auto d = backbuffer->GetDesc();
+            d.Flags = D3D12_RESOURCE_FLAG_NONE;
+            D3D12_HEAP_PROPERTIES heap { D3D12_HEAP_TYPE_DEFAULT };
+
+            if (FAILED(_device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &d, D3D12_RESOURCE_STATE_COMMON,
+                                                        nullptr, IID_PPV_ARGS(&_staging[frame.set]))))
+                return; // Streamline's real present then, as before
+        }
+
+        Copy(list, _staging[frame.set], D3D12_RESOURCE_STATE_COMMON, backbuffer, state);
+        _setEarlyReal[frame.set] = true;
+    }
+
     void End(const PacerFrame& frame, uint32_t generated)
     {
         std::unique_lock lock(_jobMutex);
@@ -835,8 +861,18 @@ class Pacer final : public IDXGISwapChain4
             job.sync = sync;
             job.flags = OwnFlags(flags);
             job.gensReady = _game.Signal(); // the generation is on the game's queue before this present
+
+            // the real frame came with the generated ones (CaptureReal): Streamline's real present is only swallowed
+            if (_setEarlyReal[_readySet])
+            {
+                job.hasReal = true;
+                job.realArrived = now;
+                job.realReady = 0;
+            }
+
             _jobs.push_back(job);
             _waitingReal = true;
+            _waitingEarly = job.hasReal;
             _waitingSeq = job.seq;
             ++_stats.real;
             Trace("generated present of Streamline dropped, set {} ({} frames), {:.2f} ms after Evaluate, thread {} "
@@ -851,6 +887,13 @@ class Pacer final : public IDXGISwapChain4
             // generation is still not done on the GPU (this one included), Streamline's thread waits here on the CPU. No fps target,
             // nothing capped: the real fps becomes what the GPU does with FG.
             ThrottleToGpu();
+            return S_OK;
+        }
+
+        if (_waitingReal && _waitingEarly)
+        {
+            // the real frame already went with the generated ones: nothing to copy, nothing to wait for
+            _waitingReal = _waitingEarly = false;
             return S_OK;
         }
 
@@ -1437,7 +1480,7 @@ class Pacer final : public IDXGISwapChain4
             if (_ready)
                 _setBusy[_readySet] = false;
 
-            _ready = _waitingReal = false;
+            _ready = _waitingReal = _waitingEarly = false;
         }
 
         const HRESULT hr = resize();
@@ -1649,6 +1692,8 @@ class Pacer final : public IDXGISwapChain4
     Clock::time_point _readyTime {};
     DWORD _readyThread = 0;
     bool _waitingReal = false;
+    bool _waitingEarly = false; // that real frame was captured at Evaluate
+    bool _setEarlyReal[Sets] {};
     uint64_t _waitingSeq = 0;
     uint64_t _seq = 0;
     Clock::time_point _lastStart {};
@@ -1814,6 +1859,15 @@ void PacerMarkGenerated(ID3D12GraphicsCommandList* list, const PacerFrame& frame
 
     if (s_pacer != nullptr && list != nullptr)
         s_pacer->Mark(list, frame);
+}
+
+void PacerCaptureReal(ID3D12GraphicsCommandList* list, const PacerFrame& frame, ID3D12Resource* backbuffer,
+                      D3D12_RESOURCE_STATES state)
+{
+    std::shared_lock lock(s_pacerMutex);
+
+    if (s_pacer != nullptr && list != nullptr && backbuffer != nullptr)
+        s_pacer->CaptureReal(list, frame, backbuffer, state);
 }
 
 void PacerEndFrame(const PacerFrame& frame, uint32_t generated)

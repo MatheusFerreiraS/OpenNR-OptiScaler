@@ -308,6 +308,7 @@ NVSDK_NGX_Result Nvngx_OpenFG::D3D12_EvaluateFeature(ID3D12GraphicsCommandList* 
 
             if (ownMade)
             {
+                OpenFG::PacerCaptureReal(InCmdList, frame, backbuffer, BackbufferState);
                 OpenFG::PacerMarkGenerated(InCmdList, frame);
                 Copy(InCmdList, output, OutputState, frame.outputs[0], D3D12_RESOURCE_STATE_COMMON);
             }
