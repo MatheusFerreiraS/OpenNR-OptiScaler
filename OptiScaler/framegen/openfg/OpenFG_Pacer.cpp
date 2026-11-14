@@ -1748,6 +1748,14 @@ class Pacer final : public IDXGISwapChain4
         if (secs < 5.0)
             return;
 
+        // the pacer thread's CPU time over the window (its waits spin at the end)
+        FILETIME c, e, k, u;
+        GetThreadTimes(GetCurrentThread(), &c, &e, &k, &u);
+        const double cpuNow = ((double) (((uint64_t) k.dwHighDateTime << 32) | k.dwLowDateTime) +
+                               (double) (((uint64_t) u.dwHighDateTime << 32) | u.dwLowDateTime)) / 1e4;
+        const double cpuMs = _cpuLast > 0.0 ? cpuNow - _cpuLast : 0.0;
+        _cpuLast = cpuNow;
+
         if (_stats.presents > 0 || _stats.through > 0)
             LOG_INFO("OpenFG pacer: last {:.1f} s: {:.0f} presents/s ({:.0f} real/s, {} generated, {} real shown, {} real "
                      "lost, {} late), {} straight through, {} catch-up, late avg {:.2f} ms max {:.1f}, Present max "
@@ -1758,7 +1766,7 @@ class Pacer final : public IDXGISwapChain4
                      "avg {:.1f}, generated wait {:.0f}, real hand-over wait {:.0f}, real copy wait {:.0f}, grid wait {:.0f}, "
                      "presenting {:.0f}; frames queued avg {:.2f} max {}; copy to the swapchain done on the GPU after the "
                      "Present call (the flip held by it) avg {:.2f} ms max {:.1f}, over 1 ms {}, flips' spacing off by {:.2f} ms (rms); "
-                     "spans shortened to catch up {:.0f} ms",
+                     "spans shortened to catch up {:.0f} ms; pacer thread CPU {:.0f} ms/s",
                      secs, _stats.presents / secs, _stats.real / secs, _stats.generated, _stats.shownReal,
                      _stats.lostReal, _stats.lateReal, _stats.through, _stats.catchUp,
                      _stats.lateCount ? _stats.lateSum / _stats.lateCount : 0.0, _stats.lateMax, _stats.presentMax,
@@ -1771,7 +1779,7 @@ class Pacer final : public IDXGISwapChain4
                      _stats.markMs, _stats.handMs, _stats.realCopyMs, _stats.gridMs, _stats.presentMs,
                      _stats.readyCount ? (double) _stats.queuedSum / _stats.readyCount : 0.0, _stats.queuedMax,
                      _stats.copyLagCount ? _stats.copyLagSum / _stats.copyLagCount : 0.0,
-                     _stats.copyLagCount ? _stats.copyLagMax : 0.0, _stats.copyLagOver1, _stats.gapCount ? std::sqrt(_stats.gapDevSum / _stats.gapCount) : 0.0, _stats.squeezeMs);
+                     _stats.copyLagCount ? _stats.copyLagMax : 0.0, _stats.copyLagOver1, _stats.gapCount ? std::sqrt(_stats.gapDevSum / _stats.gapCount) : 0.0, _stats.squeezeMs, cpuMs / secs);
 
         _stats = {};
         _stats.since = now;
@@ -1893,6 +1901,7 @@ class Pacer final : public IDXGISwapChain4
         uint32_t copyLagCount = 0, copyLagOver1 = 0, gapCount = 0;
     } _stats;
 
+    double _cpuLast = 0.0;
     uint32_t _traced = 0;
     uint32_t _slowLogged = 0;
     uint32_t _errorsLogged = 0;
