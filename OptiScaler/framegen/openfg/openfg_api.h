@@ -63,6 +63,11 @@ typedef struct OfgCreateInfo {
     float sharp_warp;            /* optional (preset C): 0 = off, the DLSS-FG blend as is; > 0 = where the game's MVs
                                     warp f-1 and f onto the same colour (mean |difference| below this, e.g. 0.04) the
                                     output is that warp; sharper text / highlights, ~+0.15 ms per generated frame at 1080p */
+    uint32_t hdr_space;          /* RGBA16F (scRGB) only: 0 = SDR-like working space (paper white 200 nits, highlights
+                                    compressed above it; default), 1 = PQ BT.2020 as before */
+    uint32_t ui_recompose;       /* optional (preset C): 0 = off, UI blended as the DLSS-FG does; 1 = on UI pixels the
+                                    HUD-less of both frames moved and blended plus the UI of the nearer real frame (no
+                                    ghosted counters / minimap) */
 } OfgCreateInfo;
 
 typedef struct OfgFrameInputs {

@@ -1411,6 +1411,10 @@ class Config
     // Sharper generated frames (preset C): where the game's MVs warp both real frames onto the same colour, that warp
     // instead of the DLSS-FG blend (text, highlights); ~+0.15 ms per generated frame at 1080p; read when the runtime is built
     CustomOptional<bool> OpenFGSharpWarp { false };
+    // UI pixels of generated frames from the nearer real frame's UI over the moved HUD-less (no ghosted counters)
+    CustomOptional<bool> OpenFGUiRecompose { false };
+    // HDR scRGB worked on in PQ as before 2026-11-14 (default: an SDR-like space, better frames)
+    CustomOptional<bool> OpenFGHdrPQ { false };
     CustomOptional<bool> FGUseMutexForSwapchain { true };
     CustomOptional<bool> FGMakeMVCopy { true };
     CustomOptional<bool> FGMakeDepthCopy { true };

@@ -206,8 +206,10 @@ void StartBuild(ID3D12Device* device, uint32_t width, uint32_t height, DXGI_FORM
     const uint64_t id = ++s_buildId;
     device->AddRef();
 
-    LOG_INFO("OpenFG: building for {}x{} format {}, preset {} with {}", width, height, (UINT) format,
-             PresetName(s_preset), wstring_to_string(dlssg));
+    LOG_INFO("OpenFG: building for {}x{} format {}, preset {} with {} (sharp warp {}, UI recompose {}, HDR in PQ {})", width,
+             height, (UINT) format, PresetName(s_preset), wstring_to_string(dlssg),
+             Config::Instance()->OpenFGSharpWarp.value_or_default(), Config::Instance()->OpenFGUiRecompose.value_or_default(),
+             Config::Instance()->OpenFGHdrPQ.value_or_default());
 
     std::thread(
         [device, width, height, format, dlssg, id, preset = s_preset]()
@@ -222,6 +224,8 @@ void StartBuild(ID3D12Device* device, uint32_t width, uint32_t height, DXGI_FORM
             ci.log = RuntimeLog;
             ci.preset = preset;
             ci.sharp_warp = Config::Instance()->OpenFGSharpWarp.value_or_default() ? 0.04f : 0.f;
+            ci.hdr_space = Config::Instance()->OpenFGHdrPQ.value_or_default() ? 1 : 0;
+            ci.ui_recompose = Config::Instance()->OpenFGUiRecompose.value_or_default() ? 1 : 0;
 
             OfgContext* ctx = nullptr;
             const auto result = s_create(&ci, &ctx);
