@@ -965,34 +965,47 @@ class Pacer final : public IDXGISwapChain4
                 ++_stats.gensStale;
             }
 
-            // The display grid: one real frame interval per real frame, the generated frames and then the real one
-            // evenly over it (t = k / (N + 1) on screen as in the image). It starts when the frames are ready on the
-            // GPU, not when Streamline handed them over (test 16: they were ready about a frame later, every spot was
-            // already past and everything went out in bursts), and never earlier than one interval after the last
-            // real frame's grid start, so the spacing holds while the delay stays put. More than an interval behind
-            // the grid: that present goes now (catch-up), nothing is dropped or held back.
+            // The display grid: the generated frames and then the real one evenly over a real frame interval
+            // (t = k / (N + 1) on screen as in the image). The first generated frame goes as soon as it is ready on the
+            // GPU, only kept one step after our last present (the previous real frame) so the spacing holds; no other
+            // delay (test 18: anchoring on a chained grid kept the real frame ~24 ms late at 58 real/s).
             const auto ready = Clock::now();
-            // a hair under the measured real frame interval: a job never takes longer than real frames come, so the
-            // presents never fall behind and hold Streamline (that would cap the real fps); the grid catches up with
-            // the frames' ready time instead
+            const double readyMs = Ms(ready - job.start);
+            _stats.readySum += readyMs;
+            ++_stats.readyCount;
+
+            // a hair under the measured real frame interval, so a real frame never takes longer than real frames come
             double interval = (job.interval > 0.0 ? job.interval : 1000.0 / 60.0) * 0.98;
 
-            // two or more real frames already waiting: this one in half the time until caught up (never a cap)
-            if (waiting >= 2)
+            // Falling behind (the GPU or the presents can't keep up): real frames waiting -> fewer generated frames of
+            // this one (every other one, then none) over a shorter span. The real frame always goes; the game is never
+            // held or capped.
+            uint32_t keepEvery = 1;
+
+            if (waiting >= 3)
             {
-                interval *= 0.5;
-                ++_stats.compressed;
+                _stats.dropped += gens;
+                gens = 0;
             }
+            else if (waiting >= 2 && gens > 1)
+            {
+                keepEvery = 2;
+                interval *= 0.5;
+                _stats.dropped += gens / 2;
+            }
+
             const double step = interval / (gens + 1);
             auto base = ready;
 
-            if (_nextBase.time_since_epoch().count() != 0 && _nextBase > base &&
-                _nextBase - base < std::chrono::duration_cast<Clock::duration>(
-                                       std::chrono::duration<double, std::milli>(interval)))
-                base = _nextBase;
+            if (_lastShown.time_since_epoch().count() != 0)
+            {
+                const auto earliest = _lastShown + std::chrono::duration_cast<Clock::duration>(
+                                                       std::chrono::duration<double, std::milli>(step * keepEvery));
+                if (earliest > base)
+                    base = earliest;
+            }
 
-            _nextBase = base + std::chrono::duration_cast<Clock::duration>(
-                                   std::chrono::duration<double, std::milli>(interval));
+            _stats.baseSum += Ms(base - ready);
 
             auto spot = [&](uint32_t k)
             {
@@ -1010,7 +1023,10 @@ class Pacer final : public IDXGISwapChain4
 
             for (uint32_t k = 0; k < gens && !_stop; ++k)
             {
-                const auto target = spot(k);
+                if ((k + 1) % keepEvery != 0)
+                    continue; // the ones kept stay at their own spots (t = (k + 1) / (N + 1))
+
+                const auto target = spot(k - (keepEvery - 1));
                 waitFor(target);
                 Track(target);
                 CopyAndPresent(_gens[job.set][k], D3D12_RESOURCE_STATE_COMMON, job.sync, job.flags, nullptr, 0, false);
@@ -1110,8 +1126,9 @@ class Pacer final : public IDXGISwapChain4
                 return false;
             }
 
-            if (ms > 2.0)
-                Sleep(1);
+            // fine-grained: a 1 ms sleep here was up to a millisecond on every real frame
+            if (ms > 1.0)
+                WaitUntil(Clock::now() + std::chrono::microseconds(200));
             else
                 YieldProcessor();
         }
@@ -1222,7 +1239,9 @@ class Pacer final : public IDXGISwapChain4
         }
 
         // our own presents (4X+): frame generation declared to the driver's Anti-Lag; straight-through ones as before
-        if (!protect)
+        // and for 2 s after the last of them, so leaving 4X+ for 2X/3X is not met by the driver's wait (test 18:
+        // three ~200 ms presents right after the switch)
+        if (!protect || Clock::now() < _declareUntil)
             _declare.BeforePresent();
 
         const auto t = Clock::now();
@@ -1231,6 +1250,9 @@ class Pacer final : public IDXGISwapChain4
         t_presenting = false;
         const double ms = Ms(Clock::now() - t);
         _stats.presentMax = std::max(_stats.presentMax, ms);
+
+        if (!protect)
+            _lastShown = t, _declareUntil = t + std::chrono::seconds(2);
         ++_stats.presents;
         ++_presentCount;
 
@@ -1407,12 +1429,15 @@ class Pacer final : public IDXGISwapChain4
             LOG_INFO("OpenFG pacer: last {:.1f} s: {:.0f} presents/s ({:.0f} real/s, {} generated, {} real shown, {} real "
                      "lost, {} late), {} straight through, {} catch-up, late avg {:.2f} ms max {:.1f}, Present max "
                      "{:.1f} ms, GPU wait {:.1f} ms, game queue late {}, generated not ready {}, set busy {}, interval {:.2f} ms, "
-                     "real frame delay avg {:.1f} ms max {:.1f}, compressed {}",
+                     "real frame delay avg {:.1f} ms max {:.1f}, generated ready {:.1f} ms after hand-over, grid start "
+                     "+{:.1f} ms, dropped {}",
                      secs, _stats.presents / secs, _stats.real / secs, _stats.generated, _stats.shownReal,
                      _stats.lostReal, _stats.lateReal, _stats.through, _stats.catchUp,
                      _stats.lateCount ? _stats.lateSum / _stats.lateCount : 0.0, _stats.lateMax, _stats.presentMax,
                      _stats.gpuWaitMs, _stats.gameLate, _stats.gensStale, _stats.busy, _frameInterval,
-                     _stats.delayCount ? _stats.delaySum / _stats.delayCount : 0.0, _stats.delayMax, _stats.compressed);
+                     _stats.delayCount ? _stats.delaySum / _stats.delayCount : 0.0, _stats.delayMax,
+                     _stats.readyCount ? _stats.readySum / _stats.readyCount : 0.0,
+                     _stats.readyCount ? _stats.baseSum / _stats.readyCount : 0.0, _stats.dropped);
 
         _stats = {};
         _stats.since = now;
@@ -1426,7 +1451,8 @@ class Pacer final : public IDXGISwapChain4
 
     Ring _game;    // the queue Streamline and the game use (where it writes our buffers)
     Ring _present; // the real swapchain's queue
-    Clock::time_point _nextBase {}; // grid start of the next real frame
+    Clock::time_point _lastShown {};    // our last present
+    Clock::time_point _declareUntil {}; // frame generation declared to the driver until then
     FrameGenDeclaration _declare;
 
     // copies of what Streamline asks the swapchain for
@@ -1503,8 +1529,8 @@ class Pacer final : public IDXGISwapChain4
     {
         Clock::time_point since {};
         uint32_t presents = 0, generated = 0, real = 0, shownReal = 0, lostReal = 0, lateReal = 0, through = 0,
-                 catchUp = 0, busy = 0, gameLate = 0, gensStale = 0, compressed = 0, delayCount = 0;
-        double delaySum = 0.0, delayMax = 0.0;
+                 catchUp = 0, busy = 0, gameLate = 0, gensStale = 0, dropped = 0, delayCount = 0, readyCount = 0;
+        double delaySum = 0.0, delayMax = 0.0, readySum = 0.0, baseSum = 0.0;
         uint32_t lateCount = 0;
         double lateSum = 0.0, lateMax = 0.0, presentMax = 0.0, gpuWaitMs = 0.0;
     } _stats;
