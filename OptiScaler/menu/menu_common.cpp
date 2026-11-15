@@ -3663,6 +3663,27 @@ void MenuCommon::RenderActiveUpscalerSettings(RenderMenuContext& ctx)
             ScopedIndent indent {};
             ImGui::Spacing();
 
+            // The preset is the network: picking another one rebuilds OpenSR (the feature is recreated as on a
+            // resolution change), and the INI keeps it for the next launch
+            {
+                const char* presets[] = { "K", "L", "M" };
+                const uint32_t wanted = OpenSr::PresetFromConfig();
+                int preset = wanted == OSR_PRESET_M ? 2 : wanted == OSR_PRESET_L ? 1 : 0;
+                ImGui::PushItemWidth(80.0f * menuResScale);
+                if (ImGui::Combo("Preset", &preset, presets, 3) && uint32_t(preset) != wanted)
+                {
+                    config->OpenSrPreset = presets[preset];
+                    // only this feature: another one (a Ray Reconstruction on OpenRR) would leave its provider
+                    state.newBackend = Upscaler::OpenSr;
+                    state.changeBackend[currentFeature->Handle()->Id] = true;
+                }
+                ImGui::PopItemWidth();
+                ShowTooltip("K: the lightest network. L and M: the newer ones, heavier on the GPU (L the heaviest).\n"
+                            "Switching rebuilds OpenSR in place: a short hitch, a few seconds the first time a preset\n"
+                            "runs (its kernels are built), and the image starts over without history.\n"
+                            "Saved with the INI for the next launch.");
+            }
+
             if (OsrInfo info {}; OpenSr::Info(info))
             {
                 ImGui::Text("Preset %s, network %ux%u", info.preset == OSR_PRESET_M   ? "M"

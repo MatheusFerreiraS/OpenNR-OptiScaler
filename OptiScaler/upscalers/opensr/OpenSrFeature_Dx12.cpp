@@ -238,14 +238,8 @@ void Block(const std::string& why)
 
 std::string Refusal(int createFlags, unsigned renderWidth, unsigned renderHeight, unsigned outWidth, unsigned outHeight)
 {
-    // K reads LDR colour and display-size motion vectors (then without depth); L and M only HDR and render-size ones
-    if (PresetFromConfig() != OSR_PRESET_K)
-    {
-        if ((createFlags & NVSDK_NGX_DLSS_Feature_Flags_IsHDR) == 0)
-            return "the game gives LDR colour (presets L and M take only HDR colour, K takes both)";
-        if ((createFlags & NVSDK_NGX_DLSS_Feature_Flags_MVLowRes) == 0)
-            return "the game gives display-size motion vectors (presets L and M take only render-size ones, K takes both)";
-    }
+    // LDR colour and display-size motion vectors: all three presets read them (K then without depth). A runtime that
+    // does not refuses the Create and the feature goes to FSR
     if (renderWidth == 0 || renderHeight == 0 || outWidth == 0 || outHeight == 0)
         return "no render or output size";
     if (renderWidth > outWidth || renderHeight > outHeight)
@@ -348,6 +342,7 @@ bool OpenSrFeatureDx12::InitInternal(ID3D12GraphicsCommandList* InCommandList, N
 
     const auto dlss = OpenSr::DlssPath();
     const uint32_t preset = OpenSr::PresetFromConfig();
+    _preset = preset;
 
     OsrCreateInfo info {};
     info.size = sizeof(info);
@@ -480,8 +475,9 @@ bool OpenSrFeatureDx12::EvaluateInternal(ID3D12GraphicsCommandList* InCommandLis
     ID3D12Resource* output = get(NVSDK_NGX_Parameter_Output);
     ID3D12Resource* exposure = OsrAutoExposure() ? nullptr : get(NVSDK_NGX_Parameter_ExposureTexture);
 
-    // display-size motion vectors: K does not read depth
-    if (color == nullptr || (depth == nullptr && LowResMV()) || motion == nullptr || output == nullptr)
+    // display-size motion vectors: K does not read depth (L and M always do)
+    if (color == nullptr || (depth == nullptr && (LowResMV() || _preset != OSR_PRESET_K)) || motion == nullptr ||
+        output == nullptr)
     {
         FallBack(std::format("the game gave no {}", color == nullptr    ? "colour"
                                                     : motion == nullptr ? "motion vectors"
