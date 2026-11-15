@@ -57,6 +57,7 @@ ID3D12Device* s_device = nullptr;
 uint32_t s_width = 0, s_height = 0;
 DXGI_FORMAT s_format = DXGI_FORMAT_UNKNOWN;
 uint32_t s_preset = OFG_PRESET_C;
+bool s_hdr10 = false;
 bool s_slotReady[OFG_SLOTS] {};
 
 // A/B timing: means of the runtime's GPU timestamps over ~300 real frames
@@ -148,6 +149,13 @@ std::wstring FindDlssg()
     return {};
 }
 
+// An RGB10A2 swapchain in HDR10 (PQ BT.2020): the runtime works on it in its SDR-like space unless PQ is asked
+bool Hdr10(DXGI_FORMAT format)
+{
+    return format == DXGI_FORMAT_R10G10B10A2_UNORM && !Config::Instance()->OpenFGHdrPQ.value_or_default() &&
+           State::Instance().outputColorSpace.dxgiColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;
+}
+
 uint32_t ConfigPreset() { return Config::Instance()->OpenFGPreset.value_or_default() == 1 ? OFG_PRESET_A : OFG_PRESET_C; }
 
 const char* PresetName(uint32_t preset) { return preset == OFG_PRESET_A ? "A" : "C"; }
@@ -199,6 +207,7 @@ void StartBuild(ID3D12Device* device, uint32_t width, uint32_t height, DXGI_FORM
     s_width = width;
     s_height = height;
     s_format = format;
+    s_hdr10 = Hdr10(format);
     s_timedFrames = 0;
     s_sumReal = s_sumGenerated = 0.0;
     s_phase = Phase::Building;
@@ -206,13 +215,13 @@ void StartBuild(ID3D12Device* device, uint32_t width, uint32_t height, DXGI_FORM
     const uint64_t id = ++s_buildId;
     device->AddRef();
 
-    LOG_INFO("OpenFG: building for {}x{} format {}, preset {} with {} (sharp warp {}, UI recompose {}, HDR in PQ {})", width,
+    LOG_INFO("OpenFG: building for {}x{} format {}, preset {} with {} (sharp warp {}, UI recompose {}, HDR in PQ {}, HDR10 {})", width,
              height, (UINT) format, PresetName(s_preset), wstring_to_string(dlssg),
              Config::Instance()->OpenFGSharpWarp.value_or_default(), Config::Instance()->OpenFGUiRecompose.value_or_default(),
-             Config::Instance()->OpenFGHdrPQ.value_or_default());
+             Config::Instance()->OpenFGHdrPQ.value_or_default(), s_hdr10);
 
     std::thread(
-        [device, width, height, format, dlssg, id, preset = s_preset]()
+        [device, width, height, format, dlssg, id, preset = s_preset, hdr10 = s_hdr10]()
         {
             OfgCreateInfo ci {};
             ci.size = sizeof(ci);
@@ -226,6 +235,7 @@ void StartBuild(ID3D12Device* device, uint32_t width, uint32_t height, DXGI_FORM
             ci.candidate_blend = Config::Instance()->OpenFGSharpWarp.value_or_default() ? 0.08f : 0.f;
             ci.hdr_space = Config::Instance()->OpenFGHdrPQ.value_or_default() ? 1 : 0;
             ci.ui_recompose = Config::Instance()->OpenFGUiRecompose.value_or_default() ? 1 : 0;
+            ci.color_space = hdr10 ? 1 : 0;
 
             OfgContext* ctx = nullptr;
             const auto result = s_create(&ci, &ctx);
@@ -276,7 +286,7 @@ bool RecordInputs(ID3D12Device* device, ID3D12GraphicsCommandList* list, uint32_
         return false;
 
     if (s_ctx == nullptr || device != s_device || width != s_width || height != s_height || format != s_format ||
-        ConfigPreset() != s_preset)
+        ConfigPreset() != s_preset || Hdr10(format) != s_hdr10)
     {
         StartBuild(device, width, height, format);
         return false;

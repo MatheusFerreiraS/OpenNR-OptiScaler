@@ -71,6 +71,9 @@ typedef struct OfgCreateInfo {
     float candidate_blend;       /* optional (preset C): 0 = off; > 0 = where the two moved frames agree (mean |difference|
                                     below this, e.g. 0.1) the generated pixel is them blended by t, without the DLSS-FG
                                     weights that mix the unmoved frames back in; sharper, no extra cost */
+    uint32_t color_space;        /* RGB10A2 only: 0 = taken as given (SDR 10-bit, or HDR10 worked on in its PQ codes),
+                                    1 = HDR10 (PQ BT.2020, DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020): worked on in the
+                                    SDR-like space of RGBA16F (hdr_space 0) */
 } OfgCreateInfo;
 
 typedef struct OfgFrameInputs {
