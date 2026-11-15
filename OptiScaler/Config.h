@@ -1408,8 +1408,8 @@ class Config
     CustomOptional<bool> OpenFGAntiLagAt4X { false };
     // Tearing on the pacer's presents (4X+): false = whole frames, the newest at each refresh above the refresh rate
     CustomOptional<bool> OpenFGAllowTearing { true };
-    // Sharper generated frames (preset C): where the game's MVs warp both real frames onto the same colour, that warp
-    // instead of the DLSS-FG blend (text, highlights); ~+0.15 ms per generated frame at 1080p; read when the runtime is built
+    // Sharper generated frames (preset C): where both moved real frames agree, their blend by t without the DLSS-FG
+    // weights that mix the unmoved frames back in (runtime candidate_blend 0.08; no extra cost); read when it is built
     CustomOptional<bool> OpenFGSharpWarp { false };
     // UI pixels of generated frames from the nearer real frame's UI over the moved HUD-less (no ghosted counters)
     CustomOptional<bool> OpenFGUiRecompose { false };

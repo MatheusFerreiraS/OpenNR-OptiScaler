@@ -223,7 +223,7 @@ void StartBuild(ID3D12Device* device, uint32_t width, uint32_t height, DXGI_FORM
             ci.dlssg_dll = dlssg.c_str();
             ci.log = RuntimeLog;
             ci.preset = preset;
-            ci.sharp_warp = Config::Instance()->OpenFGSharpWarp.value_or_default() ? 0.04f : 0.f;
+            ci.candidate_blend = Config::Instance()->OpenFGSharpWarp.value_or_default() ? 0.08f : 0.f;
             ci.hdr_space = Config::Instance()->OpenFGHdrPQ.value_or_default() ? 1 : 0;
             ci.ui_recompose = Config::Instance()->OpenFGUiRecompose.value_or_default() ? 1 : 0;
 

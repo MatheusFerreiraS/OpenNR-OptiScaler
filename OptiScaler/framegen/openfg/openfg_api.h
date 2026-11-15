@@ -68,6 +68,9 @@ typedef struct OfgCreateInfo {
     uint32_t ui_recompose;       /* optional (preset C): 0 = off, UI blended as the DLSS-FG does; 1 = on UI pixels the
                                     HUD-less of both frames moved and blended plus the UI of the nearer real frame (no
                                     ghosted counters / minimap) */
+    float candidate_blend;       /* optional (preset C): 0 = off; > 0 = where the two moved frames agree (mean |difference|
+                                    below this, e.g. 0.1) the generated pixel is them blended by t, without the DLSS-FG
+                                    weights that mix the unmoved frames back in; sharper, no extra cost */
 } OfgCreateInfo;
 
 typedef struct OfgFrameInputs {
