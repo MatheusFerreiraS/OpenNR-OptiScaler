@@ -34,7 +34,9 @@ constexpr uint64_t MaxCopiesAhead = 4;
 constexpr double CopyLeadMs = 4.0;    // the copy's head start on its Present, at most (and 0.9 of a step)
 
 thread_local bool t_presenting = false;
+thread_local bool t_ffxCreating = false; // FSRFG_Dx12 is creating the FFX swapchain on this thread
 std::atomic<bool> s_installed { false };
+std::atomic<bool> s_fed { false }; // the installed pacer is fed by the FFX frame generation callback
 std::atomic<uint32_t> s_gameFrames { 0 };
 std::atomic<int64_t> s_lastOwnPresent { 0 }; // steady clock ticks of the pacer's last own present
 std::atomic<int64_t> s_lastChange { 0 };     // steady clock ticks of the game's last multiplier change
@@ -315,7 +317,8 @@ Pacer* s_pacer = nullptr;
 class Pacer final : public IDXGISwapChain4
 {
   public:
-    Pacer(IDXGISwapChain1* inner, ID3D12CommandQueue* gameQueue, ID3D12CommandQueue* presentQueue) : _inner(inner)
+    Pacer(IDXGISwapChain1* inner, ID3D12CommandQueue* gameQueue, ID3D12CommandQueue* presentQueue, bool fed)
+        : _inner(inner), _fed(fed)
     {
         _inner->AddRef();
         _inner->QueryInterface(IID_PPV_ARGS(&_inner3));
@@ -395,11 +398,13 @@ class Pacer final : public IDXGISwapChain4
         _waitable = _inner3 ? _inner3->GetFrameLatencyWaitableObject() : nullptr;
         // the first presents too (see Resize): test 25 22:06:39, 66 / 37 / 30 / 124 ms in the driver's wait
         _declareUntil = Clock::now() + std::chrono::seconds(2);
+        _fedFlags = (_desc1.Flags & DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING) ? DXGI_PRESENT_ALLOW_TEARING : 0;
         _thread = std::thread([this] { Run(); });
 
-        LOG_INFO("OpenFG pacer: on the swapchain ({} buffers {}x{} format {}), Streamline presents to it, the real "
+        LOG_INFO("OpenFG pacer: on the swapchain ({} buffers {}x{} format {}), {} presents to it, the real "
                  "swapchain presents on {} queue",
                  (UINT) _buffers.size(), _desc1.Width, _desc1.Height, (UINT) _desc1.Format,
+                 _fed ? "the FFX swapchain (fed by its frame generation callback)" : "Streamline",
                  gameQueue == presentQueue ? "the game's" : "the pacer's own");
     }
 
@@ -661,6 +666,35 @@ class Pacer final : public IDXGISwapChain4
         }
 
         _lastEvaluate = _readyTime;
+
+        if (!_fed)
+            return;
+
+        // Fed by the FFX callback: the frame is handed over here with its real one (CaptureReal on the same list); the
+        // FFX swapchain was told 0 generated frames and presents only that real frame, dropped when it comes
+        _ready = false;
+        Job job;
+        job.seq = ++_seq;
+        job.set = frame.set;
+        job.generated = generated;
+        job.token = _setToken[frame.set];
+        job.start = job.evaluated = job.realArrived = _readyTime;
+        job.interval = _frameInterval;
+        job.sync = _fedSync;
+        job.flags = OwnFlags(_fedFlags);
+        job.hasReal = _setEarlyReal[frame.set];
+        job.noReal = !job.hasReal; // no copy: its real frame comes as the FFX swapchain's own present instead
+        _swallow = std::min(_swallow + (job.hasReal ? 1u : 0u), 4u);
+        _jobs.push_back(job);
+        ++_stats.real;
+        Trace("frame handed over by the FFX callback, set {} ({} frames), thread {}", job.set, job.generated,
+              _readyThread);
+        lock.unlock();
+        _jobCv.notify_all();
+
+        // GPU-bound: the game waits here (its present, inside the FFX swapchain) while more than one real frame's
+        // generation is not done on the GPU, as at Streamline's generated present
+        ThrottleToGpu();
     }
 
     // ---- IUnknown ---------------------------------------------------------------------------------------------
@@ -699,6 +733,7 @@ class Pacer final : public IDXGISwapChain4
                 {
                     s_pacer = nullptr;
                     s_installed = false;
+                    s_fed = false;
                 }
             }
 
@@ -911,6 +946,19 @@ class Pacer final : public IDXGISwapChain4
 
         std::unique_lock lock(_jobMutex);
 
+        if (_fed)
+        {
+            _fedSync = sync;
+            _fedFlags = flags;
+
+            // the FFX swapchain's present of a real frame already handed over with its generated ones
+            if (_swallow > 0)
+            {
+                --_swallow;
+                return S_OK;
+            }
+        }
+
         if (_ready)
         {
             // Streamline's generated present of a real frame Evaluate made frames for: ours take its place, from now
@@ -1014,7 +1062,7 @@ class Pacer final : public IDXGISwapChain4
         // Leaving 4X+ the same while the pacer still has frames to present: Streamline's thread waiting here for them
         // (up to 250 ms) could not signal the GPU waits it put on the game's queue, and the driver's Anti-Lag wait in
         // our last presents waited for that GPU: ~200 ms on 6X -> 2X (test 24)
-        const bool own = OpenFG::PacerOwnFrames() >= 3;
+        const bool own = OpenFG::PacerOwnFrames() >= (_fed ? 1u : 3u);
 
         if (own || !_jobs.empty() || _busyPresenting)
         {
@@ -1693,6 +1741,7 @@ class Pacer final : public IDXGISwapChain4
                 _setBusy[_readySet] = false;
 
             _ready = _waitingReal = _waitingEarly = false;
+            _swallow = 0;
         }
 
         const HRESULT hr = resize();
@@ -1942,6 +1991,12 @@ class Pacer final : public IDXGISwapChain4
     uint32_t _nextSet = 0;
     bool _toldMismatch = false;
 
+    // fed by the FFX callback: its presents of real frames already handed over (dropped), its last present's flags
+    const bool _fed = false;
+    uint32_t _swallow = 0;
+    UINT _fedSync = 0;
+    UINT _fedFlags = 0;
+
     // Evaluate -> the next present
     bool _ready = false;
     uint32_t _readySet = 0;
@@ -1996,6 +2051,11 @@ bool Wanted()
 #ifndef OPENFG_PACER_STANDALONE
     const auto& state = State::Instance();
     auto* config = Config::Instance();
+
+    // the FFX swapchain's real swapchain (FG Input Upscaler / FSR FG, FG Output OpenFG): 3X and up asked
+    if (t_ffxCreating)
+        return state.openFgActive && state.activeFgOutput == FGOutput::FSRFG &&
+               config->OpenFGOwnPacing.value_or_default() && config->OpenFGMultiplier.value_or_default() >= 3;
 
     return state.activeFgNvngx == FGNvngxReplacement::OpenFG && config->OpenFGOwnPacing.value_or_default() &&
            config->OpenFGMaxGenerated.value_or_default() >= 3;
@@ -2067,7 +2127,8 @@ IDXGISwapChain1* WrapWithPacer(IDXGISwapChain1* inner, IUnknown* gameQueueUnknow
     }
 
     inner3->Release();
-    auto* pacer = new Pacer(inner, gameQueue, presentQueue);
+    const bool fed = t_ffxCreating;
+    auto* pacer = new Pacer(inner, gameQueue, presentQueue, fed);
     gameQueue->Release();
     presentQueue->Release();
 
@@ -2078,6 +2139,7 @@ IDXGISwapChain1* WrapWithPacer(IDXGISwapChain1* inner, IUnknown* gameQueueUnknow
         std::unique_lock lock(s_pacerMutex);
         s_pacer = pacer;
         s_installed = true;
+        s_fed = fed;
     }
 
     return pacer;
@@ -2091,22 +2153,30 @@ uint32_t PacerForwardFrames(uint32_t frames)
         return frames;
 
     const uint32_t before = s_gameFrames.exchange(frames);
+    const bool fed = s_fed.load();
 
     if (before != frames)
     {
         s_lastChange = Clock::now().time_since_epoch().count();
-        LOG_INFO("OpenFG pacer: the game asks for {} generated frames per real one, {}", frames,
-                 frames >= 3 ? "OptiScaler presents them (Streamline is told 1)" : "Streamline presents");
+        LOG_INFO("OpenFG pacer: {} generated frames per real one, {}", frames,
+                 fed           ? "the pacer presents them (FFX swapchain)"
+                 : frames >= 3 ? "OptiScaler presents them (Streamline is told 1)"
+                               : "Streamline presents");
     }
 
-    return frames >= 3 ? 1 : frames;
+    return fed || frames < 3 ? frames : 1;
 }
 
 uint32_t PacerOwnFrames()
 {
     const uint32_t frames = s_gameFrames.load();
-    return s_installed.load() && frames >= 3 ? std::min(frames, MaxGen) : 0;
+    return s_installed.load() && frames >= (s_fed.load() ? 1u : 3u) ? std::min(frames, MaxGen) : 0;
 }
+
+FfxSwapchainScope::FfxSwapchainScope() { t_ffxCreating = true; }
+FfxSwapchainScope::~FfxSwapchainScope() { t_ffxCreating = false; }
+bool FfxCreating() { return t_ffxCreating; }
+bool PacerFed() { return s_installed.load() && s_fed.load(); }
 
 bool PacerBeginFrame(ID3D12Device* device, const D3D12_RESOURCE_DESC& bb, uint32_t count, PacerFrame& frame)
 {

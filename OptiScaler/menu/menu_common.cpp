@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "menu_common.h"
 #include <framegen/openfg/OpenFG_Bridge.h>
+#include <framegen/openfg/OpenFG_Pacer.h>
 #include <dlssnr/DlssNr_ExposureScan.h>
 
 #include <algorithm>
@@ -2883,6 +2884,10 @@ void MenuCommon::RenderPerformanceOverlay(RenderMenuContext& ctx)
             // OpenFG as the game's DLSS-FG provider: Streamline presents every frame, the multiplier is the one it asked
             else if (activeNvngxFg == FGNvngxReplacement::OpenFG && fakeFramesCount > 0)
                 interpolatedFrameCount = (uint32_t) fakeFramesCount;
+
+            // OpenFG's pacer under the FFX swapchain: the multiplier it presents
+            if (interpolatedFrameCount && OpenFG::PacerFed() && OpenFG::PacerOwnFrames() > 0)
+                interpolatedFrameCount = OpenFG::PacerOwnFrames();
 
             if (interpolatedFrameCount)
             {
@@ -6340,7 +6345,7 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
         { FGOutput::DLSSG, "DLSSG", "DLSSG output\nCan be used in conjuction with Nukem's for example" },
         { FGOutput::XeFG, "XeFG", "XeFG - heaviest, but best universal FG\n\nXeFG 3 overall deals best with HUD\n\nEnable UI Composition if HUD ghosting" },
         { FGOutput::Reprojection, "Reprojection (WIP)", "Reprojects the game image using new mouse data\nKinda like Reflex 2, perceived latency improvement\n\n- REQUIRES DLSSG VIA STREAMLINE AS INPUT\n- Only works with first person perspective games\n- Only mouse, no controller\n- If possible, disable any mouse/camera smoothing in the game\n" },
-        { FGOutput::OpenFG, "OpenFG (experimental)", "OpenFG: our DLSS-FG reimplementation, RX 9000 only\nNeeds nvngx_dlssg.dll in the game's folder (the weights come from it)\n\nFG Input DLSSG: runs as the game's DLSS Frame Generation, the game's own\nswitch and multiplier (up to 6X), Streamline paces\nOther inputs: on the FSR FG swapchain and pacing, 2X, OpenFG switch below" },
+        { FGOutput::OpenFG, "OpenFG (experimental)", "OpenFG: our DLSS-FG reimplementation, RX 9000 only\nNeeds nvngx_dlssg.dll in the game's folder (the weights come from it)\n\nFG Input DLSSG: runs as the game's DLSS Frame Generation, the game's own\nswitch and multiplier (up to 6X), Streamline paces\nOther inputs: on the FSR FG swapchain, 2X, or up to 6X with its Multiplier\n(OptiScaler paces them), OpenFG switch below" },
     };
 
     // clang-format on
@@ -6622,8 +6627,25 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
                         state.fgChanged = true;
                 }
 
-                ShowTooltip("Generates a frame between real ones (2X) on the FSR FG swapchain\n"
+                ShowTooltip("Generates frames between real ones on the FSR FG swapchain (Multiplier beside it)\n"
                             "With FG Input DLSSG, OpenFG follows the game's DLSS Frame Generation instead");
+
+                // 3X and up: the OpenFG pacer under the FFX swapchain, only put there when the swapchain is created
+                static std::vector<MenuOption<int>> multiplierOptions;
+                multiplierOptions = { { 2, "2X", "" }, { 3, "3X", "" }, { 4, "4X", "" }, { 5, "5X", "" }, { 6, "6X", "" } };
+
+                if (!config->OpenFGMultiplier.has_value())
+                    config->OpenFGMultiplier = config->OpenFGMultiplier.value_or_default();
+
+                ImGui::SameLine(0.0f, 12.0f);
+                ImGui::PushItemWidth(80.0f * menuResScale);
+                PopulateCombo("Multiplier", config->OpenFGMultiplier, multiplierOptions);
+                ImGui::PopItemWidth();
+                ShowTooltip("Frames shown per real one. 3X and up: OptiScaler presents and paces them itself\n"
+                            "The first time above 2X needs Save Settings and a restart, then it changes live");
+
+                if (config->OpenFGMultiplier.value_or_default() >= 3 && !OpenFG::PacerFed())
+                    ImGui::TextColored(StatusError(), "Save Settings and restart for 3X and up");
             }
             else
             {

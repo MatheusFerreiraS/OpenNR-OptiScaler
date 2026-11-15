@@ -74,6 +74,8 @@ typedef struct OfgCreateInfo {
     uint32_t color_space;        /* RGB10A2 only: 0 = taken as given (SDR 10-bit, or HDR10 worked on in its PQ codes),
                                     1 = HDR10 (PQ BT.2020, DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020): worked on in the
                                     SDR-like space of RGBA16F (hdr_space 0) */
+    uint32_t estimate_camera;    /* 1 = when OfgFrameInputs has no clip_to_prev_clip (all zero) it is fitted to depth + MVs
+                                    on the GPU instead of taken as identity (FG inputs without camera matrices) */
 } OfgCreateInfo;
 
 typedef struct OfgFrameInputs {

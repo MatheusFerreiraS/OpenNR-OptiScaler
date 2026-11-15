@@ -69,6 +69,21 @@ void PacerMarkGenerated(ID3D12GraphicsCommandList* list, const PacerFrame& frame
 void PacerCaptureReal(ID3D12GraphicsCommandList* list, const PacerFrame& frame, ID3D12Resource* backbuffer,
                       D3D12_RESOURCE_STATES state);
 
+// FG Input Upscaler / FSR FG with FG Output OpenFG: the same pacer goes under the FFX swapchain (FSRFG_Dx12) instead
+// of Streamline's, fed by the FFX frame generation callback: there all N generated frames and the real one go to the
+// pacer at once (PacerBeginFrame .. PacerEndFrame), the FFX swapchain is told 0 generated frames and its present of
+// the real frame is dropped. FSRFG_Dx12 holds this scope while the FFX swapchain context is created (it creates the
+// real swapchain on that thread, through OptiScaler's factory hook). Installed with [FrameGen] OpenFGMultiplier >= 3.
+struct FfxSwapchainScope
+{
+    FfxSwapchainScope();
+    ~FfxSwapchainScope();
+};
+bool FfxCreating();
+
+// The installed pacer is fed by the FFX callback (PacerOwnFrames then counts from 1 generated frame: 2X..6X)
+bool PacerFed();
+
 // True on the pacer's own present thread (LocalPresent leaves the 3X drop-instead-of-wait path to Streamline's presents)
 bool PacerPresenting();
 

@@ -253,6 +253,7 @@ void StartBuild(ID3D12Device* device, uint32_t width, uint32_t height, DXGI_FORM
             ci.hdr_space = Config::Instance()->OpenFGHdrPQ.value_or_default() ? 1 : 0;
             ci.ui_recompose = uiRecompose ? 1 : 0;
             ci.color_space = hdr10 ? 1 : 0;
+            ci.estimate_camera = Config::Instance()->OpenFGEstimateCamera.value_or_default() ? 1 : 0;
 
             OfgContext* ctx = nullptr;
             const auto result = s_create(&ci, &ctx);

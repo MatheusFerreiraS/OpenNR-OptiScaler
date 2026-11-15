@@ -1129,9 +1129,10 @@ HRESULT DxgiFactoryHooks::CreateSwapChainForHwnd(IDXGIFactory2* realFactory, IUn
         }
 
         // OpenFG 4X and up: the real swapchain presents on a queue of the pacer, not on the game's (where Streamline
-        // paces with GPU waits); nullptr when the pacer does not go on this swapchain
+        // paces with GPU waits); nullptr when the pacer does not go on this swapchain. Also the FFX swapchain's real one
+        // (OpenFG 3X and up with FG Input Upscaler / FSR FG): the FFX swapchain plays Streamline's part there
         IUnknown* pacerQueue = nullptr;
-        if (!_skipFGSwapChainCreation)
+        if (!_skipFGSwapChainCreation || OpenFG::FfxCreating())
         {
             IUnknown* realQueue = nullptr;
             if (!Util::CheckForRealObject(__FUNCTION__, pDevice, &realQueue))

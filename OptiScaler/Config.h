@@ -1404,6 +1404,10 @@ class Config
     // With OpenFGMaxGenerated >= 3: OptiScaler presents and paces 4X and up itself (Streamline is told 2X), the
     // OpenFG pacer under Streamline's swapchain (framegen/openfg/OpenFG_Pacer.h); false = Streamline's own MFG pacing
     CustomOptional<bool> OpenFGOwnPacing { true };
+    // FG Input Upscaler / FSR FG (OpenFG on the FSR FG swapchain): output frames per real one, 2..6 (2X..6X). 3 and up
+    // at the swapchain's creation put the OpenFG pacer under the FFX swapchain (it presents the frames, FFX only feeds
+    // them); with it there the multiplier changes live, 2X included. Default 2: the FFX swapchain alone, as before
+    CustomOptional<int> OpenFGMultiplier { 2 };
     // Anti-Lag 2's latency sleep (game thread, frame start) at OpenFG 4X and up: off by default there (test 15: the game
     // thread stalled ~190 ms every few seconds at 4X with it on)
     CustomOptional<bool> OpenFGAntiLagAt4X { false };
@@ -1416,6 +1420,8 @@ class Config
     CustomOptional<bool> OpenFGUiRecompose { false };
     // HDR (scRGB or HDR10) worked on in PQ as before 2026-11-14 (default: an SDR-like space, better frames)
     CustomOptional<bool> OpenFGHdrPQ { false };
+    // No camera matrices from the game (FG Input Upscaler / FSR FG): the runtime fits ClipToPrevClip from depth + MVs
+    CustomOptional<bool> OpenFGEstimateCamera { true };
     CustomOptional<bool> FGUseMutexForSwapchain { true };
     CustomOptional<bool> FGMakeMVCopy { true };
     CustomOptional<bool> FGMakeDepthCopy { true };

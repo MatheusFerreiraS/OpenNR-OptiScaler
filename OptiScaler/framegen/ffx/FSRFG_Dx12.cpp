@@ -6,6 +6,7 @@
 #include <Util.h>
 
 #include <framegen/openfg/OpenFG_Bridge.h>
+#include <framegen/openfg/OpenFG_Pacer.h>
 #include <hudfix/Hudfix_Dx11.h>
 #include <hudfix/Hudfix_Dx12.h>
 
@@ -1089,6 +1090,43 @@ ffxReturnCode_t FSRFG_Dx12::DispatchCallback(ffxDispatchDescFrameGeneration* par
 
     callbackLock.unlock();
 
+    // OpenFG with its pacer under this swapchain (OpenFGMultiplier 3X+ at its creation, then 2X..6X live): all the
+    // generated frames and the real one go to the pacer here, it presents them; the FFX swapchain is told 0 generated
+    // frames and presents only the real one, which the pacer drops. A frame not handed over (pacer busy, OpenFG not
+    // ready, FG paused) goes as the FFX swapchain's own present, in order
+    if (OpenFG::Active() && OpenFG::PacerFed())
+    {
+        OpenFG::PacerForwardFrames((uint32_t) std::clamp(Config::Instance()->OpenFGMultiplier.value_or_default(), 2, 6) - 1);
+        const uint32_t own = OpenFG::PacerOwnFrames();
+        auto* backbuffer = (ID3D12Resource*) params->presentColor.resource;
+        const auto backbufferState = GetD3D12State((FfxApiResourceState) params->presentColor.state);
+
+        if (params->numGeneratedFrames > 0 && own > 0 && backbuffer != nullptr && cmdList != nullptr)
+        {
+            OpenFG::PacerFrame frame;
+
+            if (OpenFG::PacerBeginFrame(_device, backbuffer->GetDesc(), own, frame))
+            {
+                D3D12_RESOURCE_STATES states[OpenFG::MaxGenerated];
+                std::fill(std::begin(states), std::end(states), D3D12_RESOURCE_STATE_COMMON); // the pacer's resting state
+                const bool made = OpenFG::Generate(cmdList, (uint32_t) (params->frameID % BUFFER_COUNT), backbuffer,
+                                                   backbufferState, frame.outputs, states, own);
+
+                if (made)
+                {
+                    OpenFG::PacerCaptureReal(cmdList, frame, backbuffer, backbufferState);
+                    OpenFG::PacerMarkGenerated(cmdList, frame);
+                }
+
+                OpenFG::PacerEndFrame(frame, made ? own : 0);
+            }
+        }
+
+        params->numGeneratedFrames = 0;
+        _lastFrameId = params->frameID;
+        return FFX_API_RETURN_OK;
+    }
+
     // OpenFG generates instead of the FFX interpolation; anything short of that: no generated frames this time
     if (OpenFG::Active())
     {
@@ -1207,7 +1245,12 @@ bool FSRFG_Dx12::CreateSwapchainInternal(IDXGIFactory* factory, ID3D12CommandQue
 
     createSwapChainDesc.header.pNext = &versionDesc.header;
 
-    auto result = FfxApiProxy::D3D12_CreateContext(&_swapChainContext, &createSwapChainDesc.header, nullptr);
+    ffxReturnCode_t result;
+    {
+        // OpenFG 3X and up: its pacer goes under this swapchain (the FFX creates the real one on this thread)
+        OpenFG::FfxSwapchainScope ffxScope;
+        result = FfxApiProxy::D3D12_CreateContext(&_swapChainContext, &createSwapChainDesc.header, nullptr);
+    }
 
     if (result == FFX_API_RETURN_OK)
     {
@@ -1251,7 +1294,11 @@ bool FSRFG_Dx12::CreateSwapchain1Internal(IDXGIFactory* factory, ID3D12CommandQu
 
     createSwapChainDesc.header.pNext = &versionDesc.header;
 
-    auto result = FfxApiProxy::D3D12_CreateContext(&_swapChainContext, &createSwapChainDesc.header, nullptr);
+    ffxReturnCode_t result;
+    {
+        OpenFG::FfxSwapchainScope ffxScope;
+        result = FfxApiProxy::D3D12_CreateContext(&_swapChainContext, &createSwapChainDesc.header, nullptr);
+    }
 
     if (result == FFX_API_RETURN_OK)
     {
