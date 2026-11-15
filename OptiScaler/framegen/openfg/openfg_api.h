@@ -67,7 +67,7 @@ typedef struct OfgCreateInfo {
                                     compressed above it; default), 1 = PQ BT.2020 as before */
     uint32_t ui_recompose;       /* optional (preset C): 0 = off, UI blended as the DLSS-FG does; 1 = on UI pixels the
                                     HUD-less of both frames moved and blended plus the UI of the nearer real frame (no
-                                    ghosted counters / minimap) */
+                                    ghosted counters / minimap); 3 = auto: 1 only on frames with a UI texture (`ui`) */
     float candidate_blend;       /* optional (preset C): 0 = off; > 0 = where the two moved frames agree (mean |difference|
                                     below this, e.g. 0.1) the generated pixel is them blended by t, without the DLSS-FG
                                     weights that mix the unmoved frames back in; sharper, no extra cost */
@@ -76,6 +76,10 @@ typedef struct OfgCreateInfo {
                                     SDR-like space of RGBA16F (hdr_space 0) */
     uint32_t estimate_camera;    /* 1 = when OfgFrameInputs has no clip_to_prev_clip (all zero) it is fitted to depth + MVs
                                     on the GPU instead of taken as identity (FG inputs without camera matrices) */
+    float hdr_paper_white;       /* scRGB / HDR10 (SDR-like space) only: the game's paper white in nits, the level that is
+                                    worked on as SDR white; 0 (or < 40) = 200 */
+    uint32_t cubic_warp;         /* optional (preset C, with candidate_blend > 0): 1 = where the moved frames agree they are
+                                    re-sampled by Catmull-Rom instead of bilinear; sharper, ~+0.065 ms per generated frame */
 } OfgCreateInfo;
 
 typedef struct OfgFrameInputs {

@@ -205,6 +205,11 @@ void StartBuild(ID3D12Device* device, uint32_t width, uint32_t height, DXGI_FORM
         r = false;
 
     s_preset = ConfigPreset();
+    // what this build is for, before any failure: a failure holds for these only (RecordInputs)
+    s_device = device;
+    s_width = width;
+    s_height = height;
+    s_format = format;
     auto dlssg = FindDlssg();
 
     if (dlssg.empty())
@@ -215,10 +220,6 @@ void StartBuild(ID3D12Device* device, uint32_t width, uint32_t height, DXGI_FORM
         return;
     }
 
-    s_device = device;
-    s_width = width;
-    s_height = height;
-    s_format = format;
     s_hdr10 = Hdr10(format);
     s_sharp = Config::Instance()->OpenFGSharpWarp.value_or_default();
     s_uiRecompose = UiRecompose();
@@ -257,11 +258,13 @@ void StartBuild(ID3D12Device* device, uint32_t width, uint32_t height, DXGI_FORM
             ci.shader_dir = shaderDir.empty() ? nullptr : shaderDir.c_str();
             ci.log = RuntimeLog;
             ci.preset = preset;
-            ci.candidate_blend = sharp ? 0.08f : 0.f;
+            ci.candidate_blend = sharp ? 0.25f : 0.f;
             ci.hdr_space = Config::Instance()->OpenFGHdrPQ.value_or_default() ? 1 : 0;
             ci.ui_recompose = uiRecompose;
             ci.color_space = hdr10 ? 1 : 0;
             ci.estimate_camera = Config::Instance()->OpenFGEstimateCamera.value_or_default() ? 1 : 0;
+            ci.hdr_paper_white = Config::Instance()->OpenFGHdrPaperWhite.value_or_default();
+            ci.cubic_warp = Config::Instance()->OpenFGCubicWarp.value_or_default() ? 1 : 0;
 
             OfgContext* ctx = nullptr;
             const auto result = s_create(&ci, &ctx);
@@ -304,8 +307,13 @@ bool RecordInputs(ID3D12Device* device, ID3D12GraphicsCommandList* list, uint32_
     s_slotReady[slot] = false;
     format = RuntimeFormat(format);
 
-    // a failure is final until the preset changes
-    if (!Load() || (s_phase == Phase::Failed && ConfigPreset() == s_preset) || device == nullptr || list == nullptr)
+    // a failure holds until the preset, the device, the size or the format changes (preset A refuses more than 1440
+    // lines, a game recreates its device after a removal: a smaller window or the new device gets OpenFG back)
+    if (!Load() || device == nullptr || list == nullptr)
+        return false;
+
+    if (s_phase == Phase::Failed && ConfigPreset() == s_preset && device == s_device && width == s_width &&
+        height == s_height && format == s_format)
         return false;
 
     if (s_phase == Phase::Building)
@@ -330,7 +338,7 @@ bool RecordInputs(ID3D12Device* device, ID3D12GraphicsCommandList* list, uint32_
             return false;
         }
 
-        s_setOptions(s_ctx, sharp ? 0.08f : 0.f, uiRecompose);
+        s_setOptions(s_ctx, sharp ? 0.25f : 0.f, uiRecompose);
         s_sharp = sharp;
         s_uiRecompose = uiRecompose;
         LOG_INFO("OpenFG: sharp warp {}, UI recompose {}", sharp, uiRecompose);

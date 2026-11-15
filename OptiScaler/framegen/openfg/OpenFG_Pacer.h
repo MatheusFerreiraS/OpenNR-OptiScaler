@@ -97,6 +97,18 @@ bool FfxCreating();
 // The installed pacer is fed by the FFX callback (PacerOwnFrames then counts from 1 generated frame: 2X..6X)
 bool PacerFed();
 
+// The game's frame from its latency markers (Reflex / Anti-Lag 2, the game's threads): 0 simulation start, 1 render
+// submit start. For the pacer's frame timing report and the frame brake.
+#define OPENFG_PACER_FRAME_BRAKE 1
+void PacerGameMarker(uint32_t type, uint64_t frameId);
+// Start of the game's frame, where Anti-Lag 2 would sleep (the game's thread). With [FrameGen] OpenFGFrameBrake 1/2 and
+// the pacer in charge, sleeps just long enough that the game's next frame reaches the GPU right before the GPU is done
+// with the previous one (it stays queued otherwise: GPU-bound, the game runs a frame ahead). Never a frame rate target:
+// the sleep shrinks as soon as the GPU would wait for the game. Returns the ms slept. Fed by the FFX callback with no
+// such call from the game for 0.5 s, the pacer sleeps at the end of the game's present instead (after ThrottleToGpu).
+// sleep false: the driver's Anti-Lag 2 sleeps there (OpenFGAntiLagAt4X), the pacer only notes the call.
+double PacerFrameStart(bool sleep = true);
+
 // True on the pacer's own present thread (LocalPresent leaves the 3X drop-instead-of-wait path to Streamline's presents)
 bool PacerPresenting();
 

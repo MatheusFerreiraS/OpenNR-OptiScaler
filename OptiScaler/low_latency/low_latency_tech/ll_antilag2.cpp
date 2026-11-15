@@ -31,12 +31,23 @@ inline HRESULT AntiLag2::al2_sleep()
     // OpenFG 4X and up: no latency sleep at the start of the game's frame unless asked for (the driver's sleep held the
     // game ~190 ms every few seconds there, test 15); an fps limit set through it stays
     bool enabled = is_enabled();
-    if (enabled && (OpenFG::PacerOwnFrames() >= 3 || OpenFG::PacerOwnRecently() || OpenFG::PacerDynamic() ||
-                    (State::Instance().openFgActive && ReflexHooks::dlssgFrameCountToGenerate() >= 3)) &&
-        !Config::Instance()->OpenFGAntiLagAt4X.value_or_default())
+    const bool at4X = OpenFG::PacerOwnFrames() >= 3 || OpenFG::PacerOwnRecently() || OpenFG::PacerDynamic() ||
+                      (State::Instance().openFgActive && ReflexHooks::dlssgFrameCountToGenerate() >= 3);
+
+    // OpenFGAntiLagAt4X on: the first two holds over 2.5 real frames (and 40 ms) within 10 s turn the driver's sleep off
+    // at 4X+ for the rest of the session (what test 15/16 saw: ~190 ms every few seconds), said in the log
+    static bool al2At4XGaveUp = false;
+    static std::chrono::steady_clock::time_point lastLongHold {};
+
+    if (enabled && at4X && (!Config::Instance()->OpenFGAntiLagAt4X.value_or_default() || al2At4XGaveUp))
         enabled = false;
 
     const auto start = std::chrono::steady_clock::now();
+
+    // with the driver's sleep off at 4X+ OptiScaler's frame brake sleeps here instead (OpenFGFrameBrake, off by default);
+    // with it on the pacer only learns the game sleeps here (no brake at the FFX swapchain's present then)
+    if (is_enabled() && at4X)
+        OpenFG::PacerFrameStart(!enabled);
 
     if (dx12_ctx.m_pAntiLagAPI)
         result = AMD::AntiLag2DX12::Update(&dx12_ctx, enabled, max_fps);
@@ -45,6 +56,19 @@ inline HRESULT AntiLag2::al2_sleep()
 
     // a long sleep there holds the game's frame: say so
     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+
+    if (enabled && at4X && ms > std::max(40.0, 2.5 * OpenFG::PacerRealInterval()))
+    {
+        if (lastLongHold.time_since_epoch().count() != 0 && start - lastLongHold < std::chrono::seconds(10))
+        {
+            al2At4XGaveUp = true;
+            LOG_WARN("Anti-Lag 2: second hold over 2.5 real frames within 10 s at OpenFG 4X+ ({:.1f} ms), its sleep stays "
+                     "off at 4X+ for this session",
+                     ms);
+        }
+
+        lastLongHold = start;
+    }
     static int logged = 0;
     if (ms > 40.0 && logged < 30)
     {

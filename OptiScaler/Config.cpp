@@ -172,11 +172,14 @@ bool Config::Reload(std::filesystem::path iniPath)
             OpenFGOwnPacing.set_from_config(readBool("FrameGen", "OpenFGOwnPacing"));
             OpenFGMultiplier.set_from_config(readInt("FrameGen", "OpenFGMultiplier"));
             OpenFGAntiLagAt4X.set_from_config(readBool("FrameGen", "OpenFGAntiLagAt4X"));
+            OpenFGFrameBrake.set_from_config(readInt("FrameGen", "OpenFGFrameBrake"));
             OpenFGAllowTearing.set_from_config(readBool("FrameGen", "OpenFGAllowTearing"));
             OpenFGSharpWarp.set_from_config(readBool("FrameGen", "OpenFGSharpWarp"));
             OpenFGUiRecompose.set_from_config(readBool("FrameGen", "OpenFGUiRecompose"));
             OpenFGHdrPQ.set_from_config(readBool("FrameGen", "OpenFGHdrPQ"));
             OpenFGEstimateCamera.set_from_config(readBool("FrameGen", "OpenFGEstimateCamera"));
+            OpenFGHdrPaperWhite.set_from_config(readFloat("FrameGen", "OpenFGHdrPaperWhite"));
+            OpenFGCubicWarp.set_from_config(readBool("FrameGen", "OpenFGCubicWarp"));
             ExternalFrameGeneration.set_from_config(readBool("FrameGen", "External"));
             FGDebugView.set_from_config(readBool("FrameGen", "DebugView"));
 
@@ -1417,12 +1420,16 @@ bool Config::SaveIni()
         ini.SetValue("FrameGen", "OpenFGOwnPacing", GetBoolValue(Instance()->OpenFGOwnPacing.value_for_config()).c_str());
         ini.SetValue("FrameGen", "OpenFGMultiplier", GetIntValue(Instance()->OpenFGMultiplier.value_for_config()).c_str());
         ini.SetValue("FrameGen", "OpenFGAntiLagAt4X", GetBoolValue(Instance()->OpenFGAntiLagAt4X.value_for_config()).c_str());
+        ini.SetValue("FrameGen", "OpenFGFrameBrake", GetIntValue(Instance()->OpenFGFrameBrake.value_for_config()).c_str());
         ini.SetValue("FrameGen", "OpenFGAllowTearing", GetBoolValue(Instance()->OpenFGAllowTearing.value_for_config()).c_str());
         ini.SetValue("FrameGen", "OpenFGSharpWarp", GetBoolValue(Instance()->OpenFGSharpWarp.value_for_config()).c_str());
         ini.SetValue("FrameGen", "OpenFGUiRecompose", GetBoolValue(Instance()->OpenFGUiRecompose.value_for_config()).c_str());
         ini.SetValue("FrameGen", "OpenFGHdrPQ", GetBoolValue(Instance()->OpenFGHdrPQ.value_for_config()).c_str());
         ini.SetValue("FrameGen", "OpenFGEstimateCamera",
                      GetBoolValue(Instance()->OpenFGEstimateCamera.value_for_config()).c_str());
+        ini.SetValue("FrameGen", "OpenFGHdrPaperWhite",
+                     GetFloatValue(Instance()->OpenFGHdrPaperWhite.value_for_config()).c_str());
+        ini.SetValue("FrameGen", "OpenFGCubicWarp", GetBoolValue(Instance()->OpenFGCubicWarp.value_for_config()).c_str());
         ini.SetValue("FrameGen", "External",
                      GetBoolValue(Instance()->ExternalFrameGeneration.value_for_config()).c_str());
         ini.SetValue("FrameGen", "DebugView", GetBoolValue(Instance()->FGDebugView.value_for_config()).c_str());

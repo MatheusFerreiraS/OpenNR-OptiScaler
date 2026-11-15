@@ -28,6 +28,7 @@ using Clock = std::chrono::steady_clock;
 constexpr uint32_t Sets = 6;     // real frames in flight: generated, waiting for the GPU, being presented, spares
 constexpr uint32_t Lists = 16;   // command allocators per ring
 constexpr uint32_t MaxGen = 5;
+constexpr uint32_t PrepareGen = 3; // generated frames' textures made ahead per set (4X); more only when a count asks
 constexpr uint32_t Loose = 4;    // copies of Streamline's own presents that come while the pacer is in charge
 constexpr uint32_t LooseSet = ~0u;
 constexpr uint64_t MaxCopiesAhead = 4;
@@ -309,7 +310,8 @@ struct Job
     uint32_t loose = 0;         // set == LooseSet: Streamline's own present, in _loose[loose]
     Clock::time_point realArrived {}; // Streamline handed the real frame over
     Clock::time_point evaluated {};   // Evaluate handed the frames over (the game's present)
-    bool hasReal = false;       // the real frame is in the set's copy
+    Clock::time_point sim {}, submit {}; // the game's simulation start and render submit start of this frame (markers)
+    bool hasReal = false;      // the real frame is in the set's copy
     bool noReal = false;        // it will not come (Streamline went straight through)
 };
 
@@ -502,6 +504,9 @@ class Pacer final : public IDXGISwapChain4
         if ((format != _genFormat || _gensW != _desc1.Width || _gensH != _desc1.Height) && !MakeGens(device, format))
             return false;
 
+        if (count > _gensN && !GrowGens(device, count))
+            return false;
+
         // textures replaced a few seconds ago: nothing can still use them
         while (!_graveyard.empty() && Clock::now() - _graveyard.front().since > std::chrono::seconds(3))
         {
@@ -560,8 +565,12 @@ class Pacer final : public IDXGISwapChain4
         d.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
         D3D12_HEAP_PROPERTIES heap { D3D12_HEAP_TYPE_DEFAULT };
 
+        // as many per set as the counts asked so far (at least PrepareGen); a higher count adds the rest (GrowGens)
+        const uint32_t n = std::clamp(std::max({ _gensN, PrepareGen, s_gameFrames.load(), s_dynamic.load() ? s_dynMax.load() : 0u }), 1u, MaxGen);
+        _gensN = 0;
+
         for (uint32_t i = 0; i < Sets; ++i)
-            for (uint32_t k = 0; k < MaxGen; ++k)
+            for (uint32_t k = 0; k < n; ++k)
                 if (FAILED(device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &d,
                                                            D3D12_RESOURCE_STATE_COMMON, nullptr,
                                                            IID_PPV_ARGS(&_gens[i][k]))))
@@ -574,6 +583,39 @@ class Pacer final : public IDXGISwapChain4
         _genFormat = format;
         _gensW = _desc1.Width;
         _gensH = _desc1.Height;
+        _gensN = n;
+        return true;
+    }
+
+    // A higher count than the textures made so far: the missing ones for every set, the others untouched (a set in
+    // flight keeps writing and presenting its own), so it never waits for the sets (caller holds _jobMutex)
+    bool GrowGens(ID3D12Device* device, uint32_t count)
+    {
+        const auto t0 = Clock::now();
+        D3D12_RESOURCE_DESC d {};
+        d.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+        d.Width = _gensW;
+        d.Height = _gensH;
+        d.DepthOrArraySize = 1;
+        d.MipLevels = 1;
+        d.Format = _genFormat;
+        d.SampleDesc = { 1, 0 };
+        d.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+        D3D12_HEAP_PROPERTIES heap { D3D12_HEAP_TYPE_DEFAULT };
+        count = std::min(count, MaxGen);
+
+        for (uint32_t i = 0; i < Sets; ++i)
+            for (uint32_t k = _gensN; k < count; ++k)
+                if (_gens[i][k] == nullptr &&
+                    FAILED(device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &d, D3D12_RESOURCE_STATE_COMMON,
+                                                           nullptr, IID_PPV_ARGS(&_gens[i][k]))))
+                {
+                    LOG_ERROR("OpenFG pacer: can't create the generated frame textures for {} frames", count);
+                    return false;
+                }
+
+        LOG_INFO("OpenFG pacer: generated frame textures {} -> {} per set ({:.1f} ms)", _gensN, count, Ms(Clock::now() - t0));
+        _gensN = count;
         return true;
     }
 
@@ -651,6 +693,7 @@ class Pacer final : public IDXGISwapChain4
         _readyGenerated = generated;
         _readyTime = Clock::now();
         _readyThread = GetCurrentThreadId();
+        TakeGameFrame(_readyTime, _readySim, _readySubmit);
 
         // the real frame interval: median of the last 9 Evaluate intervals (Streamline's present calls bunch up)
         if (_lastEvaluate.time_since_epoch().count() != 0)
@@ -682,6 +725,8 @@ class Pacer final : public IDXGISwapChain4
         job.generated = generated;
         job.token = _setToken[frame.set];
         job.start = job.evaluated = job.realArrived = _readyTime;
+        job.sim = _readySim;
+        job.submit = _readySubmit;
         job.interval = _frameInterval;
         job.sync = _fedSync;
         job.flags = OwnFlags(_fedFlags);
@@ -698,6 +743,7 @@ class Pacer final : public IDXGISwapChain4
         // GPU-bound: the game waits here (its present, inside the FFX swapchain) while more than one real frame's
         // generation is not done on the GPU, as at Streamline's generated present
         ThrottleToGpu();
+        PresentBrake();
     }
 
     double RealInterval()
@@ -989,6 +1035,8 @@ class Pacer final : public IDXGISwapChain4
             job.token = _setToken[_readySet];
             job.start = now;
             job.evaluated = _readyTime;
+            job.sim = _readySim;
+            job.submit = _readySubmit;
             job.interval = _frameInterval > 0.0 ? _frameInterval : _interval;
             job.sync = sync;
             job.flags = OwnFlags(flags);
@@ -1216,6 +1264,9 @@ class Pacer final : public IDXGISwapChain4
             _stats.pickSum += Ms(markStart - job.start);
             uint32_t gens = job.generated;
 
+            if (gensDone && job.token != 0 && _marksMapped != nullptr)
+                GameFrameSample(job, markStart, Clock::now());
+
             if (!gensDone)
             {
                 gens = 0; // never a set's older frames on screen
@@ -1365,6 +1416,15 @@ class Pacer final : public IDXGISwapChain4
                     _stats.e2rMax = std::max(_stats.e2rMax, d);
                     ++_stats.e2rCount;
                 }
+
+                // the game's simulation start (its input) to the real frame's present
+                if (job.sim.time_since_epoch().count() != 0)
+                {
+                    const double d = Ms(Clock::now() - job.sim);
+                    _stats.s2rSum += d;
+                    _stats.s2rMax = std::max(_stats.s2rMax, d);
+                    ++_stats.s2rCount;
+                }
                 lock.lock();
             }
             else if (!_stop)
@@ -1403,6 +1463,231 @@ class Pacer final : public IDXGISwapChain4
         return n;
     }
 
+    // ---- the game's frame against the GPU (frame timing report, frame brake) ---------------------------------
+
+    static int BrakeMode()
+    {
+#ifndef OPENFG_PACER_STANDALONE
+        return Config::Instance()->OpenFGFrameBrake.value_or_default();
+#else
+        static const int mode = getenv("OPENFG_FRAME_BRAKE") ? atoi(getenv("OPENFG_FRAME_BRAKE")) : 0;
+        return mode;
+#endif
+    }
+
+    // how long the GPU should still be busy with the previous frame when this one's first work comes (ms)
+    static constexpr double BrakeMargin = 2.0;
+
+    void GameMarker(uint32_t type, uint64_t id, bool ours = false)
+    {
+        const auto now = Clock::now();
+        std::scoped_lock lock(_gfMutex);
+
+        // Anti-Lag 2 from the game (FSR 3 games) sends its simulation start without an id: one of ours
+        if (id == 0)
+        {
+            if (type != 0)
+                return;
+
+            id = (1ull << 63) | ++_simNoId;
+        }
+
+        if (type == 0 && !ours)
+            _realSimAt = now;
+
+        auto& f = _gf[id % 16];
+
+        if (f.id != id)
+            f = { id };
+
+        if (type == 0)
+            f.sim = now, _lastSimId = id;
+        else if (f.submit.time_since_epoch().count() == 0)
+            f.submit = now, _lastSubmitId = id;
+    }
+
+    // At Evaluate: the game frame whose render submit started last (the one Evaluate ends), each frame once
+    void TakeGameFrame(Clock::time_point now, Clock::time_point& sim, Clock::time_point& submit)
+    {
+        std::scoped_lock lock(_gfMutex);
+        sim = submit = {};
+        const auto& f = _gf[_lastSubmitId % 16];
+
+        // no render submit markers (Anti-Lag 2 from the game, or the frame start the present brake inferred): the
+        // newest simulation start before Evaluate, each once
+        if (_lastSubmitId == ~0ull)
+        {
+            const auto& g = _gf[_lastSimId % 16];
+
+            if (_lastSimId != ~0ull && _lastSimId != _takenId && g.id == _lastSimId && g.sim <= now &&
+                Ms(now - g.sim) < 100.0)
+            {
+                _takenId = _lastSimId;
+                sim = g.sim;
+                _stats.s2eSum += Ms(now - sim), ++_stats.s2eCount;
+            }
+
+            return;
+        }
+
+        if (_lastSubmitId == _takenId || f.id != _lastSubmitId || f.submit > now || Ms(now - f.submit) > 100.0)
+            return;
+
+        _takenId = _lastSubmitId;
+        submit = f.submit;
+        sim = f.sim.time_since_epoch().count() != 0 && f.sim <= f.submit ? f.sim : Clock::time_point {};
+
+        if (sim.time_since_epoch().count() != 0)
+            _stats.s2eSum += Ms(now - sim), ++_stats.s2eCount;
+    }
+
+    // The pacer thread saw `job`'s generation done at `done`. GPU-bound, the GPU then starts the next real frame:
+    // how long before that the next frame's Evaluate (1) or its render submit start (2) came is the time its work sat
+    // queued. Exact only when this thread was already waiting for the token. The brake keeps that at BrakeMargin:
+    // grows by a quarter of the excess, halves at once when the GPU was (nearly) free before the frame's work came.
+    void GameFrameSample(const Job& job, Clock::time_point markStart, Clock::time_point done)
+    {
+        Clock::time_point e {}, f {};
+        {
+            std::unique_lock lock(_jobMutex);
+
+            for (const auto& w : _jobs)
+                if (w.seq > job.seq && w.set != LooseSet)
+                {
+                    e = w.evaluated;
+                    break;
+                }
+
+            if (e.time_since_epoch().count() == 0 && _ready)
+                e = _readyTime;
+        }
+
+        // the next frame's render submit start: the first one after this frame's
+        if (job.submit.time_since_epoch().count() != 0)
+        {
+            std::scoped_lock lock(_gfMutex);
+
+            for (const auto& g : _gf)
+                if (g.submit > job.submit && g.submit <= done && (f.time_since_epoch().count() == 0 || g.submit < f))
+                    f = g.submit;
+        }
+
+        const int mode = BrakeMode();
+        const bool hasE = e.time_since_epoch().count() != 0 && e <= done;
+        const bool hasF = f.time_since_epoch().count() != 0;
+        const double interval = job.interval > 0.0 ? job.interval : 1000.0 / 60.0;
+        double d = _brakeMs.load();
+
+        if (Ms(done - markStart) < 0.3)
+        {
+            ++_stats.inexact; // done before this thread looked: not GPU-bound, or the thread was behind
+            _brakeMs = std::max(0.0, d - 0.25);
+            return;
+        }
+
+        if (hasE)
+        {
+            const double qe = Ms(done - e);
+            _stats.qeSum += qe, _stats.qeMax = std::max(_stats.qeMax, qe), ++_stats.qeCount;
+        }
+        else
+        {
+            ++_stats.freeBefore;
+        }
+
+        if (hasF)
+        {
+            const double qf = Ms(done - f);
+            _stats.qfSum += qf, _stats.qfMax = std::max(_stats.qfMax, qf), ++_stats.qfCount;
+        }
+
+        const bool use = mode == 2 && job.submit.time_since_epoch().count() != 0 ? hasF : hasE;
+        const double q = !use ? -1.0 : Ms(done - (mode == 2 && job.submit.time_since_epoch().count() != 0 ? f : e));
+
+        // The GPU (nearly) waited for the game: half the sleep and no growth for half a second. Growth at most 0.5 ms
+        // a frame: steps of a quarter of the excess (6 ms at once) overshot, the GPU waited, and pacer_lat fell to
+        // 25-40 real/s in 2 of 6 runs.
+        if (q < 0.5)
+        {
+            d *= 0.5;
+            _brakePauseUntil = done + std::chrono::milliseconds(500);
+        }
+        else if (q < BrakeMargin || done >= _brakePauseUntil)
+        {
+            d = std::clamp(d + std::min(0.5, 0.25 * (q - BrakeMargin)), 0.0, std::min(0.5 * interval, 20.0));
+        }
+
+        // only where it sleeps (4X+ / Dynamic): a value grown at 2X/3X would land at once on the next 4X
+        const bool brakes = OpenFG::PacerOwnFrames() >= 3 || OpenFG::PacerDynamic();
+        _brakeMs = (mode == 1 || mode == 2) && brakes ? d : 0.0;
+    }
+
+  public:
+    // The frame brake's sleep now, from the game's frame start (Anti-Lag 2's place); the caller sleeps it without
+    // holding the pacer's lock and calls FrameStarted
+    double BrakeFor()
+    {
+        _frameStartAt = Clock::now().time_since_epoch().count();
+        const double d = _brakeMs.load();
+        return d < 0.05 ? 0.0 : d;
+    }
+
+    // No frame start from the game (no Anti-Lag 2 / Reflex sleep, or it is off in the game) on the FFX-fed route: the
+    // game's present returning after ThrottleToGpu starts its next frame, the brake sleeps there instead. Its end
+    // counts as the simulation start when the game sends no markers (the report's simulation start -> real shown).
+    void PresentBrake()
+    {
+        if (BrakeMode() == 0 || (OpenFG::PacerOwnFrames() < 3 && !OpenFG::PacerDynamic()))
+            return;
+
+        const auto now = Clock::now();
+
+        if (now.time_since_epoch().count() - _frameStartAt.load() <
+            std::chrono::duration_cast<Clock::duration>(std::chrono::milliseconds(500)).count())
+            return;
+
+        const double d = _brakeMs.load();
+        auto end = now;
+
+        if (d >= 0.05)
+        {
+            WaitUntil(now + std::chrono::microseconds((int64_t) (d * 1000.0)));
+            end = Clock::now();
+            std::unique_lock lock(_jobMutex);
+            _stats.brakeMs += Ms(end - now), ++_stats.brakeCount, ++_stats.brakeAtPresent;
+        }
+
+        bool markers;
+        {
+            std::scoped_lock lock(_gfMutex);
+            markers = _realSimAt.time_since_epoch().count() != 0 && Ms(end - _realSimAt) < 500.0;
+        }
+
+        if (!markers)
+            GameMarker(0, 0, true);
+    }
+
+    void FrameStarted(Clock::time_point t, Clock::time_point end)
+    {
+        const double ms = Ms(end - t);
+
+        // Anti-Lag 2 at the simulation start marker: the marker came just before this sleep, the input is read after
+        {
+            std::scoped_lock g(_gfMutex);
+            auto& f = _gf[_lastSimId % 16];
+
+            if (_lastSimId != ~0ull && f.id == _lastSimId && f.sim <= t && Ms(t - f.sim) < 1.0)
+                f.sim = end;
+        }
+
+        std::unique_lock lock(_jobMutex);
+        _stats.brakeMs += ms, ++_stats.brakeCount;
+    }
+
+    void BrakeOff() { _brakeMs = 0.0; }
+    void Marker(uint32_t type, uint64_t id) { GameMarker(type, id); }
+
+  private:
     void ThrottleToGpu()
     {
         const auto start = Clock::now();
@@ -1937,6 +2222,21 @@ class Pacer final : public IDXGISwapChain4
                      _stats.copyLagCount ? _stats.copyLagSum / _stats.copyLagCount : 0.0,
                      _stats.copyLagCount ? _stats.copyLagMax : 0.0, _stats.copyLagOver1, _stats.gapCount ? std::sqrt(_stats.gapDevSum / _stats.gapCount) : 0.0, _stats.squeezeMs, cpuMs / secs, _stats.occluded);
 
+        // the game's frame against the GPU (latency markers): how far it runs ahead, what the frame brake takes off
+        if (_stats.qeCount + _stats.freeBefore + _stats.inexact > 0)
+            LOG_INFO("OpenFG pacer: game frame: simulation start -> Evaluate avg {:.1f} ms ({}), simulation start -> real "
+                     "shown avg {:.1f} ms max {:.1f} ({}); GPU still on the previous frame at Evaluate avg {:.1f} ms max "
+                     "{:.1f} ({}), at render submit start avg {:.1f} ms max {:.1f} ({}); GPU done before the next "
+                     "Evaluate {}, not GPU-bound {}; frame brake {} slept avg {:.2f} ms ({}, at the "
+                     "game's present {}), now {:.2f} ms",
+                     _stats.s2eCount ? _stats.s2eSum / _stats.s2eCount : 0.0, _stats.s2eCount,
+                     _stats.s2rCount ? _stats.s2rSum / _stats.s2rCount : 0.0, _stats.s2rMax, _stats.s2rCount,
+                     _stats.qeCount ? _stats.qeSum / _stats.qeCount : 0.0, _stats.qeMax, _stats.qeCount,
+                     _stats.qfCount ? _stats.qfSum / _stats.qfCount : 0.0, _stats.qfMax, _stats.qfCount,
+                     _stats.freeBefore, _stats.inexact, BrakeMode(),
+                     _stats.brakeCount ? _stats.brakeMs / _stats.brakeCount : 0.0, _stats.brakeCount,
+                     _stats.brakeAtPresent, _brakeMs.load());
+
         _stats = {};
         _stats.since = now;
         _slowLogged = 0;
@@ -1977,6 +2277,7 @@ class Pacer final : public IDXGISwapChain4
     ID3D12Resource* _gens[Sets][MaxGen] {};
     ID3D12Resource* _staging[Sets] {};
     DXGI_FORMAT _genFormat = DXGI_FORMAT_UNKNOWN;
+    uint32_t _gensN = 0; // _gens[set][0 .. _gensN - 1] made
     UINT64 _gensW = 0;
     UINT _gensH = 0;
     struct Dead
@@ -2029,6 +2330,21 @@ class Pacer final : public IDXGISwapChain4
     uint32_t _readyGenerated = 0;
     Clock::time_point _readyTime {};
     DWORD _readyThread = 0;
+    Clock::time_point _readySim {}, _readySubmit {};
+
+    // the game's frames from its markers (by frame id), the frame brake's sleep
+    struct GameFrame
+    {
+        uint64_t id = ~0ull;
+        Clock::time_point sim {}, submit {};
+    };
+    std::mutex _gfMutex;
+    GameFrame _gf[16];
+    uint64_t _lastSubmitId = ~0ull, _takenId = ~0ull, _lastSimId = ~0ull, _simNoId = 0;
+    Clock::time_point _realSimAt {};          // the game's last simulation start marker
+    std::atomic<int64_t> _frameStartAt { 0 }; // the game's last frame start sleep call (Anti-Lag 2's place)
+    std::atomic<double> _brakeMs { 0.0 };
+    Clock::time_point _brakePauseUntil {};
     bool _waitingReal = false;
     bool _waitingEarly = false; // that real frame was captured at Evaluate
     bool _setEarlyReal[Sets] {};
@@ -2062,6 +2378,10 @@ class Pacer final : public IDXGISwapChain4
         uint32_t e2rCount = 0, queuedSum = 0, queuedMax = 0;
         double copyLagSum = 0.0, copyLagMax = 0.0, gapDevSum = 0.0;
         uint32_t copyLagCount = 0, copyLagOver1 = 0, gapCount = 0, occluded = 0;
+        // the game's frame (markers) against the GPU: frame timing report and frame brake
+        double s2eSum = 0.0, s2rSum = 0.0, s2rMax = 0.0, qeSum = 0.0, qeMax = 0.0, qfSum = 0.0, qfMax = 0.0, brakeMs = 0.0;
+        uint32_t s2eCount = 0, s2rCount = 0, qeCount = 0, qfCount = 0, freeBefore = 0, inexact = 0, brakeCount = 0,
+                 brakeAtPresent = 0;
     } _stats;
 
     double _cpuLast = 0.0;
@@ -2274,6 +2594,52 @@ void PacerEndFrame(const PacerFrame& frame, uint32_t generated)
 
     if (s_pacer != nullptr)
         s_pacer->End(frame, generated);
+}
+
+void PacerGameMarker(uint32_t type, uint64_t frameId)
+{
+    std::shared_lock lock(s_pacerMutex);
+
+    // frame id 0: Anti-Lag 2 from the game, its simulation start only (the pacer numbers it)
+    if (s_pacer != nullptr && (frameId != 0 || type == 0))
+        s_pacer->Marker(type, frameId);
+}
+
+double PacerFrameStart(bool sleep)
+{
+    double d = 0.0;
+    {
+        std::shared_lock lock(s_pacerMutex);
+
+        if (s_pacer == nullptr)
+            return 0.0;
+
+        // only while the pacer presents (4X+, Dynamic, FFX-fed): below that the frame goes Streamline's way
+        if (PacerOwnFrames() == 0 || !sleep)
+        {
+            if (!sleep)
+                s_pacer->BrakeFor();
+
+            s_pacer->BrakeOff();
+            return 0.0;
+        }
+
+        d = s_pacer->BrakeFor();
+    }
+
+    if (d == 0.0)
+        return 0.0;
+
+    // asleep without the pacer's lock: a swapchain released meanwhile waits for nothing
+    const auto t = Clock::now();
+    WaitUntil(t + std::chrono::microseconds((int64_t) (d * 1000.0)));
+    const auto end = Clock::now();
+    std::shared_lock lock(s_pacerMutex);
+
+    if (s_pacer != nullptr)
+        s_pacer->FrameStarted(t, end);
+
+    return Ms(end - t);
 }
 
 bool PacerPresenting() { return t_presenting; }

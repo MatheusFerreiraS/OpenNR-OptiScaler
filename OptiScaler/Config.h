@@ -1417,10 +1417,11 @@ class Config
     // Anti-Lag 2's latency sleep (game thread, frame start) at OpenFG 4X and up: off by default there (test 15: the game
     // thread stalled ~190 ms every few seconds at 4X with it on)
     CustomOptional<bool> OpenFGAntiLagAt4X { false };
+    CustomOptional<int> OpenFGFrameBrake { 0 };
     // Tearing on the pacer's presents (4X+): false = whole frames, the newest at each refresh above the refresh rate
     CustomOptional<bool> OpenFGAllowTearing { true };
     // Sharper generated frames (preset C): where both moved real frames agree, their blend by t without the DLSS-FG
-    // weights that mix the unmoved frames back in (runtime candidate_blend 0.08; no extra cost); read when it is built
+    // weights that mix the unmoved frames back in (runtime candidate_blend 0.25; no extra cost); read when it is built
     CustomOptional<bool> OpenFGSharpWarp { true };
     // UI pixels of generated frames from the nearer real frame's UI over the moved HUD-less (no ghosted counters)
     CustomOptional<bool> OpenFGUiRecompose { false };
@@ -1428,6 +1429,10 @@ class Config
     CustomOptional<bool> OpenFGHdrPQ { false };
     // No camera matrices from the game (FG Input Upscaler / FSR FG): the runtime fits ClipToPrevClip from depth + MVs
     CustomOptional<bool> OpenFGEstimateCamera { true };
+    // HDR (scRGB / HDR10, SDR-like space): the game's paper white in nits, worked on as SDR white (default 200)
+    CustomOptional<float> OpenFGHdrPaperWhite { 200.0f };
+    // With OpenFGSharpWarp: where the moved frames agree, Catmull-Rom re-sampling instead of bilinear (sharper, ~+0.065 ms)
+    CustomOptional<bool> OpenFGCubicWarp { false };
     CustomOptional<bool> FGUseMutexForSwapchain { true };
     CustomOptional<bool> FGMakeMVCopy { true };
     CustomOptional<bool> FGMakeDepthCopy { true };
