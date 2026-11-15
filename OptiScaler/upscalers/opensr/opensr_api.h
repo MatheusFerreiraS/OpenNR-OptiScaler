@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
-// OpenSR runtime C API (docs/FASE4-K-RUNTIME.md). Implemented: preset K, D3D12 backend (OpenSrRuntime.dll).
+// OpenSR runtime C API (docs/FASE4-K-RUNTIME.md, docs/FASE8-KLM-RUNTIME.md). Implemented: presets K, L, M, D3D12 backend
+// (OpenSrRuntime.dll).
 // Shape copied from the OpenRR API (OpenNR-Denoiser runtime/include/opennr_rr_api.h, ours, MIT, commit 3d36ea5):
 // one export returning a table of functions, versioned structs with a size field, D3D12 recording into the game's
 // command list, Vulkan into the game's command buffer. Differences: SR inputs (colour, depth, motion, exposure) and
@@ -13,7 +14,7 @@ extern "C" {
 #endif
 
 #define OSR_ABI_VERSION 1
-#define OSR_RUNTIME_VERSION "0.0.1"
+#define OSR_RUNTIME_VERSION "0.1.0"
 
 enum OsrResult {
     OSR_OK = 0,
@@ -24,9 +25,9 @@ enum OsrResult {
 };
 
 enum OsrPreset {
-    OSR_PRESET_K = 0,          // PaddedWindow (garrulous_pillbug_424): the only one built
-    OSR_PRESET_L = 1,          // RRLite, reserved
-    OSR_PRESET_M = 2,          // RRLite, reserved
+    OSR_PRESET_K = 0,          // PaddedWindow (garrulous_pillbug_424)
+    OSR_PRESET_L = 1,          // RRLite ("rrlite")
+    OSR_PRESET_M = 2,          // RRLite folded ("rrlite_folded")
 };
 
 enum OsrState {
@@ -46,7 +47,8 @@ enum OsrCreateFlags {
     OSR_CREATE_MV_LOW_RES = 1u << 1,      // motion vectors at render resolution; required in this build
     OSR_CREATE_DEPTH_INVERTED = 1u << 2,  // reversed Z (both depth conventions are supported)
     OSR_CREATE_MV_JITTERED = 1u << 3,     // motion vectors include the jitter (not used by preset K's kernels)
-    OSR_CREATE_AUTO_EXPOSURE = 1u << 4,   // no exposure texture: exposure 1 in this build (the DLL's auto exposure chain is not ported)
+    OSR_CREATE_AUTO_EXPOSURE = 1u << 4,   // no exposure texture: exposure 1 for K (its auto exposure chain is not ported);
+                                          // L and M always compute their own exposure (the DLL does the same)
 };
 
 enum OsrFrameFlags {
@@ -126,7 +128,8 @@ typedef struct OsrInfo {
 
 typedef struct OsrApi {
     uint32_t abi_version;
-    // Without a context: whether this adapter (LUID) and nvngx_dlss.dll can run preset K. dlss_path may be null.
+    // Without a context: whether this adapter (LUID) and nvngx_dlss.dll can run OpenSR (the one mapped DLL carries K, L
+    // and M; the preset is checked by Create). dlss_path may be null.
     int32_t (*Check)(const void* adapter_luid, const wchar_t* dlss_path);
     int32_t (*Create)(const OsrCreateInfo* info, void** context);
     int32_t (*Destroy)(void* context);   // the device must be idle for this context's work
