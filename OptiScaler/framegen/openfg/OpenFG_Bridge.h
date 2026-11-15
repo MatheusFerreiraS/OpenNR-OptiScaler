@@ -111,9 +111,11 @@ bool VkEnabled(VkDevice device);
 bool RecordInputsVk(VkPhysicalDevice physicalDevice, VkDevice device, PFN_vkGetDeviceProcAddr getDeviceProcAddr,
                     VkCommandBuffer cmd, uint32_t slot, uint32_t width, uint32_t height, VkFormat format, bool hdr10,
                     const VkFrameInputs& in);
-// The generated frame between the previous real frame and this one into `output` (the FFX interpolation output, on the
-// game's queue). False: nothing generated, the FFX interpolation makes it.
-bool GenerateVk(VkCommandBuffer cmd, uint32_t slot, const VkImageIn& backbuffer, const VkImageIn& output);
+// `count` generated frames between the previous real frame and this one into outputs[0..count-1] (outputs[0]: the FFX
+// interpolation output; 3X+: images of OpenFG_VkMulti), on the game's queue. Returns count, or 0: nothing generated,
+// the FFX interpolation makes frame 1.
+uint32_t GenerateVk(VkCommandBuffer cmd, uint32_t slot, const VkImageIn& backbuffer, const VkImageIn* outputs,
+                    uint32_t count);
 // After the FG swapchain is gone (FFX waited for its queues): the context is released now
 void ShutdownVk();
 

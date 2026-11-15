@@ -2,6 +2,7 @@
 #include "menu_common.h"
 #include <framegen/openfg/OpenFG_Bridge.h>
 #include <framegen/openfg/OpenFG_Pacer.h>
+#include <framegen/openfg/OpenFG_VkMulti.h>
 #include <dlssnr/DlssNr_ExposureScan.h>
 
 #include <algorithm>
@@ -6734,7 +6735,7 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
                 ShowTooltip("Frames shown per real one. 3X and up: OptiScaler presents and paces them itself\n"
                             "The first time above 2X needs Save Settings and a restart, then it changes live");
 
-                if (config->OpenFGMultiplier.value_or_default() >= 3 && !OpenFG::PacerFed())
+                if (config->OpenFGMultiplier.value_or_default() >= 3 && !OpenFG::PacerFed() && !OpenFG::VkMultiReady())
                     ImGui::TextColored(StatusError(), "Save Settings and restart for 3X and up");
             }
             else

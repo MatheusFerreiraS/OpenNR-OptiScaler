@@ -9,6 +9,7 @@
 
 #include <dxgi1_4.h>
 
+#include <algorithm>
 #include <atomic>
 #include <filesystem>
 #include <fstream>
@@ -846,7 +847,8 @@ std::string VkStatus()
     case Phase::Building:
         return std::format("Vulkan: building pipelines for {}x{} (first run: a few seconds)", s_vk.width, s_vk.height);
     case Phase::Ready:
-        return std::format("Vulkan: running at {}x{}, preset {} (2X)", s_vk.width, s_vk.height, PresetName(s_vk.preset));
+        return std::format("Vulkan: running at {}x{}, preset {} ({}X)", s_vk.width, s_vk.height, PresetName(s_vk.preset),
+                           s_lastCount + 1);
     default:
         return "Vulkan, off (FSR FG makes the frames): " + s_vk.reason;
     }
@@ -995,33 +997,41 @@ bool RecordInputsVk(VkPhysicalDevice physicalDevice, VkDevice device, PFN_vkGetD
     return false;
 }
 
-bool GenerateVk(VkCommandBuffer cmd, uint32_t slot, const VkImageIn& backbuffer, const VkImageIn& output)
+uint32_t GenerateVk(VkCommandBuffer cmd, uint32_t slot, const VkImageIn& backbuffer, const VkImageIn* outputs,
+                    uint32_t count)
 {
     std::lock_guard<std::mutex> lock(s_mutex);
     slot %= OFG_SLOTS;
 
     if (s_vk.phase != Phase::Ready || s_vk.ctx == nullptr || !s_vk.slotReady[slot] || cmd == VK_NULL_HANDLE ||
-        backbuffer.image == VK_NULL_HANDLE || output.image == VK_NULL_HANDLE)
-        return false;
+        backbuffer.image == VK_NULL_HANDLE || count == 0 || count > MaxGenerated ||
+        std::any_of(outputs, outputs + count, [](const VkImageIn& o) { return o.image == VK_NULL_HANDLE; }))
+        return 0;
 
     s_vk.slotReady[slot] = false;
 
     OfgVkImage bb { (uint64_t) backbuffer.image, (uint32_t) backbuffer.format, backbuffer.width, backbuffer.height };
-    OfgVkImage out { (uint64_t) output.image, (uint32_t) output.format, output.width, output.height };
+    OfgVkImage out[MaxGenerated] {};
     OfgGenerateDesc d {};
     d.size = sizeof(d);
     d.backbuffer = { &bb, (uint32_t) backbuffer.layout };
-    d.outputs[0] = { &out, (uint32_t) output.layout };
-    d.count = 1;
+
+    for (uint32_t i = 0; i < count; i++)
+    {
+        out[i] = { (uint64_t) outputs[i].image, (uint32_t) outputs[i].format, outputs[i].width, outputs[i].height };
+        d.outputs[i] = { &out[i], (uint32_t) outputs[i].layout };
+    }
+
+    d.count = count;
     uint32_t interpolated = 0;
 
     if (s_generate(s_vk.ctx, cmd, slot, &d, &interpolated) != OFG_OK)
     {
         FailVk("generation");
-        return false;
+        return 0;
     }
 
-    s_lastCount = 1;
+    s_lastCount = count;
     OfgInfo info { sizeof(info) };
 
     if (s_info(s_vk.ctx, &info) == OFG_OK && info.gpu_ms_real > 0.0f)
@@ -1041,7 +1051,7 @@ bool GenerateVk(VkCommandBuffer cmd, uint32_t slot, const VkImageIn& backbuffer,
     }
 
     // without history the runtime copied the real frame: the FFX interpolation makes this one
-    return interpolated != 0;
+    return interpolated != 0 ? count : 0;
 }
 
 void ShutdownVk()

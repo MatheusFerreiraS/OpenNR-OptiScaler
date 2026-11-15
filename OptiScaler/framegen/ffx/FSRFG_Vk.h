@@ -15,6 +15,7 @@ class FSRFG_Vk : public virtual IFGFeature_Vk
         PresentQueue,
         ImageAcquireQueue,
         AsyncComputeQueue,
+        OpenFGCopyQueue, // [FrameGen] OpenFGVulkan at 3X+: copies of the extra generated frames (OpenFG_VkMulti)
     };
 
     ffxContext _swapChainContext = nullptr;
@@ -73,6 +74,8 @@ class FSRFG_Vk : public virtual IFGFeature_Vk
     bool GenerateOpenFG(ffxDispatchDescFrameGeneration* params);
 
   public:
+    void OnDeviceCreated(VkDevice device) override;
+
     // IFGFeature
     const char* Name() override final { return "FSR-FG"; }
     feature_version Version() override final { return _version; }

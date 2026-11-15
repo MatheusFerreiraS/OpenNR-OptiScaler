@@ -5,6 +5,7 @@
 #include <hooks/Vulkan_Hooks.h>
 #include <fsr4/FSR4DriverProviderVk.h>
 #include <framegen/openfg/OpenFG_Bridge.h>
+#include <framegen/openfg/OpenFG_VkMulti.h>
 
 #include <magic_enum.hpp>
 
@@ -163,6 +164,25 @@ FSRFG_Vk::FSRFG_Vk() : IFGFeature_Vk(), IFGFeature()
     _extraQueues.resize(3);
     _extraQueues[PresentQueue].present = true;
     _extraQueues[AsyncComputeQueue].flags = VK_QUEUE_COMPUTE_BIT;
+
+    // Copies into the swapchain only on a graphics queue
+    if (OpenFG::VkMultiWanted())
+    {
+        _extraQueues.resize(4);
+        _extraQueues[OpenFGCopyQueue].flags = VK_QUEUE_GRAPHICS_BIT;
+        _extraQueues[OpenFGCopyQueue].present = true;
+    }
+}
+
+void FSRFG_Vk::OnDeviceCreated(VkDevice device)
+{
+    IFGFeature_Vk::OnDeviceCreated(device);
+
+    if (_extraQueues.size() > OpenFGCopyQueue)
+    {
+        const auto& queue = _extraQueues[OpenFGCopyQueue];
+        OpenFG::VkMultiDevice(_physicalDevice, device, queue.queue, queue.family, _gameQueueFamily);
+    }
 }
 
 FSRFG_Vk::~FSRFG_Vk() { Shutdown(); }
@@ -303,6 +323,11 @@ bool FSRFG_Vk::CreateSwapchain(VkDevice device, const VkSwapchainCreateInfoKHR* 
     _swapchainExtent = pCreateInfo->imageExtent;
     *pSwapchain = _swapchain;
 
+    // OpenFG 3X+: the SDK swapchain's presenter only
+    if (OpenFG::VkMultiReady() && !UsesDriver())
+        OpenFG::VkMultiSwapchain(_swapchainFormat, _swapchainExtent, presentQueue.family,
+                                 pCreateInfo->imageSharingMode == VK_SHARING_MODE_CONCURRENT);
+
     return true;
 }
 
@@ -373,6 +398,7 @@ void FSRFG_Vk::ReleaseSwapchainContext()
     }
 
     // OpenFG's recordings ran on the game's queue, which FFX waited for above
+    OpenFG::VkMultiRelease(false);
     OpenFG::ShutdownVk();
 
     for (auto& [image, view] : _presentViews)
@@ -393,6 +419,7 @@ bool FSRFG_Vk::ReleaseSwapchain(HWND hwnd)
 bool FSRFG_Vk::Shutdown()
 {
     ReleaseSwapchainContext();
+    OpenFG::VkMultiRelease(true);
     DestroyCommandBuffers();
 
     for (auto& copy : _hudlessCopies)
@@ -533,15 +560,18 @@ void FSRFG_Vk::ConfigureFramePaceTuning()
 
     auto config = Config::Instance();
 
+    // OpenFG 3X+ paces the presents itself: FFX's waits (half the frame time minus this margin) go to zero
+    const bool openFgPaces = OpenFG::VkMultiOn();
+
     // Versions are FFX SDK ones here, 1.1.3 shipped FSR 3.1.3 which added the tuning
     if (_swapChainContext == nullptr || _version < feature_version { 1, 1, 3 } ||
-        !config->FGFramePacingTuning.value_or_default())
+        (!config->FGFramePacingTuning.value_or_default() && !openFgPaces))
         return;
 
     // The Vulkan swapchain only reads safetyMarginInMs and varianceFactor
     FfxApiSwapchainFramePacingTuning fpt {};
-    fpt.safetyMarginInMs = config->FGFPTSafetyMarginInMs.value_or_default();
-    fpt.varianceFactor = config->FGFPTVarianceFactor.value_or_default();
+    fpt.safetyMarginInMs = openFgPaces ? 1000.0f : config->FGFPTSafetyMarginInMs.value_or_default();
+    fpt.varianceFactor = openFgPaces ? 0.0f : config->FGFPTVarianceFactor.value_or_default();
 
     ffxConfigureDescFrameGenerationSwapChainKeyValueVK cfgDesc {};
     cfgDesc.header.type = FFX_API_CONFIGURE_DESC_TYPE_FRAMEGENERATIONSWAPCHAIN_KEYVALUE_VK;
@@ -550,6 +580,10 @@ void FSRFG_Vk::ConfigureFramePaceTuning()
 
     auto result = _ffxSwapchain->Configure(&_swapChainContext, &cfgDesc.header);
     LOG_DEBUG("Frame pacing tuning configure result: {}", FfxApiProxy::ReturnCodeToString(result));
+
+    // FFX 1.1.4 applies it and still answers an error (a break before its return)
+    if (openFgPaces)
+        LOG_INFO("OpenFG Vulkan: FFX's present waits off, OpenFG paces");
 }
 
 // SDK versions followed by the driver's ML FG
@@ -1019,12 +1053,23 @@ bool FSRFG_Vk::GenerateOpenFG(ffxDispatchDescFrameGeneration* params)
     const OpenFG::VkImageIn backbuffer { (VkImage) params->presentColor.resource, _swapchainFormat,
                                          GetLayout(params->presentColor.state), params->presentColor.description.width,
                                          params->presentColor.description.height };
-    const OpenFG::VkImageIn output { (VkImage) params->outputs[0].resource, _swapchainFormat,
-                                     GetLayout(params->outputs[0].state), params->outputs[0].description.width,
-                                     params->outputs[0].description.height };
+    OpenFG::VkImageIn outputs[OpenFG::MaxGenerated] {};
+    outputs[0] = { (VkImage) params->outputs[0].resource, _swapchainFormat, GetLayout(params->outputs[0].state),
+                   params->outputs[0].description.width, params->outputs[0].description.height };
 
-    return OpenFG::GenerateVk((VkCommandBuffer) params->commandList, (uint32_t) (params->frameID % BUFFER_COUNT),
-                              backbuffer, output);
+    // 3X+ (OpenFG_VkMulti): frames 2..N into its images, presented between FFX's generated and real presents
+    const auto cmd = (VkCommandBuffer) params->commandList;
+    VkImage extras[OpenFG::MaxGenerated - 1] {};
+    const uint32_t count = OpenFG::VkMultiBegin(cmd, extras);
+
+    for (uint32_t i = 1; i < count; i++)
+        outputs[i] = { extras[i - 1], _swapchainFormat, VK_IMAGE_LAYOUT_GENERAL, _swapchainExtent.width,
+                       _swapchainExtent.height };
+
+    const uint32_t generated =
+        OpenFG::GenerateVk(cmd, (uint32_t) (params->frameID % BUFFER_COUNT), backbuffer, outputs, count);
+    OpenFG::VkMultiEnd(cmd, generated);
+    return generated != 0;
 }
 
 void FSRFG_Vk::DispatchHudShaders(ffxDispatchDescFrameGeneration* params)

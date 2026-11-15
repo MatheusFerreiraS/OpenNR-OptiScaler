@@ -2,6 +2,7 @@
 #define VK_USE_PLATFORM_WIN32_KHR
 #include <vulkan/vulkan.h>
 #include <windows.h>
+#include <dbghelp.h>
 
 #include <nvsdk_ngx_vk.h>
 
@@ -24,13 +25,21 @@
 // to the swapchain image and presented. Then a window resize (the swapchain made again, OpenFG rebuilt at the new size)
 // and more frames. Checks: no device lost, OpenFG running and generating (its timing line) with the key on, nothing of
 // it with the key off, and FSR FG going on either way.
-//   vulkan_openfg_smoke on|off [seconds per phase]
+// 3X+ (OpenFGMultiplier >= 3 in the ini, the multiplier given here too): OpenFG_VkMulti on the swapchain, its pacing
+// lines with every generated frame presented (generated = frames per real as made) and N per real, then a third
+// phase changing the multiplier live (6X, 2X, 3X, the multiplier) through OptiScaler's settings (OptiScaler.pdb
+// beside the DLL, as tests\dx11_final_image_smoke.cpp does). Present mode and a real frame cap: presents above the
+// refresh rate without the game being held (immediate, 60 real frames at 4X = 240 presents a second; the AMD driver
+// offers no mailbox on Windows).
+//   vulkan_openfg_smoke on|off [seconds per phase] [multiplier 2..6] [fifo|mailbox|immediate] [real fps cap]
 // Exit code: the number of failed checks.
 
 namespace
 {
 constexpr uint32_t kRenderW = 960, kRenderH = 540, kOutW = 1280, kOutH = 720;
 int failures = 0;
+VkPresentModeKHR presentMode = VK_PRESENT_MODE_FIFO_KHR;
+double fpsCap = 0.0;
 
 void Print(const char* format, ...)
 {
@@ -218,7 +227,16 @@ bool MakeSwapchain(uint32_t width, uint32_t height)
     info.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
     info.preTransform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
     info.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
-    info.presentMode = VK_PRESENT_MODE_FIFO_KHR;
+    uint32_t modes = 0;
+    vkGetPhysicalDeviceSurfacePresentModesKHR(game.physical, game.surface, &modes, nullptr);
+    std::vector<VkPresentModeKHR> supported(modes);
+    vkGetPhysicalDeviceSurfacePresentModesKHR(game.physical, game.surface, &modes, supported.data());
+    if (std::find(supported.begin(), supported.end(), presentMode) == supported.end())
+    {
+        Print("present mode %d not offered, FIFO", (int) presentMode);
+        presentMode = VK_PRESENT_MODE_FIFO_KHR;
+    }
+    info.presentMode = presentMode;
     info.clipped = VK_TRUE;
     info.oldSwapchain = game.swapchain;
     VkSwapchainKHR made = VK_NULL_HANDLE;
@@ -508,7 +526,27 @@ double Play(int seconds)
 {
     const auto start = std::chrono::steady_clock::now();
     const uint64_t first = game.frame;
+    static HANDLE timer =
+        CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+    auto next = start;
     while (std::chrono::steady_clock::now() - start < std::chrono::seconds(seconds) && !game.deviceLost)
+    {
+        if (fpsCap > 0.0)
+        {
+            // the game's own frame limit (CPU side), so the real rate is known
+            next += std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+                std::chrono::duration<double>(1.0 / fpsCap));
+            const auto now = std::chrono::steady_clock::now();
+            if (next < now)
+                next = now;
+            else if (timer)
+            {
+                LARGE_INTEGER due {};
+                due.QuadPart = -(LONGLONG) (std::chrono::duration<double>(next - now).count() * 1e7);
+                SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE);
+                WaitForSingleObject(timer, 1000);
+            }
+        }
         if (!Frame())
         {
             vkDeviceWaitIdle(game.device);
@@ -517,8 +555,112 @@ double Play(int seconds)
             if (!MakeSwapchain(uint32_t(rc.right), uint32_t(rc.bottom)))
                 break;
         }
+    }
     return double(game.frame - first) /
            std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+}
+// OpenFG_VkMulti's lines: "OpenFG Vulkan pacing: <N>X now, <r> real, <g> generated presented (expected <e>: ...),
+// <o> of ours (<f> failed), ..."
+struct Pacing
+{
+    int x = 0;
+    unsigned long long reals = 0, generated = 0, expected = 0, ours = 0, failed = 0, catchUps = 0, skipped = 0;
+};
+
+std::vector<Pacing> PacingLines(const std::string& log)
+{
+    std::vector<Pacing> lines;
+    const char* tag = "OpenFG Vulkan pacing: ";
+    for (size_t at = log.find(tag); at != std::string::npos; at = log.find(tag, at + 1))
+    {
+        Pacing p;
+        if (sscanf_s(log.c_str() + at + strlen(tag),
+                     "%dX now, %llu real, %llu generated presented (expected %llu: frames per real as made), %llu of "
+                     "ours (%llu failed), catch-up %llu, skipped %llu",
+                     &p.x, &p.reals, &p.generated, &p.expected, &p.ours, &p.failed, &p.catchUps, &p.skipped) == 8)
+            lines.push_back(p);
+    }
+    return lines;
+}
+
+// Every generated frame made was presented, the last window ran at `x`; prints the presents a second
+void CheckPacing(const std::vector<Pacing>& lines, size_t from, int x, const std::string& where)
+{
+    bool counts = lines.size() > from;
+    unsigned long long failed = 0;
+    for (size_t i = from; i < lines.size(); ++i)
+    {
+        const auto& p = lines[i];
+        // a window can end between a real frame's generated and real presents
+        counts &= (p.generated > p.expected ? p.generated - p.expected : p.expected - p.generated) <= 6;
+        failed += p.failed;
+        Print("  pacing %dX: %llu real, %llu generated (expected %llu), %llu ours, catch-up %llu, skipped %llu, %.0f "
+              "presents/s",
+              p.x, p.reals, p.generated, p.expected, p.ours, p.catchUps, p.skipped, double(p.reals + p.generated) / 5.0);
+    }
+    Check(counts, "generated presents = frames made (" + where + ")");
+    Check(failed == 0, "none of our presents failed (" + where + ")");
+    if (lines.size() > from)
+    {
+        const auto& last = lines.back();
+        Check(last.x == x && last.reals > 0 && double(last.generated) >= 0.9 * (x - 1) * double(last.reals),
+              "last window at " + std::to_string(x) + "X, " + std::to_string(x - 1) + " generated per real (" +
+                  where + ")");
+        // a real frame whose extra frames were never shown (another real frame's shown in their place); with vsync
+        // FFX drops real frames the display can't take (6X at 41 real a second at 165 Hz), they skip too
+        if (presentMode != VK_PRESENT_MODE_FIFO_KHR)
+            Check(last.skipped * 50 <= last.reals, "under 2% of real frames skipped in the last window (" + where + ")");
+        Check(lines.size() <= from || last.x != 2 || last.ours == 0, "nothing of ours at 2X (" + where + ")");
+    }
+}
+
+// OptiScaler's settings through its PDB (as tests\dx11_final_image_smoke.cpp): CustomOptional<int> = optional<int>
+bool SetMultiplier(int value)
+{
+    static int* field = nullptr;
+    if (!field)
+    {
+        const HANDLE process = GetCurrentProcess();
+        const HMODULE opti = GetModuleHandleW(L"OptiScaler.dll");
+        SymSetOptions(SYMOPT_UNDNAME | SYMOPT_DEFERRED_LOADS);
+        wchar_t path[MAX_PATH];
+        GetModuleFileNameW(opti, path, MAX_PATH);
+        if (!SymInitializeW(process, nullptr, FALSE))
+            return false;
+        const DWORD64 base = SymLoadModuleExW(process, nullptr, path, nullptr, (DWORD64) opti, 0, nullptr, 0);
+        std::vector<BYTE> storage(sizeof(SYMBOL_INFOW) + MAX_SYM_NAME * sizeof(wchar_t));
+        auto symbol = (SYMBOL_INFOW*) storage.data();
+        symbol->SizeOfStruct = sizeof(SYMBOL_INFOW);
+        symbol->MaxNameLen = MAX_SYM_NAME;
+        SYMBOL_INFOW type {};
+        type.SizeOfStruct = sizeof(type);
+        if (!base || !SymFromNameW(process, L"Config::_config", symbol) ||
+            !SymGetTypeFromNameW(process, base, L"Config", &type))
+            return false;
+        BYTE* config = *(BYTE**) symbol->Address;
+        DWORD count = 0;
+        SymGetTypeInfo(process, base, type.TypeIndex, TI_GET_CHILDRENCOUNT, &count);
+        std::vector<BYTE> list(sizeof(TI_FINDCHILDREN_PARAMS) + count * sizeof(ULONG));
+        auto children = (TI_FINDCHILDREN_PARAMS*) list.data();
+        children->Count = count;
+        SymGetTypeInfo(process, base, type.TypeIndex, TI_FINDCHILDREN, children);
+        for (DWORD i = 0; i < count && config && !field; ++i)
+        {
+            WCHAR* name = nullptr;
+            DWORD offset = 0;
+            if (!SymGetTypeInfo(process, base, children->ChildId[i], TI_GET_SYMNAME, &name))
+                continue;
+            if (wcscmp(name, L"OpenFGMultiplier") == 0 &&
+                SymGetTypeInfo(process, base, children->ChildId[i], TI_GET_OFFSET, &offset))
+                field = (int*) (config + offset);
+            LocalFree(name);
+        }
+        if (!field)
+            return false;
+    }
+    *field = value;
+    ((BYTE*) field)[sizeof(int)] = 1;
+    return true;
 }
 } // namespace
 
@@ -526,6 +668,15 @@ int main(int argc, char** argv)
 {
     const bool on = argc > 1 && std::string(argv[1]) == "on";
     const int seconds = argc > 2 ? std::max(5, atoi(argv[2])) : 20;
+    const int multiplier = argc > 3 ? std::clamp(atoi(argv[3]), 2, 6) : 2;
+    const std::string mode = argc > 4 ? argv[4] : "fifo";
+    fpsCap = argc > 5 ? atof(argv[5]) : 0.0;
+    const bool multi = on && multiplier >= 3;
+    presentMode = mode == "mailbox"     ? VK_PRESENT_MODE_MAILBOX_KHR
+                  : mode == "immediate" ? VK_PRESENT_MODE_IMMEDIATE_KHR
+                                        : VK_PRESENT_MODE_FIFO_KHR;
+    Print("%s, %dX, present mode %s, real frame cap %.0f", on ? "OpenFGVulkan on" : "OpenFGVulkan off", multiplier,
+          mode.c_str(), fpsCap);
     if (!LoadLibraryW(L"vulkan-1.dll") || !LoadLibraryW(L"OptiScaler.dll"))
     {
         Print("FAIL setup: OptiScaler.dll or vulkan-1.dll did not load (%lu)", GetLastError());
@@ -548,6 +699,12 @@ int main(int argc, char** argv)
         Check(log.find("OpenFG Vulkan: device") != std::string::npos, "the game's device was made with OpenFG's additions");
         Check(log.find("OpenFG Vulkan: running") != std::string::npos, "OpenFG running at 1280x720");
         Check(log.find("OpenFG Vulkan timing") != std::string::npos, "OpenFG generated frames (its timing line)");
+        Check((log.find("3X+ on this swapchain") != std::string::npos) == multi,
+              multi ? "3X+ on the FFX swapchain" : "nothing of 3X+ at 2X");
+        if (multi)
+            Check(log.find("FFX's present waits off") != std::string::npos, "FFX's present waits tuned off");
+        if (multi)
+            CheckPacing(PacingLines(log), 0, multiplier, "1280x720");
     }
     else
         Check(log.find("OpenFG Vulkan") == std::string::npos, "nothing of OpenFG Vulkan with the key off");
@@ -565,6 +722,7 @@ int main(int argc, char** argv)
               "swapchain made again at the new window size");
     }
     const size_t running = Count(log, "OpenFG Vulkan: running"), timing = Count(log, "OpenFG Vulkan timing");
+    const size_t pacing = PacingLines(log).size();
     const double fps2 = Play(seconds);
     log = ReadLog();
     Print("phase 2: %.1f fps, swapchain %ux%u", fps2, game.extent.width, game.extent.height);
@@ -577,6 +735,25 @@ int main(int argc, char** argv)
                   log.find("OpenFG Vulkan: inputs failed") == std::string::npos &&
                   log.find("OpenFG Vulkan: not running") == std::string::npos,
               "no OpenFG failure");
+        if (multi)
+            CheckPacing(PacingLines(log), pacing + 1, multiplier, "after the resize");
+    }
+
+    // 3: the multiplier changed live (the menu's setting), every step a few pacing windows
+    if (multi)
+    {
+        Check(SetMultiplier(multiplier), "OptiScaler's OpenFGMultiplier reached through its PDB");
+        for (int x : { 6, 2, 3, multiplier })
+        {
+            const size_t before = PacingLines(log).size();
+            SetMultiplier(x);
+            const double fps = Play(std::max(11, seconds / 2));
+            log = ReadLog();
+            Print("live %dX: %.1f fps", x, fps);
+            Check(!game.deviceLost, "no device lost at " + std::to_string(x) + "X (live)");
+            // the window that saw the change mixes both: from the second one on
+            CheckPacing(PacingLines(log), before + 1, x, std::to_string(x) + "X live");
+        }
     }
 
     vkDeviceWaitIdle(game.device);

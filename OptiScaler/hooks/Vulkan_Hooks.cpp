@@ -31,6 +31,7 @@
 #include <dlssnr/amd/AmdBridge.h>
 #include <upscalers/opennr_rr/OpenNrRrFeature_Vk.h>
 #include <framegen/openfg/OpenFG_Bridge.h>
+#include <framegen/openfg/OpenFG_VkMulti.h>
 
 #include <detours/detours.h>
 #include <misc/IdentifyGpu.h>
@@ -110,6 +111,20 @@ static bool FromFGOutput(void* returnAddress)
 static VkResult FGOutputQueuePresent(VkQueue queue, const VkPresentInfoKHR* pPresentInfo)
 {
     MenuCommon::FGOutputPresent();
+
+    // OpenFG 3X+ in Vulkan: its extra generated frames go between FFX's generated and real presents
+    if (OpenFG::VkMultiReady())
+    {
+        uint32_t extras = 0;
+        const VkResult result = OpenFG::VkMultiPresent(queue, pPresentInfo, o_QueuePresentKHR, o_AcquireNextImageKHR,
+                                                       o_GetSwapchainImagesKHR, extras);
+
+        for (uint32_t i = 0; i < extras; i++)
+            MenuCommon::FGOutputPresent();
+
+        return result;
+    }
+
     return o_QueuePresentKHR(queue, pPresentInfo);
 }
 
