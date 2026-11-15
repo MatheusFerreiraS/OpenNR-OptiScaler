@@ -238,10 +238,14 @@ void Block(const std::string& why)
 
 std::string Refusal(int createFlags, unsigned renderWidth, unsigned renderHeight, unsigned outWidth, unsigned outHeight)
 {
-    if ((createFlags & NVSDK_NGX_DLSS_Feature_Flags_IsHDR) == 0)
-        return "the game gives LDR colour (only HDR colour for now)";
-    if ((createFlags & NVSDK_NGX_DLSS_Feature_Flags_MVLowRes) == 0)
-        return "the game gives display-size motion vectors (only render-size ones for now)";
+    // K reads LDR colour and display-size motion vectors (then without depth); L and M only HDR and render-size ones
+    if (PresetFromConfig() != OSR_PRESET_K)
+    {
+        if ((createFlags & NVSDK_NGX_DLSS_Feature_Flags_IsHDR) == 0)
+            return "the game gives LDR colour (presets L and M take only HDR colour, K takes both)";
+        if ((createFlags & NVSDK_NGX_DLSS_Feature_Flags_MVLowRes) == 0)
+            return "the game gives display-size motion vectors (presets L and M take only render-size ones, K takes both)";
+    }
     if (renderWidth == 0 || renderHeight == 0 || outWidth == 0 || outHeight == 0)
         return "no render or output size";
     if (renderWidth > outWidth || renderHeight > outHeight)
@@ -348,7 +352,11 @@ bool OpenSrFeatureDx12::InitInternal(ID3D12GraphicsCommandList* InCommandList, N
     info.output_width = TargetWidth();
     info.output_height = TargetHeight();
     info.dlss_path = dlss.c_str();
-    info.flags = OSR_CREATE_HDR | OSR_CREATE_MV_LOW_RES;
+    info.flags = 0;
+    if (IsHdr())
+        info.flags |= OSR_CREATE_HDR;
+    if (LowResMV())
+        info.flags |= OSR_CREATE_MV_LOW_RES;
     if (DepthInverted())
         info.flags |= OSR_CREATE_DEPTH_INVERTED;
     if (JitteredMV())
@@ -380,12 +388,12 @@ bool OpenSrFeatureDx12::InitInternal(ID3D12GraphicsCommandList* InCommandList, N
         s_infoContext = _context;
     }
 
-    LOG_INFO("OpenSR: created, preset {}, render {}x{} -> output {}x{} (display {}x{}), depth {}, MV {}, exposure {}, "
-             "weights from {}",
+    LOG_INFO("OpenSR: created, preset {}, render {}x{} -> output {}x{} (display {}x{}), colour {}, depth {}, MV {} {}, "
+             "exposure {}, weights from {}",
              preset == OSR_PRESET_M ? "M" : preset == OSR_PRESET_L ? "L" : "K", _maxRenderWidth, _maxRenderHeight,
-             TargetWidth(), TargetHeight(), DisplayWidth(), DisplayHeight(),
-             DepthInverted() ? "reversed Z" : "standard Z", JitteredMV() ? "jittered" : "not jittered",
-             AutoExposure() ? "auto (the runtime uses 1: its auto exposure is not ported)" : "the game's texture",
+             TargetWidth(), TargetHeight(), DisplayWidth(), DisplayHeight(), IsHdr() ? "HDR" : "LDR",
+             DepthInverted() ? "reversed Z" : "standard Z", LowResMV() ? "render-size" : "display-size",
+             JitteredMV() ? "jittered" : "not jittered", AutoExposure() ? "auto" : "the game's texture",
              wstring_to_string(dlss));
 
     SetInit(true);
@@ -453,7 +461,8 @@ bool OpenSrFeatureDx12::EvaluateInternal(ID3D12GraphicsCommandList* InCommandLis
     ID3D12Resource* output = get(NVSDK_NGX_Parameter_Output);
     ID3D12Resource* exposure = AutoExposure() ? nullptr : get(NVSDK_NGX_Parameter_ExposureTexture);
 
-    if (color == nullptr || depth == nullptr || motion == nullptr || output == nullptr)
+    // display-size motion vectors: K does not read depth
+    if (color == nullptr || (depth == nullptr && LowResMV()) || motion == nullptr || output == nullptr)
     {
         FallBack(std::format("the game gave no {}", color == nullptr    ? "colour"
                                                     : depth == nullptr  ? "depth"
@@ -563,12 +572,12 @@ bool OpenSrFeatureDx12::EvaluateInternal(ID3D12GraphicsCommandList* InCommandLis
         LOG_INFO("OpenSR: first frame {}x{} -> {}x{}, colour {} depth {} motion {} output {} exposure {}, pre-exposure "
                  "{:.3f}, MV scale {:.1f} x {:.1f}",
                  frame.render_width, frame.render_height, TargetWidth(), TargetHeight(), (int) color->GetDesc().Format,
-                 (int) depth->GetDesc().Format, (int) motion->GetDesc().Format, (int) output->GetDesc().Format,
+                 depth != nullptr ? (int) depth->GetDesc().Format : -1, (int) motion->GetDesc().Format, (int) output->GetDesc().Format,
                  exposure != nullptr ? (int) exposure->GetDesc().Format : -1, frame.pre_exposure, frame.mv_scale_x,
                  frame.mv_scale_y);
 
     _hasColor = true;
-    _hasDepth = true;
+    _hasDepth = depth != nullptr;
     _hasMV = true;
     _hasOutput = true;
     _hasExposure = exposure != nullptr;

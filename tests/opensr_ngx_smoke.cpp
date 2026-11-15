@@ -5,8 +5,10 @@
 //
 //   opensr_ngx_smoke.exe <kit dir> <rw> <rh> <ow> <oh> <frames> <jitter file> <out dir> [--flags N] [--subrect W H]
 //
-// --flags replaces the create flags (LDR or display-size motion vectors must fall back to FSR); --subrect renders a
-// smaller part of the frame each evaluate, as dynamic resolution does.
+// --flags replaces the create flags; --subrect renders a smaller part of the frame each evaluate, as dynamic resolution
+// does. --ldr, --mvhi and --nodepth make the same inputs as OpenSR's osr_rt_validate with those switches (colour
+// c / (1 + c) without IsHDR; motion vectors at output size from the nearest render pixel, in output pixels, without
+// MVLowRes; no depth), so the output compares byte for byte with the runtime driven alone.
 //
 // The folder holds OptiScaler.dll, OptiScaler.ini ([OpenSR] Enabled=true, sharpening and output scaling off),
 // OpenSrRuntime.dll and opensr\ (kernels and an nvngx_dlss*.dll). Exit code 0 when every frame ran through OpenSR.
@@ -19,6 +21,7 @@
 #include <nvsdk_ngx.h>
 #include <nvsdk_ngx_defs.h>
 
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
@@ -57,6 +60,28 @@ static std::vector<uint8_t> read_file(const std::string& p)
     return std::vector<uint8_t>((std::istreambuf_iterator<char>(f)), {});
 }
 
+static float DirectX_h2f(uint16_t x) {
+    uint32_t s = (x & 0x8000u) << 16, e = (x >> 10) & 31, m = x & 1023;
+    float v;
+    if (e == 31) { uint32_t u = s | 0x7f800000u | (m << 13); memcpy(&v, &u, 4); return v; }
+    v = e ? std::ldexp(float(m | 1024), int(e) - 25) : std::ldexp(float(m), -24);
+    return s ? -v : v;
+}
+static uint16_t DirectX_f2h(float f) {   // round to nearest even, finite inputs
+    uint32_t u;
+    memcpy(&u, &f, 4);
+    uint32_t s = (u >> 16) & 0x8000u, a = u & 0x7fffffffu;
+    if (a >= 0x477ff000u) return uint16_t(s | 0x7c00u);
+    if (a < 0x38800000u) {   // subnormal
+        float t = std::fabs(f) * 16777216.0f;
+        return uint16_t(s | uint32_t(std::nearbyint(t)));
+    }
+    uint32_t r = a - 0x38000000u, lo = r & 0x1fffu;
+    r >>= 13;
+    if (lo > 0x1000u || (lo == 0x1000u && (r & 1))) ++r;
+    return uint16_t(s | r);
+}
+
 static D3D12_RESOURCE_BARRIER tr(ID3D12Resource* r, D3D12_RESOURCE_STATES a, D3D12_RESOURCE_STATES b)
 {
     D3D12_RESOURCE_BARRIER x {};
@@ -81,12 +106,19 @@ int main(int argc, char** argv)
         int flags = NVSDK_NGX_DLSS_Feature_Flags_IsHDR | NVSDK_NGX_DLSS_Feature_Flags_MVLowRes |
                     NVSDK_NGX_DLSS_Feature_Flags_DepthInverted;
         uint32_t sw = rw, sh = rh;
+        bool ldr = false, mvhi = false, nodepth = false;
         for (int i = 9; i < argc; ++i)
         {
             if (!strcmp(argv[i], "--flags") && i + 1 < argc)
                 flags = atoi(argv[++i]);
             else if (!strcmp(argv[i], "--subrect") && i + 2 < argc)
                 sw = atoi(argv[i + 1]), sh = atoi(argv[i + 2]), i += 2;
+            else if (!strcmp(argv[i], "--ldr"))
+                ldr = true, flags &= ~NVSDK_NGX_DLSS_Feature_Flags_IsHDR;
+            else if (!strcmp(argv[i], "--mvhi"))
+                mvhi = true, flags &= ~NVSDK_NGX_DLSS_Feature_Flags_MVLowRes;
+            else if (!strcmp(argv[i], "--nodepth"))
+                nodepth = true;
         }
         std::vector<float> jit;
         {
@@ -173,11 +205,11 @@ int main(int argc, char** argv)
         const auto UAV = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
         ID3D12Resource* color = tex(rw, rh, DXGI_FORMAT_R16G16B16A16_FLOAT, SRV);
         ID3D12Resource* depth = tex(rw, rh, DXGI_FORMAT_R32_FLOAT, SRV);
-        ID3D12Resource* mv = tex(rw, rh, DXGI_FORMAT_R16G16_FLOAT, SRV);
+        ID3D12Resource* mv = mvhi ? tex(ow, oh, DXGI_FORMAT_R32G32_FLOAT, SRV) : tex(rw, rh, DXGI_FORMAT_R16G16_FLOAT, SRV);
         ID3D12Resource* expo = tex(1, 1, DXGI_FORMAT_R32_FLOAT, SRV);
         ID3D12Resource* out = tex(ow, oh, DXGI_FORMAT_R16G16B16A16_FLOAT, UAV);
         const uint64_t cp = (uint64_t(rw) * 8 + 255) & ~255ull, dp = (uint64_t(rw) * 4 + 255) & ~255ull;
-        const uint64_t o_c = 0, o_d = o_c + cp * rh, o_m = (o_d + dp * rh + 511) & ~511ull, o_e = (o_m + dp * rh + 511) & ~511ull;
+        const uint64_t o_c = 0, o_d = o_c + cp * rh, o_m = (o_d + dp * rh + 511) & ~511ull, o_e = (o_m + (mvhi ? ((uint64_t(ow) * 8 + 255) & ~255ull) * oh : dp * rh) + 511) & ~511ull;
         ID3D12Resource* up = buf(o_e + 512, D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ);
         const uint32_t opitch = (ow * 8 + 255) & ~255u;
         ID3D12Resource* rb = buf(uint64_t(opitch) * oh, D3D12_HEAP_TYPE_READBACK, D3D12_RESOURCE_STATE_COPY_DEST);
@@ -222,13 +254,39 @@ int main(int argc, char** argv)
         {
             char n[32];
             snprintf(n, sizeof n, "%04d.raw", fi);
-            upload(o_c, color, read_file(kit + "/color/" + n), rw, rh, 8);
+            std::vector<uint8_t> col = read_file(kit + "/color/" + n);
+            if (ldr)
+            {
+                uint16_t* px = reinterpret_cast<uint16_t*>(col.data());
+                for (size_t i = 0; i < col.size() / 2; ++i)
+                    if (i % 4 != 3)
+                    {
+                        const float v = DirectX_h2f(px[i]);
+                        px[i] = DirectX_f2h(v > 0 ? v / (1.0f + v) : 0.0f);
+                    }
+            }
+            upload(o_c, color, col, rw, rh, 8);
             upload(o_d, depth, read_file(kit + "/depth/" + n), rw, rh, 4);
-            upload(o_m, mv, read_file(kit + "/motion_vectors/" + n), rw, rh, 4);
+            if (mvhi)
+            {
+                std::vector<uint8_t> m = read_file(kit + "/motion_vectors/" + n), o(size_t(ow) * oh * 8);
+                for (uint32_t y = 0; y < oh; ++y)
+                    for (uint32_t x = 0; x < ow; ++x)
+                    {
+                        uint32_t sx = uint32_t((x + 0.5) * rw / ow), sy = uint32_t((y + 0.5) * rh / oh);
+                        sx = sx < rw ? sx : rw - 1, sy = sy < rh ? sy : rh - 1;
+                        const uint16_t* src = reinterpret_cast<const uint16_t*>(m.data()) + (size_t(sy) * rw + sx) * 2;
+                        const float v[2] = { DirectX_h2f(src[0]) * float(ow) / float(rw), DirectX_h2f(src[1]) * float(oh) / float(rh) };
+                        memcpy(o.data() + (size_t(y) * ow + x) * 8, v, 8);
+                    }
+                upload(o_m, mv, o, ow, oh, 8);
+            }
+            else
+                upload(o_m, mv, read_file(kit + "/motion_vectors/" + n), rw, rh, 4);
             upload(o_e, expo, read_file(kit + "/exposure/" + n), 1, 1, 4);
 
             p->Set(NVSDK_NGX_Parameter_Color, color);
-            p->Set(NVSDK_NGX_Parameter_Depth, depth);
+            p->Set(NVSDK_NGX_Parameter_Depth, nodepth ? nullptr : depth);
             p->Set(NVSDK_NGX_Parameter_MotionVectors, mv);
             p->Set(NVSDK_NGX_Parameter_ExposureTexture, expo);
             p->Set(NVSDK_NGX_Parameter_Output, out);
