@@ -3682,6 +3682,20 @@ void MenuCommon::RenderActiveUpscalerSettings(RenderMenuContext& ctx)
                             "Switching rebuilds OpenSR in place: a short hitch, a few seconds the first time a preset\n"
                             "runs (its kernels are built), and the image starts over without history.\n"
                             "Saved with the INI for the next launch.");
+
+                if (wanted != OSR_PRESET_K)
+                {
+                    if (bool rtx = config->OpenSrRtxFilter.value_or_default(); ImGui::Checkbox("RTX history filter", &rtx))
+                    {
+                        config->OpenSrRtxFilter = rtx;
+                        state.newBackend = Upscaler::OpenSr;
+                        state.changeBackend[currentFeature->Handle()->Id] = true;
+                    }
+                    ShowTooltip("L and M: the previous frames are read with the texture filter of NVIDIA's GPUs, as\n"
+                                "measured, for an image closer to DLSS. Off: the earlier approximation, a little\n"
+                                "faster (about 0.4 ms at 1080p Quality on an RX 9070 XT). Rebuilds OpenSR as the\n"
+                                "preset does.");
+                }
             }
 
             if (OsrInfo info {}; OpenSr::Info(info))

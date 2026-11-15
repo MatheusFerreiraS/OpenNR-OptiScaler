@@ -1164,6 +1164,9 @@ class Config
     CustomOptional<bool> OpenSrEnabled { false };
     // K, L or M; the menu switches it live (the feature is recreated)
     CustomOptional<std::string> OpenSrPreset { "K" };
+    // L and M: the history textures filtered as the RTX does (measured, closer to NVIDIA's image) or the earlier,
+    // cheaper approximation (about 0.4 ms less at 1080p Quality on an RX 9070 XT)
+    CustomOptional<bool> OpenSrRtxFilter { true };
 
     // FSR-RR
     CustomOptional<int> FfxDenoiserIndex { 0 };

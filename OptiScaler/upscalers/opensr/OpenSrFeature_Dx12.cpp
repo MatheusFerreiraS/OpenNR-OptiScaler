@@ -366,6 +366,9 @@ bool OpenSrFeatureDx12::InitInternal(ID3D12GraphicsCommandList* InCommandList, N
     if (OsrAutoExposure())
         info.flags |= OSR_CREATE_AUTO_EXPOSURE;
 
+    // the runtime reads its L / M history filter from the process environment at Create
+    SetEnvironmentVariableA("OSR_RRL_FILTER", Config::Instance()->OpenSrRtxFilter.value_or_default() ? "1" : "0");
+
     int32_t rc;
     {
         ScopedSkipVulkanHooks skipVulkanHooks {};
