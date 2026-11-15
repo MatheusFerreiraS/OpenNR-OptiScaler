@@ -1159,6 +1159,12 @@ class Config
     CustomOptional<bool> OpenNrRrUseReflectionMotionVectors { true };
     CustomOptional<bool> OpenNrRrUseLayerOpacityAndMotion { true };
 
+    // OpenSR: DLSS Super Resolution (preset K) on AMD (OpenSrRuntime.dll), D3D12, RDNA4. Off by default: when on, a DLSS
+    // SR request runs it where the runtime takes the GPU and an nvngx_dlss.dll it knows, FSR otherwise
+    CustomOptional<bool> OpenSrEnabled { false };
+    // K for now; L and M once the runtime builds them
+    CustomOptional<std::string> OpenSrPreset { "K" };
+
     // FSR-RR
     CustomOptional<int> FfxDenoiserIndex { 0 };
     CustomOptional<uint64_t> FfxDenoiserDebugMode { 0 };
@@ -1603,6 +1609,12 @@ class Config
     bool LoadFromPath(const wchar_t* InPath);
     bool SaveIni();
     bool SaveXeFG();
+
+    // Keys that aren't OptiScaler options (plugin settings), kept in the ini as they are
+    std::optional<std::string> GetRawValue(const char* section, const char* key);
+    void SetRawValue(const char* section, const char* key, const char* value);
+    void DeleteRawValue(const char* section, const char* key);
+    bool SaveRawValues();
 
     // What the last save could not do, for the menu to say. Empty when OptiScaler.ini took it.
     std::string saveProblem;
