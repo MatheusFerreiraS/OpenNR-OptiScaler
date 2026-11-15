@@ -5,6 +5,9 @@
 #include <Config.h>
 #include <State.h>
 #include <Util.h>
+#include <misc/SkipSpoof.h>
+
+#include <dxgi1_4.h>
 
 #include <atomic>
 #include <filesystem>
@@ -76,6 +79,64 @@ uint32_t s_timedFrames = 0;
 double s_sumReal = 0.0, s_sumGenerated = 0.0;
 uint32_t s_lastCount = 0;
 std::atomic<uint64_t> s_buildId { 0 };
+// generations refused in a row, rebuilds included: a mismatch a rebuild does not cure stops at 3
+uint32_t s_refusedInRow = 0;
+// the device's adapter, for the VRAM figures in the timing line (made once per device, off the game's thread)
+IDXGIAdapter3* s_adapter = nullptr;
+LUID s_adapterLuid {};
+
+IDXGIAdapter3* AdapterOf(ID3D12Device* device)
+{
+    const uint64_t skip = SkipSpoof::AddEntry(SkipSpoofType::Thread);
+    IDXGIFactory4* factory = nullptr;
+    IDXGIAdapter3* adapter = nullptr;
+
+    if (SUCCEEDED(CreateDXGIFactory1(IID_PPV_ARGS(&factory))))
+    {
+        factory->EnumAdapterByLuid(device->GetAdapterLuid(), IID_PPV_ARGS(&adapter));
+        factory->Release();
+    }
+
+    SkipSpoof::RemoveEntry(skip);
+    return adapter;
+}
+
+// "VRAM 9.1 of 15.4 GB" (local segment: usage of the whole process against the OS budget); empty when unknown
+std::string VramText()
+{
+    DXGI_QUERY_VIDEO_MEMORY_INFO info {};
+
+    if (s_adapter == nullptr || FAILED(s_adapter->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &info)) ||
+        info.Budget == 0)
+        return {};
+
+    return std::format(", VRAM {:.1f} of {:.1f} GB{}", info.CurrentUsage / 1073741824.0, info.Budget / 1073741824.0,
+                       info.CurrentUsage > info.Budget ? " (over budget: expect stutter, try a lower resolution or 2X/3X)" : "");
+}
+
+// A refusal can come every frame: the same text goes to the log once per 5 s, with the repeats
+void WarnLimited(const std::string& text)
+{
+    static std::string last;
+    static uint32_t repeats = 0;
+    static ULONGLONG lastTick = 0;
+    const ULONGLONG now = GetTickCount64();
+
+    if (text == last && now - lastTick < 5000)
+    {
+        ++repeats;
+        return;
+    }
+
+    if (repeats > 0)
+        LOG_WARN("OpenFG: {} (and {} more times)", text, repeats);
+    else
+        LOG_WARN("OpenFG: {}", text);
+
+    last = text;
+    repeats = 0;
+    lastTick = now;
+}
 
 void RuntimeLog(int level, const char* message)
 {
@@ -268,6 +329,11 @@ void StartBuild(ID3D12Device* device, uint32_t width, uint32_t height, DXGI_FORM
 
             OfgContext* ctx = nullptr;
             const auto result = s_create(&ci, &ctx);
+            const LUID luid = device->GetAdapterLuid();
+            IDXGIAdapter3* adapter = nullptr;
+
+            if (result == OFG_OK && (s_adapter == nullptr || memcmp(&luid, &s_adapterLuid, sizeof(luid)) != 0))
+                adapter = AdapterOf(device);
 
             std::lock_guard<std::mutex> lock(s_mutex);
 
@@ -287,8 +353,22 @@ void StartBuild(ID3D12Device* device, uint32_t width, uint32_t height, DXGI_FORM
             {
                 s_ctx = ctx;
                 s_phase = Phase::Ready;
-                LOG_INFO("OpenFG: running");
+
+                if (adapter != nullptr)
+                {
+                    if (s_adapter != nullptr)
+                        s_adapter->Release();
+
+                    s_adapter = adapter;
+                    s_adapterLuid = luid;
+                    adapter = nullptr;
+                }
+
+                LOG_INFO("OpenFG: running{}", VramText());
             }
+
+            if (adapter != nullptr)
+                adapter->Release();
 
             device->Release();
         })
@@ -380,7 +460,7 @@ bool RecordInputs(ID3D12Device* device, ID3D12GraphicsCommandList* list, uint32_
     }
     else
     {
-        LOG_WARN("OpenFG: inputs refused: {}", s_error(s_ctx));
+        WarnLimited(std::string("inputs refused: ") + s_error(s_ctx));
     }
 
     return false;
@@ -429,6 +509,7 @@ bool Finish(OfgResult result, uint32_t count, bool realFrame)
     if (result == OFG_OK)
     {
         s_lastCount = count;
+        s_refusedInRow = 0;
 
         if (!realFrame)
             return true;
@@ -444,9 +525,9 @@ bool Finish(OfgResult result, uint32_t count, bool realFrame)
             if (++s_timedFrames >= 300)
             {
                 LOG_INFO("OpenFG timing: real {:.3f} ms, generated {:.3f} ms/frame, count {}, preset {}, {}x{} fmt {} "
-                         "({} frames, {} interpolated)",
+                         "({} frames, {} interpolated){}",
                          s_sumReal / s_timedFrames, s_sumGenerated / s_timedFrames, count, PresetName(s_preset),
-                         s_width, s_height, (UINT) s_format, info.frames, info.interpolated);
+                         s_width, s_height, (UINT) s_format, info.frames, info.interpolated, VramText());
                 s_timedFrames = 0;
                 s_sumReal = s_sumGenerated = 0.0;
             }
@@ -463,9 +544,21 @@ bool Finish(OfgResult result, uint32_t count, bool realFrame)
     }
     else
     {
-        // a size / format change: rebuilt at the next inputs
-        LOG_WARN("OpenFG: generation refused: {}", s_error(s_ctx));
-        s_width = 0;
+        // a size / format change: rebuilt at the next inputs. Frames that never match what the inputs describe (a
+        // present resource of another size or format than the swapchain) would rebuild forever: off for this setup
+        const std::string error = s_error(s_ctx);
+        WarnLimited("generation refused: " + error);
+
+        if (++s_refusedInRow >= 3)
+        {
+            s_phase = Phase::Failed;
+            s_reason = "the frames to generate from do not match what OpenFG was built for (" + error + ")";
+            LOG_ERROR("OpenFG: refused 3 times in a row with rebuilds, FG off for this setup: {}", s_reason);
+        }
+        else
+        {
+            s_width = 0;
+        }
     }
 
     return false;
@@ -571,6 +664,7 @@ void Shutdown()
     s_ctx = nullptr;
     s_phase = Phase::Idle;
     s_width = 0;
+    s_refusedInRow = 0;
 }
 
 } // namespace OpenFG

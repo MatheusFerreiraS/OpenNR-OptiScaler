@@ -501,10 +501,13 @@ class Pacer final : public IDXGISwapChain4
             return false;
         }
 
-        if ((format != _genFormat || _gensW != _desc1.Width || _gensH != _desc1.Height) && !MakeGens(device, format))
+        const bool remake = format != _genFormat || _gensW != _desc1.Width || _gensH != _desc1.Height;
+
+        // out of VRAM: one more try every 2 s, not a texture storm and an error line every frame
+        if ((remake || count > _gensN) && _gensFailed && Clock::now() - _gensFailedAt < std::chrono::seconds(2))
             return false;
 
-        if (count > _gensN && !GrowGens(device, count))
+        if ((remake && !MakeGens(device, format)) || (count > _gensN && !GrowGens(device, count)))
             return false;
 
         // textures replaced a few seconds ago: nothing can still use them
@@ -575,8 +578,11 @@ class Pacer final : public IDXGISwapChain4
                                                            D3D12_RESOURCE_STATE_COMMON, nullptr,
                                                            IID_PPV_ARGS(&_gens[i][k]))))
                 {
-                    LOG_ERROR("OpenFG pacer: can't create the generated frame textures");
+                    if (!_gensFailed)
+                        LOG_ERROR("OpenFG pacer: can't create the generated frame textures (out of VRAM?), trying again every 2 s");
                     _genFormat = DXGI_FORMAT_UNKNOWN;
+                    _gensFailed = true;
+                    _gensFailedAt = Clock::now();
                     return false;
                 }
 
@@ -584,6 +590,7 @@ class Pacer final : public IDXGISwapChain4
         _gensW = _desc1.Width;
         _gensH = _desc1.Height;
         _gensN = n;
+        _gensFailed = false;
         return true;
     }
 
@@ -610,12 +617,16 @@ class Pacer final : public IDXGISwapChain4
                     FAILED(device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &d, D3D12_RESOURCE_STATE_COMMON,
                                                            nullptr, IID_PPV_ARGS(&_gens[i][k]))))
                 {
-                    LOG_ERROR("OpenFG pacer: can't create the generated frame textures for {} frames", count);
+                    if (!_gensFailed)
+                        LOG_ERROR("OpenFG pacer: can't create the generated frame textures for {} frames (out of VRAM?), trying again every 2 s", count);
+                    _gensFailed = true;
+                    _gensFailedAt = Clock::now();
                     return false;
                 }
 
         LOG_INFO("OpenFG pacer: generated frame textures {} -> {} per set ({:.1f} ms)", _gensN, count, Ms(Clock::now() - t0));
         _gensN = count;
+        _gensFailed = false;
         return true;
     }
 
@@ -2317,6 +2328,8 @@ class Pacer final : public IDXGISwapChain4
     bool _setBusy[Sets] {};
     uint32_t _nextSet = 0;
     bool _toldMismatch = false;
+    bool _gensFailed = false;
+    Clock::time_point _gensFailedAt {};
 
     // fed by the FFX callback: its presents of real frames already handed over (dropped), its last present's flags
     const bool _fed = false;
