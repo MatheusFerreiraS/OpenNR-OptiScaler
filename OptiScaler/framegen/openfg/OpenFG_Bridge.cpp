@@ -225,8 +225,19 @@ void StartBuild(ID3D12Device* device, uint32_t width, uint32_t height, DXGI_FORM
              height, (UINT) format, PresetName(s_preset), wstring_to_string(dlssg),
              s_sharp, s_uiRecompose, Config::Instance()->OpenFGHdrPQ.value_or_default(), s_hdr10);
 
+    // The shaders beside OptiScaler, not beside the loaded runtime: the RE Engine (with REFramework) loads the game
+    // folder's DLLs from copies in _storage_, where the openfg folder is not copied
+    std::wstring shaderDir;
+    {
+        std::error_code ec;
+        const auto dir = Util::DllPath().parent_path() / L"openfg";
+
+        if (std::filesystem::is_directory(dir, ec))
+            shaderDir = dir.wstring();
+    }
+
     std::thread(
-        [device, width, height, format, dlssg, id, preset = s_preset, hdr10 = s_hdr10, sharp = s_sharp, uiRecompose = s_uiRecompose]()
+        [device, width, height, format, dlssg, id, shaderDir, preset = s_preset, hdr10 = s_hdr10, sharp = s_sharp, uiRecompose = s_uiRecompose]()
         {
             OfgCreateInfo ci {};
             ci.size = sizeof(ci);
@@ -235,6 +246,7 @@ void StartBuild(ID3D12Device* device, uint32_t width, uint32_t height, DXGI_FORM
             ci.height = height;
             ci.format = (uint32_t) format;
             ci.dlssg_dll = dlssg.c_str();
+            ci.shader_dir = shaderDir.empty() ? nullptr : shaderDir.c_str();
             ci.log = RuntimeLog;
             ci.preset = preset;
             ci.candidate_blend = sharp ? 0.08f : 0.f;

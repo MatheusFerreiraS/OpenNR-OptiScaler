@@ -1058,6 +1058,7 @@ class Config
     // Hotfixes
     CustomOptional<bool> CheckForUpdate { true };
     CustomOptional<bool, SoftDefault> DisableOverlays { false };
+    CustomOptional<bool> ResizeReleasedSwapchain { true };
 
     CustomOptional<bool> SimulateWaitableObject { false };
 

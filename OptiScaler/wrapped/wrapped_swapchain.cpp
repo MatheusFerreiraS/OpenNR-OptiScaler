@@ -181,6 +181,66 @@ static void UpdateOutputColorSpace(DXGI_COLOR_SPACE_TYPE colorSpace)
              magic_enum::enum_name(info.model), info.valid);
 }
 
+// References to each buffer held outside the swapchain (" 3 3 3") and their sum
+static UINT BufferReferences(IDXGISwapChain* sc, std::string& list)
+{
+    UINT total = 0;
+    DXGI_SWAP_CHAIN_DESC d {};
+
+    if (sc->GetDesc(&d) == S_OK)
+        for (UINT i = 0; i < d.BufferCount && i < 16; ++i)
+        {
+            IUnknown* b = nullptr;
+
+            if (sc->GetBuffer(i, IID_PPV_ARGS(&b)) == S_OK && b != nullptr)
+            {
+                const auto n = b->Release();
+                total += n;
+                list += std::format(" {}", n);
+            }
+        }
+
+    return total;
+}
+
+// Where an inline hook at fn jumps to (jmp rel32, jmp [rip+x], mov rax,imm64 + jmp rax), or nullptr
+static uint8_t* HookJump(uint8_t* p)
+{
+    __try
+    {
+        if (p[0] == 0xE9)
+            return p + 5 + *(int32_t*) (p + 1);
+        if (p[0] == 0xFF && p[1] == 0x25)
+            return *(uint8_t**) (p + 6 + *(int32_t*) (p + 2));
+        if (p[0] == 0x48 && p[1] == 0xB8 && p[10] == 0xFF && p[11] == 0xE0)
+            return *(uint8_t**) (p + 2);
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+    }
+
+    return nullptr;
+}
+
+// The modules a call through a vtable slot passes: vtable owner, then each patched jump ("dxgi.dll -> DiscordHook64.dll")
+static std::string MethodOwners(IUnknown* object, int slot)
+{
+    auto p = (*reinterpret_cast<uint8_t***>(object))[slot];
+    std::string chain = Util::WhoIsTheCaller(p);
+
+    for (int hop = 0; hop < 4; ++hop)
+    {
+        p = HookJump(p);
+
+        if (p == nullptr)
+            break;
+
+        chain += " -> " + Util::WhoIsTheCaller(p);
+    }
+
+    return chain;
+}
+
 static void WaitForGPUIdle(IUnknown* object)
 {
     if (State::Instance().currentD3D12Device == nullptr || object == nullptr)
@@ -854,16 +914,7 @@ ULONG STDMETHODCALLTYPE WrappedIDXGISwapChain4::Release()
         // references to the buffers before OptiScaler lets go of its own (the menu's render targets): the difference
         // to the count logged below is ours, the rest belongs to the game, Streamline and overlays
         std::string before;
-        {
-            DXGI_SWAP_CHAIN_DESC d {};
-            if (_real->GetDesc(&d) == S_OK)
-                for (UINT i = 0; i < d.BufferCount && i < 16; ++i)
-                {
-                    IUnknown* b = nullptr;
-                    if (_real->GetBuffer(i, IID_PPV_ARGS(&b)) == S_OK && b != nullptr)
-                        before += std::format(" {}", b->Release());
-                }
-        }
+        BufferReferences(_real, before);
 
         MenuOverlayDx::CleanupRenderTarget(true, _handle);
 
@@ -888,17 +939,7 @@ ULONG STDMETHODCALLTYPE WrappedIDXGISwapChain4::Release()
         {
             DXGI_SWAP_CHAIN_DESC d {};
             std::string buffers;
-
-            if (_real->GetDesc(&d) == S_OK)
-            {
-                for (UINT i = 0; i < d.BufferCount && i < 16; ++i)
-                {
-                    IUnknown* b = nullptr;
-
-                    if (_real->GetBuffer(i, IID_PPV_ARGS(&b)) == S_OK && b != nullptr)
-                        buffers += std::format(" {}", b->Release()); // what remains without ours
-                }
-            }
+            const auto outside = BufferReferences(_real, buffers); // what remains without ours
 
             ID3D12CommandQueue* queue = nullptr;
             ID3D12Device* device = nullptr;
@@ -928,6 +969,25 @@ ULONG STDMETHODCALLTYPE WrappedIDXGISwapChain4::Release()
             LOG_INFO("Swapchain {} going: buffer references outside the swapchain:{} (before OptiScaler's menu let go:{}); "
                      "its queue {}",
                      _id, buffers, before, queueState);
+
+            LOG_INFO("Swapchain {} methods: Release {}; Present {}; ResizeBuffers {}; Present1 {}", _id,
+                     MethodOwners(_real, 2), MethodOwners(_real, 8), MethodOwners(_real, 13), MethodOwners(_real, 22));
+
+            // Overlays that draw on the buffers (Discord's in-game overlay, through D3D11On12) keep them until a
+            // ResizeBuffers or a Present on this swapchain, neither of which comes once the game lets go of it: the
+            // swapchain stays alive and a new one for the window fails with E_ACCESSDENIED (Resident Evil Requiem
+            // turning DLSS-FG on from its menu, after Discord's overlay loaded). ResizeBuffers through its vtable runs
+            // their hooks, which drop the buffers before the call. One buffer is invalid for a flip model swapchain, so
+            // DXGI refuses the call itself: no new buffers, and no hook takes them again after a successful resize.
+            if (outside > 0 && _real->GetDesc(&d) == S_OK && d.SwapEffect >= DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL &&
+                Config::Instance()->ResizeReleasedSwapchain.value_or_default())
+            {
+                const auto hr = _real->ResizeBuffers(1, 0, 0, DXGI_FORMAT_UNKNOWN, d.Flags);
+                std::string after;
+                BufferReferences(_real, after);
+                LOG_INFO("Swapchain {} going with buffers held elsewhere: ResizeBuffers on it {:X}, references after:{}",
+                         _id, (UINT) hr, after);
+            }
         }
 
         auto refCount = _real->Release();
