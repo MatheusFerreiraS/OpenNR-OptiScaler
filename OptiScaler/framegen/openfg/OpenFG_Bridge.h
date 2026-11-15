@@ -8,10 +8,15 @@
 // The runtime is loaded once from OptiScaler's folder (shaders in openfg\ beside it); its context is built in the
 // background when the frame size is known and rebuilt on a size, format or preset change. Any failure: no generated
 // frames (the game keeps running without FG).
+// - Vulkan ([FrameGen] OpenFGVulkan, off by default): FSRFG_Vk, 2X on the FSR FG swapchain of a Vulkan game (DLSS-FG
+//   has no Vulkan path on AMD). The runtime's kernels run on the game's VkDevice (made with the runtime's extension
+//   and features at vkCreateDevice) and record into the FG's command buffers; a frame OpenFG does not make is left
+//   to the FFX interpolation, and a failure turns OpenFG off for that setup (FSR FG goes on).
 
 #include <State.h>
 
 #include <d3d12.h>
+#include <vulkan/vulkan.h>
 
 #include <cstdint>
 #include <string>
@@ -70,5 +75,46 @@ std::string Status();
 void Timings(float& realMs, float& generatedMs, uint32_t& count);
 
 void Shutdown();
+
+// ---- Vulkan ----
+
+struct VkImageIn
+{
+    VkImage image = VK_NULL_HANDLE;
+    VkFormat format = VK_FORMAT_UNDEFINED;
+    VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED; // left so
+    uint32_t width = 0, height = 0;                   // the whole image
+};
+
+struct VkFrameInputs
+{
+    VkImageIn depth, motionVectors, hudless, ui;
+    uint32_t renderWidth = 0;
+    uint32_t renderHeight = 0;
+    float mvScale[2] {}; // MV texel * mvScale = UV offset
+    const float* clipToPrevClip = nullptr;
+    const float* prevClipToClip = nullptr;
+    bool invertedDepth = true;
+    bool reset = false;
+};
+
+// [FrameGen] OpenFGVulkan with OpenFG as the FG output (FSR FG swapchain): the game's device gets the runtime's additions
+bool VkWanted();
+// At the game's vkCreateDevice: true = create it with *out, then FinishVkDevice (always); false = left as it was
+bool PrepareVkDevice(VkPhysicalDevice physicalDevice, uint32_t instanceApiVersion, const VkDeviceCreateInfo* in,
+                     VkDeviceCreateInfo* out, void** setup);
+void FinishVkDevice(void* setup, VkDevice device);
+// VkWanted and `device` was made with the runtime's additions
+bool VkEnabled(VkDevice device);
+// On the command buffer of the FG prepare (the game's queue), while the inputs are valid: a context for this frame size
+// (built in the background), then this frame's inputs into slot `slot`
+bool RecordInputsVk(VkPhysicalDevice physicalDevice, VkDevice device, PFN_vkGetDeviceProcAddr getDeviceProcAddr,
+                    VkCommandBuffer cmd, uint32_t slot, uint32_t width, uint32_t height, VkFormat format, bool hdr10,
+                    const VkFrameInputs& in);
+// The generated frame between the previous real frame and this one into `output` (the FFX interpolation output, on the
+// game's queue). False: nothing generated, the FFX interpolation makes it.
+bool GenerateVk(VkCommandBuffer cmd, uint32_t slot, const VkImageIn& backbuffer, const VkImageIn& output);
+// After the FG swapchain is gone (FFX waited for its queues): the context is released now
+void ShutdownVk();
 
 } // namespace OpenFG

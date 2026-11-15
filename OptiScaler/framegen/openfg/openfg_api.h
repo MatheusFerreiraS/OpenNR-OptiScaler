@@ -9,6 +9,17 @@
  *      generated frames between the previous real frame and this one, written to outputs[0..count-1].
  * Texture states are given by the host and left as given. Buffers of the runtime are released late (the runtime
  * does not wait for the host's queues): keep a context alive while its lists may still run.
+ *
+ * Vulkan host (a Vulkan game, FG Input Upscaler / FSR FG; entry points found by name, OFG_ABI_VERSION unchanged):
+ *   at the game's vkCreateDevice: OfgPrepareVkDevice(physical, instance API version, &info, &out, &setup) adds the
+ *   extension and features the kernels need (structures of the game's chain may be switched on in place until
+ *   OfgFinishVkDevice puts them back); create the device with `out`, then OfgFinishVkDevice(setup, device or null),
+ *   always. OfgCreateVk instead of OfgCreate: OfgCreateInfo.device is not read and .format is a VkFormat. The same
+ *   record calls then take a VkCommandBuffer (recording, outside a render pass, its compute state left changed) as
+ *   `command_list`, OfgTexture.resource is an OfgVkImage* and OfgTexture.state its VkImageLayout (left as given;
+ *   images copied from need TRANSFER_SRC usage, outputs TRANSFER_DST). No queue of the runtime's own: the weights
+ *   upload and the zero fill of new buffers go into the next recording, so the first recorded command buffer must
+ *   be submitted. OfgDestroyNow when the host knows those recordings are done (before the game's vkDestroyDevice).
  */
 #ifndef OPENFG_API_H
 #define OPENFG_API_H
@@ -46,6 +57,21 @@ typedef struct OfgTexture {
     void* resource;   /* ID3D12Resource* (2D, one mip) */
     uint32_t state;   /* D3D12_RESOURCE_STATES it is in, left so */
 } OfgTexture;
+
+/* Vulkan host: the game's device (made with OfgPrepareVkDevice's additions) */
+typedef struct OfgVkDevice {
+    uint32_t size;               /* sizeof(OfgVkDevice) */
+    void* physical_device;       /* VkPhysicalDevice */
+    void* device;                /* VkDevice */
+    void* get_device_proc_addr;  /* PFN_vkGetDeviceProcAddr for the device's functions; null: the Vulkan loader's */
+} OfgVkDevice;
+
+/* Vulkan host: OfgTexture.resource (2D, mip 0 of layer 0) */
+typedef struct OfgVkImage {
+    uint64_t image;              /* VkImage */
+    uint32_t format;             /* VkFormat (depth / stencil formats: the depth plane is read) */
+    uint32_t width, height;      /* the image's size */
+} OfgVkImage;
 
 typedef void (*OfgLogFn)(int level /* 0 info, 1 warn, 2 error */, const char* message);
 
@@ -134,6 +160,17 @@ OFG_API OfgResult OfgGetInfo(OfgContext* ctx, OfgInfo* info);
 OFG_API OfgResult OfgSetOptions(OfgContext* ctx, float candidate_blend, uint32_t ui_recompose);
 /* last error of the context, or of the last OfgCreate when ctx is null */
 OFG_API const char* OfgGetLastError(OfgContext* ctx);
+
+/* Vulkan host (see the top). OfgPrepareVkDevice: OFG_OK = create the device with *out; OFG_UNSUPPORTED = not on this
+ * device or instance (why: OfgGetLastError(null)), *out untouched. create_info / out: VkDeviceCreateInfo. */
+OFG_API OfgResult OfgPrepareVkDevice(void* physical_device, uint32_t instance_api_version, const void* create_info, void* out,
+                                     void** setup);
+/* after the game's vkCreateDevice with the prepared info (device: the VkDevice, null when the create failed) */
+OFG_API OfgResult OfgFinishVkDevice(void* setup, void* device);
+OFG_API OfgResult OfgCreateVk(const OfgCreateInfo* info, const OfgVkDevice* vk, OfgContext** out);
+/* releases the context now (and Vulkan host contexts of the same device still waiting out OfgDestroy): the host knows
+ * the GPU is done with their recordings */
+OFG_API void OfgDestroyNow(OfgContext* ctx);
 
 #ifdef __cplusplus
 }

@@ -53,6 +53,9 @@ class FSRFG_Vk : public virtual IFGFeature_Vk
 
     uint64_t _lastDispatchedFrameId = 0;
 
+    // OpenFG ([FrameGen] OpenFGVulkan): HDR10 is told by the swapchain's color space
+    VkColorSpaceKHR _swapchainColorSpace = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
+
     void CreateContext();
     void QueryVersions();
     bool IsDriverVersionSelected();
@@ -65,6 +68,9 @@ class FSRFG_Vk : public virtual IFGFeature_Vk
     ffxReturnCode_t DispatchCallback(ffxDispatchDescFrameGeneration* params);
     void DispatchHudShaders(ffxDispatchDescFrameGeneration* params);
     VkImageView PresentView(VkImage image);
+    void RecordOpenFGInputs(VkCommandBuffer cmdBuffer, int fIndex, UINT64 frameId, const VkFGResource& depth,
+                            const VkFGResource& velocity, const std::optional<VkFGResource>& hudless);
+    bool GenerateOpenFG(ffxDispatchDescFrameGeneration* params);
 
   public:
     // IFGFeature

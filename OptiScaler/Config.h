@@ -1433,6 +1433,8 @@ class Config
     CustomOptional<float> OpenFGHdrPaperWhite { 200.0f };
     // With OpenFGSharpWarp: where the moved frames agree, Catmull-Rom re-sampling instead of bilinear (sharper, ~+0.065 ms)
     CustomOptional<bool> OpenFGCubicWarp { false };
+    // OpenFG on the FSR FG swapchain of a Vulkan game (2X, the game's device gets the runtime's features); off = FSR FG
+    CustomOptional<bool> OpenFGVulkan { false };
     CustomOptional<bool> FGUseMutexForSwapchain { true };
     CustomOptional<bool> FGMakeMVCopy { true };
     CustomOptional<bool> FGMakeDepthCopy { true };

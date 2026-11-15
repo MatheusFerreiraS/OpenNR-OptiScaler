@@ -180,6 +180,7 @@ bool Config::Reload(std::filesystem::path iniPath)
             OpenFGEstimateCamera.set_from_config(readBool("FrameGen", "OpenFGEstimateCamera"));
             OpenFGHdrPaperWhite.set_from_config(readFloat("FrameGen", "OpenFGHdrPaperWhite"));
             OpenFGCubicWarp.set_from_config(readBool("FrameGen", "OpenFGCubicWarp"));
+            OpenFGVulkan.set_from_config(readBool("FrameGen", "OpenFGVulkan"));
             ExternalFrameGeneration.set_from_config(readBool("FrameGen", "External"));
             FGDebugView.set_from_config(readBool("FrameGen", "DebugView"));
 
@@ -1430,6 +1431,7 @@ bool Config::SaveIni()
         ini.SetValue("FrameGen", "OpenFGHdrPaperWhite",
                      GetFloatValue(Instance()->OpenFGHdrPaperWhite.value_for_config()).c_str());
         ini.SetValue("FrameGen", "OpenFGCubicWarp", GetBoolValue(Instance()->OpenFGCubicWarp.value_for_config()).c_str());
+        ini.SetValue("FrameGen", "OpenFGVulkan", GetBoolValue(Instance()->OpenFGVulkan.value_for_config()).c_str());
         ini.SetValue("FrameGen", "External",
                      GetBoolValue(Instance()->ExternalFrameGeneration.value_for_config()).c_str());
         ini.SetValue("FrameGen", "DebugView", GetBoolValue(Instance()->FGDebugView.value_for_config()).c_str());

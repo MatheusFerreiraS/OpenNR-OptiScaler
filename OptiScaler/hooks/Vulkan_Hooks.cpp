@@ -30,6 +30,7 @@
 #include <dlssnr/amd/VulkanPresentExperimental.h>
 #include <dlssnr/amd/AmdBridge.h>
 #include <upscalers/opennr_rr/OpenNrRrFeature_Vk.h>
+#include <framegen/openfg/OpenFG_Bridge.h>
 
 #include <detours/detours.h>
 #include <misc/IdentifyGpu.h>
@@ -555,12 +556,15 @@ static VkResult hkvkCreateInstance(const VkInstanceCreateInfo* pCreateInfo, cons
         if (localCreateInfo.pApplicationInfo != nullptr)
             appInfo = *localCreateInfo.pApplicationInfo;
 
-        if (appInfo.apiVersion < VK_API_VERSION_1_2)
-        {
-            LOG_INFO("Raising the API version from {}.{} to 1.2 for FG", VK_API_VERSION_MAJOR(appInfo.apiVersion),
-                     VK_API_VERSION_MINOR(appInfo.apiVersion));
+        // OpenFG's kernels ([FrameGen] OpenFGVulkan) are SPIR-V 1.6: a Vulkan 1.3 device
+        const uint32_t fgApiVersion = OpenFG::VkWanted() ? VK_API_VERSION_1_3 : VK_API_VERSION_1_2;
 
-            appInfo.apiVersion = VK_API_VERSION_1_2;
+        if (appInfo.apiVersion < fgApiVersion)
+        {
+            LOG_INFO("Raising the API version from {}.{} to 1.{} for FG", VK_API_VERSION_MAJOR(appInfo.apiVersion),
+                     VK_API_VERSION_MINOR(appInfo.apiVersion), VK_API_VERSION_MINOR(fgApiVersion));
+
+            appInfo.apiVersion = fgApiVersion;
             localCreateInfo.pApplicationInfo = &appInfo;
         }
     }
@@ -763,6 +767,20 @@ static VkResult hkvkCreateDevice(VkPhysicalDevice physicalDevice, const VkDevice
 
         timelineSemaphoresEnabled = TimelineSemaphoresEnabled(&localCreateInfo);
 
+        // OpenFG in a Vulkan game ([FrameGen] OpenFGVulkan, FSR FG swapchain): its kernels run on this device too, their
+        // extension and features go in first (OpenRR's on top). Refused: made again without, FSR FG as before.
+        VkDeviceCreateInfo openFgInfo {};
+        void* openFgSetup = nullptr;
+        const VkDeviceCreateInfo* createInfo = &localCreateInfo;
+        if (fg != nullptr && OpenFG::VkWanted() &&
+            // the instance was raised to 1.3 above (its tracked version is the game's own); untracked: unknown, refused
+            OpenFG::PrepareVkDevice(physicalDevice,
+                                    requestedApiVersion ? std::max<uint32_t>(requestedApiVersion, VK_API_VERSION_1_3) : 0,
+                                    &localCreateInfo, &openFgInfo, &openFgSetup))
+        {
+            createInfo = &openFgInfo;
+        }
+
         // OpenRR in a Vulkan game: the runtime's kernels run on this device, so what they need goes in now (the
         // runtime names it: extensions, features, one queue of its own). A device that refuses it is made again
         // without, and Ray Reconstruction then stays with the other providers.
@@ -771,7 +789,7 @@ static VkResult hkvkCreateDevice(VkPhysicalDevice physicalDevice, const VkDevice
         if (Config::Instance()->OpenNrRrEnabled.value_or_default() && !State::Instance().vulkanSkipHooks &&
             !State::Instance().creatingD3DDevice && !IsDxgiBackedCaller(_ReturnAddress()) &&
             IdentifyGpu::getPrimaryGpu().vendorId == VendorId::AMD &&
-            OpenNrRr::PrepareVkDevice(physicalDevice, &localCreateInfo, &openRrInfo, &openRrSetup))
+            OpenNrRr::PrepareVkDevice(physicalDevice, createInfo, &openRrInfo, &openRrSetup))
         {
             result = o_vkCreateDevice(physicalDevice, &openRrInfo, pAllocator, pDevice);
             OpenNrRr::FinishVkDevice(openRrSetup, physicalDevice, result == VK_SUCCESS ? *pDevice : VK_NULL_HANDLE,
@@ -781,12 +799,24 @@ static VkResult hkvkCreateDevice(VkPhysicalDevice physicalDevice, const VkDevice
             {
                 LOG_WARN("OpenRR Vulkan: vkCreateDevice with the runtime's additions returned {}, again without them",
                          (int) result);
-                result = o_vkCreateDevice(physicalDevice, &localCreateInfo, pAllocator, pDevice);
+                result = o_vkCreateDevice(physicalDevice, createInfo, pAllocator, pDevice);
             }
         }
         else
         {
-            result = o_vkCreateDevice(physicalDevice, &localCreateInfo, pAllocator, pDevice);
+            result = o_vkCreateDevice(physicalDevice, createInfo, pAllocator, pDevice);
+        }
+
+        if (openFgSetup != nullptr)
+        {
+            OpenFG::FinishVkDevice(openFgSetup, result == VK_SUCCESS ? *pDevice : VK_NULL_HANDLE);
+
+            if (result != VK_SUCCESS)
+            {
+                LOG_WARN("OpenFG Vulkan: vkCreateDevice with the runtime's additions returned {}, again without them",
+                         (int) result);
+                result = o_vkCreateDevice(physicalDevice, &localCreateInfo, pAllocator, pDevice);
+            }
         }
     }
 
