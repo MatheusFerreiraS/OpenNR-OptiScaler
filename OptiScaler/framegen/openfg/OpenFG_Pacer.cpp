@@ -8,6 +8,7 @@
 #include "OpenFG_StallWatch.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <atomic>
 #include <chrono>
@@ -15,6 +16,7 @@
 #include <deque>
 #include <mutex>
 #include <shared_mutex>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -44,6 +46,18 @@ std::atomic<int64_t> s_lastChange { 0 };     // steady clock ticks of the game's
 std::atomic<bool> s_dynamic { false };       // the game's Dynamic MFG: the pacer presents every count (2X..6X)
 std::atomic<uint32_t> s_dynMax { 0 };
 std::atomic<float> s_dynTarget { 0.0f };
+
+// The frame brake turned itself off for the session (it measured real frames slower with it), and why. A new swapchain
+// (resize) keeps it off.
+std::atomic<bool> s_brakeOff { false };
+std::mutex s_brakeOffMutex;
+std::string s_brakeOffWhy;
+
+// The driver's Anti-Lag 2 sleep at 4X+ as ll_antilag2 last set it: -1 never asked, 0 off (OpenFGAntiLagAt4X false),
+// 1 on, 2 turned off by its watch (s_al2Why)
+std::atomic<int> s_al2State { -1 };
+std::mutex s_al2Mutex;
+std::string s_al2Why;
 
 double Ms(Clock::duration d) { return std::chrono::duration<double, std::milli>(d).count(); }
 
@@ -719,6 +733,28 @@ class Pacer final : public IDXGISwapChain4
                 std::copy(_evalDt, _evalDt + n, sorted);
                 std::sort(sorted, sorted + n);
                 _frameInterval = sorted[n / 2];
+            }
+
+            BrakeCheck(_readyTime, dt);
+        }
+
+        // a growth of the brake waiting for this Evaluate (GameFrameSample): it holds only if the game would have
+        // finished this frame before the GPU finished the previous one without the brake's sleep (the GPU overloaded)
+        if (_proofPending)
+        {
+            _proofPending = false;
+
+            if (_readyTime <= _proofDeadline)
+            {
+                ++_stats.proofOk;
+
+                if (BrakeWanted())
+                    _brakeMs = std::min(_brakeMs.load() + _proofStep, _proofCap);
+            }
+            else
+            {
+                ++_stats.proofFail;
+                _brakeMs = std::max(0.0, _brakeMs.load() - 0.5);
             }
         }
 
@@ -1589,6 +1625,13 @@ class Pacer final : public IDXGISwapChain4
         const double interval = job.interval > 0.0 ? job.interval : 1000.0 / 60.0;
         double d = _brakeMs.load();
 
+        // the brake's sleep at the start of the next frame (after this one's Evaluate), 0 if it did not sleep
+        const int64_t sleptEnd = _sleptEnd.load();
+        const double sleptNext =
+            job.evaluated.time_since_epoch().count() != 0 && sleptEnd > job.evaluated.time_since_epoch().count()
+                ? _sleptMs.load()
+                : 0.0;
+
         if (Ms(done - markStart) < 0.3)
         {
             ++_stats.inexact; // done before this thread looked: not GPU-bound, or the thread was behind
@@ -1612,25 +1655,190 @@ class Pacer final : public IDXGISwapChain4
             _stats.qfSum += qf, _stats.qfMax = std::max(_stats.qfMax, qf), ++_stats.qfCount;
         }
 
-        const bool use = mode == 2 && job.submit.time_since_epoch().count() != 0 ? hasF : hasE;
-        const double q = !use ? -1.0 : Ms(done - (mode == 2 && job.submit.time_since_epoch().count() != 0 ? f : e));
+        const bool fromSubmit = mode == 2 && job.submit.time_since_epoch().count() != 0;
+        const bool use = fromSubmit ? hasF : hasE;
+        const double q = !use ? -1.0 : Ms(done - (fromSubmit ? f : e));
+
+        if (!BrakeWanted())
+        {
+            _brakeMs = 0.0;
+            return;
+        }
+
+        // the brake's own check (a second without it) and a moment after it: the value stays as it was
+        if (_checking.load() || done < _checkSettle)
+            return;
 
         // The GPU (nearly) waited for the game: half the sleep and no growth for half a second. Growth at most 0.5 ms
         // a frame: steps of a quarter of the excess (6 ms at once) overshot, the GPU waited, and pacer_lat fell to
         // 25-40 real/s in 2 of 6 runs.
+        const double cap = std::min(0.5 * interval, 20.0);
+
         if (q < 0.5)
         {
+            if (sleptNext > 0.5)
+                ++_stats.waitedAfterSleep;
+
             d *= 0.5;
             _brakePauseUntil = done + std::chrono::milliseconds(500);
         }
-        else if (q < BrakeMargin || done >= _brakePauseUntil)
+        else if (q < BrakeMargin)
         {
-            d = std::clamp(d + std::min(0.5, 0.25 * (q - BrakeMargin)), 0.0, std::min(0.5 * interval, 20.0));
+            d = std::clamp(d + 0.25 * (q - BrakeMargin), 0.0, cap);
+        }
+        else if (done >= _brakePauseUntil)
+        {
+            const double step = std::min(0.5, 0.25 * (q - BrakeMargin));
+
+            // Measured from the render submit start (mode 2) the queue looks long also when the game is CPU-bound and
+            // the GPU only has the end of the frame left (upscaler, post, the generation): a sleep there costs real
+            // frames (pacer_lat3: 75 -> 62 real/s with 6 ms of work after Evaluate). The growth holds only if the game,
+            // without the sleep, would have handed over its next frame before the GPU was done with this one: known
+            // here when that Evaluate already came (hasE), else at that Evaluate (End).
+#ifdef OPENFG_PACER_STANDALONE
+            // pacer_lat3 only: the gate off, to prove the brake's own check catches a sleep that costs real frames
+            static const bool noGate = getenv("OPENFG_BRAKE_NO_GATE") != nullptr;
+#else
+            constexpr bool noGate = false;
+#endif
+            if (!fromSubmit || hasE || noGate)
+            {
+                d = std::min(d + step, cap);
+
+                if (fromSubmit)
+                    ++_stats.proofOk;
+            }
+            else if (sleptNext < 0.05)
+            {
+                ++_stats.proofFail; // no sleep in the next frame and its Evaluate still after the GPU was done
+                d = std::max(0.0, d - 0.5);
+            }
+            else
+            {
+                std::unique_lock lock(_jobMutex);
+                _proofPending = true;
+                _proofDeadline = done + std::chrono::microseconds((int64_t) (sleptNext * 1000.0));
+                _proofStep = step;
+                _proofCap = cap;
+            }
         }
 
-        // only where it sleeps (4X+ / Dynamic): a value grown at 2X/3X would land at once on the next 4X
-        const bool brakes = OpenFG::PacerOwnFrames() >= 3 || OpenFG::PacerDynamic();
-        _brakeMs = (mode == 1 || mode == 2) && brakes ? d : 0.0;
+        _brakeMs = d;
+    }
+
+    // The brake sleeps only with OpenFGFrameBrake 1/2, the pacer in charge at 4X+ / Dynamic (a value grown at 2X/3X
+    // would land at once on the next 4X), and not after it turned itself off for this session
+    static bool BrakeWanted()
+    {
+        const int mode = BrakeMode();
+        return (mode == 1 || mode == 2) && !s_brakeOff.load() && (OpenFG::PacerOwnFrames() >= 3 || OpenFG::PacerDynamic());
+    }
+
+    static double Median(double* v, uint32_t n)
+    {
+        std::sort(v, v + n);
+        return n == 0 ? 0.0 : (n % 2 ? v[n / 2] : 0.5 * (v[n / 2 - 1] + v[n / 2]));
+    }
+
+    // The brake's own check, at every Evaluate (under _jobMutex). While it sleeps, now and then one second without it
+    // (as OpenFGFrameBrake 0: the game runs ahead again) and the real frame intervals of that second against the
+    // second before (with it). GPU-bound they are the same; slower with the sleep means it took real frames: the
+    // sleep halves, and the second such check out of three turns the brake off for this session (in the log).
+    void BrakeCheck(Clock::time_point now, double dt)
+    {
+        const bool slept = _sleptEnd.load() > _lastEvaluate.time_since_epoch().count() && _sleptMs.load() >= 0.05;
+        _iv[_ivNext % IvRing] = { now, dt, slept };
+        ++_ivNext;
+
+        if (!_checking.load())
+        {
+            // the first check 5 s after the brake starts sleeping; its schedule kept while the sleep dips (a reset
+            // there left a sleep around 0.3 ms that cost 19% of the real frames unchecked, pacer_lat3)
+            if (!BrakeWanted() || _brakeMs.load() < 0.3)
+                return;
+
+            if (_checkNext.time_since_epoch().count() == 0)
+                _checkNext = now + std::chrono::seconds(5);
+
+            if (now < _checkNext)
+                return;
+
+            // the last second with the sleep
+            double v[IvRing];
+            uint32_t n = 0;
+            double sleptSum = 0.0;
+
+            for (uint32_t i = 0; i < IvRing && i < _ivNext; ++i)
+            {
+                const auto& x = _iv[(_ivNext - 1 - i) % IvRing];
+
+                if (Ms(now - x.at) > 1000.0)
+                    break;
+
+                if (x.slept)
+                    v[n++] = x.dt;
+            }
+
+            if (n < 20)
+            {
+                _checkNext = now + std::chrono::seconds(1);
+                return;
+            }
+
+            _checkWith = Median(v, n);
+            _checkSleep = _brakeMs.load();
+            _checkFrom = now + std::chrono::milliseconds(250); // the game fills its queue again first
+            _checkUntil = now + std::chrono::milliseconds(1250);
+            _checking = true;
+            return;
+        }
+
+        if (now < _checkUntil)
+            return;
+
+        // the second without the sleep (after its first quarter)
+        double v[IvRing];
+        uint32_t n = 0;
+
+        for (uint32_t i = 0; i < IvRing && i < _ivNext; ++i)
+        {
+            const auto& x = _iv[(_ivNext - 1 - i) % IvRing];
+
+            if (x.at < _checkFrom)
+                break;
+
+            v[n++] = x.dt;
+        }
+
+        _checking = false;
+        _checkSettle = now + std::chrono::milliseconds(300);
+        _checkNext = now + std::chrono::seconds(_checks < 2 ? 10 : 30);
+
+        if (n < 15)
+            return;
+
+        ++_checks;
+        _checkWithout = Median(v, n);
+        _checkAt = now;
+        const double slower = _checkWith - _checkWithout;
+        _checkLoss = slower > std::max(0.02 * _checkWithout, 0.3 * _checkSleep);
+        _checkHistory = ((_checkHistory << 1) | (_checkLoss ? 1u : 0u)) & 7u;
+
+        if (!_checkLoss)
+            return;
+
+        _brakeMs = 0.5 * _brakeMs.load();
+
+        if (std::popcount(_checkHistory) >= 2)
+        {
+            std::scoped_lock off(s_brakeOffMutex);
+            s_brakeOffWhy = std::format("real frames came {:.1f}% slower with its sleep ({:.2f} ms per real frame with "
+                                        "it, {:.2f} without, sleep {:.1f} ms) in 2 of the last 3 checks",
+                                        100.0 * slower / _checkWithout, _checkWith, _checkWithout, _checkSleep);
+            s_brakeOff = true;
+            _brakeMs = 0.0;
+            LOG_WARN("OpenFG pacer: frame brake off for this session: {}", s_brakeOffWhy);
+        }
     }
 
   public:
@@ -1639,7 +1847,7 @@ class Pacer final : public IDXGISwapChain4
     double BrakeFor()
     {
         _frameStartAt = Clock::now().time_since_epoch().count();
-        const double d = _brakeMs.load();
+        const double d = _checking.load() || s_brakeOff.load() ? 0.0 : _brakeMs.load();
         return d < 0.05 ? 0.0 : d;
     }
 
@@ -1657,15 +1865,19 @@ class Pacer final : public IDXGISwapChain4
             std::chrono::duration_cast<Clock::duration>(std::chrono::milliseconds(500)).count())
             return;
 
-        const double d = _brakeMs.load();
+        const double d = _checking.load() || s_brakeOff.load() ? 0.0 : _brakeMs.load();
         auto end = now;
 
         if (d >= 0.05)
         {
             WaitUntil(now + std::chrono::microseconds((int64_t) (d * 1000.0)));
             end = Clock::now();
+            const double ms = Ms(end - now);
+            _sleptMs = ms;
+            _sleptEnd = end.time_since_epoch().count();
             std::unique_lock lock(_jobMutex);
-            _stats.brakeMs += Ms(end - now), ++_stats.brakeCount, ++_stats.brakeAtPresent;
+            _stats.brakeMs += ms, ++_stats.brakeCount, ++_stats.brakeAtPresent;
+            _stats.brakeMax = std::max(_stats.brakeMax, ms);
         }
 
         bool markers;
@@ -1681,6 +1893,8 @@ class Pacer final : public IDXGISwapChain4
     void FrameStarted(Clock::time_point t, Clock::time_point end)
     {
         const double ms = Ms(end - t);
+        _sleptMs = ms;
+        _sleptEnd = end.time_since_epoch().count();
 
         // Anti-Lag 2 at the simulation start marker: the marker came just before this sleep, the input is read after
         {
@@ -1693,6 +1907,7 @@ class Pacer final : public IDXGISwapChain4
 
         std::unique_lock lock(_jobMutex);
         _stats.brakeMs += ms, ++_stats.brakeCount;
+        _stats.brakeMax = std::max(_stats.brakeMax, ms);
     }
 
     void BrakeOff() { _brakeMs = 0.0; }
@@ -2183,6 +2398,128 @@ class Pacer final : public IDXGISwapChain4
         }
     }
 
+    // The frame brake and the driver's Anti-Lag 2 sleep at 4X+ over the report's window, in plain words: whether it
+    // slept and how much, why (the GPU overloaded or not), real frames and presents per second, the last check of real
+    // frames with and without it, and whether something turned it or Anti-Lag 2 off. Also turns the brake off for the
+    // session when the GPU waited for the game right after its sleep in 1 of 4 frames, two reports in a row.
+    std::string BrakeSummary(Clock::time_point now, double secs)
+    {
+        const int mode = BrakeMode();
+        const auto& s = _stats;
+        const uint32_t samples = s.qeCount + s.freeBefore + s.inexact;
+        const uint32_t notBound = s.freeBefore + s.inexact;
+        std::string out;
+
+        if (mode == 1 || mode == 2)
+        {
+            if (s.brakeCount >= 50 && s.waitedAfterSleep * 4 > s.brakeCount)
+                ++_waitedWindows;
+            else
+                _waitedWindows = 0;
+
+            if (_waitedWindows >= 2 && !s_brakeOff.load())
+            {
+                std::scoped_lock off(s_brakeOffMutex);
+                s_brakeOffWhy = std::format("the GPU waited for the game right after its sleep in {} of {} frames, two "
+                                            "reports in a row",
+                                            s.waitedAfterSleep, s.brakeCount);
+                s_brakeOff = true;
+                _brakeMs = 0.0;
+                LOG_WARN("OpenFG pacer: frame brake off for this session: {}", s_brakeOffWhy);
+            }
+        }
+
+        if (mode != 1 && mode != 2)
+        {
+            out = std::format("off (OpenFGFrameBrake {})", mode);
+        }
+        else if (s_brakeOff.load())
+        {
+            std::scoped_lock off(s_brakeOffMutex);
+            out = std::format("mode {}, OFF for this session: {}", mode, s_brakeOffWhy);
+        }
+        else if (s.brakeCount > 0)
+        {
+            out = std::format("mode {}, ACTING: slept in {} of {} real frames, avg {:.2f} ms max {:.1f} (now {:.2f})",
+                              mode, s.brakeCount, s.real, s.brakeMs / s.brakeCount, s.brakeMax, _brakeMs.load());
+
+            if (s.brakeAtPresent > 0)
+                out += std::format(", {} of them at the end of the game's present (no frame start call)",
+                                   s.brakeAtPresent);
+        }
+        else if (s_al2State.load() == 1)
+        {
+            out = std::format("mode {}, not sleeping: the driver's Anti-Lag 2 sleeps at the frame start at 4X+ instead",
+                              mode);
+        }
+        else if (!BrakeWanted())
+        {
+            out = std::format("mode {}, not sleeping: only at 4X and up (or Dynamic MFG)", mode);
+        }
+        else
+        {
+            out = std::format("mode {}, not sleeping", mode);
+        }
+
+        // why: the GPU overloaded (the game's next frame queued before the GPU was free) or not
+        const double qf = s.qfCount ? s.qfSum / s.qfCount : 0.0;
+        const double qe = s.qeCount ? s.qeSum / s.qeCount : 0.0;
+
+        // with the brake's proof (mode 2) that decides; else the GPU done before the game's next Evaluate in most frames
+        const bool overloaded = s.proofOk + s.proofFail > 0 ? s.proofOk >= s.proofFail : notBound * 2 <= samples;
+
+        if (samples == 0)
+            out += "; why: no game frame measured";
+        else if (!overloaded)
+            out += std::format("; why: GPU NOT overloaded (GPU done before the game's next frame in {} of {} frames)",
+                               notBound, samples);
+        else
+            out += std::format("; why: GPU overloaded, the game's next frame queued before the GPU was done: avg "
+                               "{:.1f} ms at render submit start, {:.1f} ms at Evaluate (target {:.0f} ms); GPU done "
+                               "before the game's next frame in {} of {} frames",
+                               qf, qe, BrakeMargin, notBound, samples);
+
+        if (s.proofOk + s.proofFail > 0)
+            out += std::format("; growth proven GPU-bound {}, refused (the game would have been late anyway) {}",
+                               s.proofOk, s.proofFail);
+
+        if (s.waitedAfterSleep > 0)
+            out += std::format("; the GPU waited for the game after a sleep {} times", s.waitedAfterSleep);
+
+        out += std::format("; {:.1f} real/s, {:.0f} presents/s", s.real / secs, s.presents / secs);
+
+        if (_checking.load())
+            out += "; checking a second without the brake now";
+
+        if (_checks > 0)
+            out += std::format("; last check {:.0f} s ago: {:.1f} real/s with the brake, {:.1f} without -> {}",
+                               std::chrono::duration<double>(now - _checkAt).count(), 1000.0 / _checkWith,
+                               1000.0 / _checkWithout, _checkLoss ? "SLOWER WITH IT (sleep halved)" : "no loss");
+        else if (mode == 1 || mode == 2)
+            out += "; no check yet (5 s after it starts sleeping)";
+
+        switch (s_al2State.load())
+        {
+        case -1:
+            out += "; driver Anti-Lag 2 sleep: not called by the game";
+            break;
+        case 0:
+            out += "; driver Anti-Lag 2 sleep at 4X+: off (OpenFGAntiLagAt4X false)";
+            break;
+        case 1:
+            out += "; driver Anti-Lag 2 sleep at 4X+: on";
+            break;
+        default:
+        {
+            std::scoped_lock al2(s_al2Mutex);
+            out += std::format("; driver Anti-Lag 2 sleep at 4X+: OFF for this session, its watch turned it off: {}",
+                               s_al2Why);
+        }
+        }
+
+        return out;
+    }
+
     void Report()
     {
         std::unique_lock once(_reportMutex, std::try_to_lock);
@@ -2247,6 +2584,9 @@ class Pacer final : public IDXGISwapChain4
                      _stats.freeBefore, _stats.inexact, BrakeMode(),
                      _stats.brakeCount ? _stats.brakeMs / _stats.brakeCount : 0.0, _stats.brakeCount,
                      _stats.brakeAtPresent, _brakeMs.load());
+
+        if (_stats.qeCount + _stats.freeBefore + _stats.inexact > 0)
+            LOG_INFO("OpenFG pacer: frame brake: {}", BrakeSummary(now, secs));
 
         _stats = {};
         _stats.since = now;
@@ -2358,6 +2698,27 @@ class Pacer final : public IDXGISwapChain4
     std::atomic<int64_t> _frameStartAt { 0 }; // the game's last frame start sleep call (Anti-Lag 2's place)
     std::atomic<double> _brakeMs { 0.0 };
     Clock::time_point _brakePauseUntil {};
+    std::atomic<double> _sleptMs { 0.0 };    // the brake's last sleep
+    std::atomic<int64_t> _sleptEnd { 0 };    // and when it ended (steady clock ticks)
+    // a growth of the brake waiting for the next Evaluate's proof that the GPU is overloaded (under _jobMutex)
+    bool _proofPending = false;
+    Clock::time_point _proofDeadline {};
+    double _proofStep = 0.0, _proofCap = 0.0;
+    // the brake's own check: real frame intervals (Evaluate to Evaluate) with and without its sleep (under _jobMutex)
+    static constexpr uint32_t IvRing = 256;
+    struct Iv
+    {
+        Clock::time_point at {};
+        double dt = 0.0;
+        bool slept = false;
+    } _iv[IvRing];
+    uint32_t _ivNext = 0;
+    std::atomic<bool> _checking { false };
+    Clock::time_point _checkNext {}, _checkFrom {}, _checkUntil {}, _checkSettle {}, _checkAt {};
+    double _checkWith = 0.0, _checkWithout = 0.0, _checkSleep = 0.0;
+    bool _checkLoss = false;
+    uint32_t _checkHistory = 0, _checks = 0;
+    uint32_t _waitedWindows = 0; // reports in a row where the GPU waited for the game after a sleep in 1 of 4 frames
     bool _waitingReal = false;
     bool _waitingEarly = false; // that real frame was captured at Evaluate
     bool _setEarlyReal[Sets] {};
@@ -2395,6 +2756,8 @@ class Pacer final : public IDXGISwapChain4
         double s2eSum = 0.0, s2rSum = 0.0, s2rMax = 0.0, qeSum = 0.0, qeMax = 0.0, qfSum = 0.0, qfMax = 0.0, brakeMs = 0.0;
         uint32_t s2eCount = 0, s2rCount = 0, qeCount = 0, qfCount = 0, freeBefore = 0, inexact = 0, brakeCount = 0,
                  brakeAtPresent = 0;
+        double brakeMax = 0.0;
+        uint32_t proofOk = 0, proofFail = 0, waitedAfterSleep = 0;
     } _stats;
 
     double _cpuLast = 0.0;
@@ -2653,6 +3016,17 @@ double PacerFrameStart(bool sleep)
         s_pacer->FrameStarted(t, end);
 
     return Ms(end - t);
+}
+
+void PacerAntiLagAt4X(int state, const char* why)
+{
+    if (why != nullptr)
+    {
+        std::scoped_lock lock(s_al2Mutex);
+        s_al2Why = why;
+    }
+
+    s_al2State = state;
 }
 
 bool PacerPresenting() { return t_presenting; }

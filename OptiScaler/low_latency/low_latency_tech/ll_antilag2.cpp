@@ -38,9 +38,16 @@ inline HRESULT AntiLag2::al2_sleep()
     // at 4X+ for the rest of the session (what test 15/16 saw: ~190 ms every few seconds), said in the log
     static bool al2At4XGaveUp = false;
     static std::chrono::steady_clock::time_point lastLongHold {};
+    static std::chrono::steady_clock::time_point holds[5] {};
+    static uint32_t holdNext = 0;
+    const bool wanted4X = Config::Instance()->OpenFGAntiLagAt4X.value_or_default();
 
-    if (enabled && at4X && (!Config::Instance()->OpenFGAntiLagAt4X.value_or_default() || al2At4XGaveUp))
+    if (enabled && at4X && (!wanted4X || al2At4XGaveUp))
         enabled = false;
+
+    // for the pacer's frame brake line (one line with the brake, every 5 s)
+    if (is_enabled() && at4X)
+        OpenFG::PacerAntiLagAt4X(al2At4XGaveUp ? 2 : wanted4X ? 1 : 0);
 
     const auto start = std::chrono::steady_clock::now();
 
@@ -57,17 +64,36 @@ inline HRESULT AntiLag2::al2_sleep()
     // a long sleep there holds the game's frame: say so
     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
 
-    if (enabled && at4X && ms > std::max(40.0, 2.5 * OpenFG::PacerRealInterval()))
+    const double interval = OpenFG::PacerRealInterval();
+
+    if (enabled && at4X && ms > std::max(40.0, 2.5 * interval))
     {
         if (lastLongHold.time_since_epoch().count() != 0 && start - lastLongHold < std::chrono::seconds(10))
         {
             al2At4XGaveUp = true;
-            LOG_WARN("Anti-Lag 2: second hold over 2.5 real frames within 10 s at OpenFG 4X+ ({:.1f} ms), its sleep stays "
-                     "off at 4X+ for this session",
-                     ms);
+            const auto why = std::format("second hold over 2.5 real frames within 10 s ({:.1f} ms, real frame {:.1f} ms)",
+                                         ms, interval);
+            OpenFG::PacerAntiLagAt4X(2, why.c_str());
+            LOG_WARN("Anti-Lag 2: {} at OpenFG 4X+, its sleep stays off at 4X+ for this session", why);
         }
 
         lastLongHold = start;
+    }
+    // Shorter holds that still take more than a real frame and a half, again and again (5 within 10 s): the driver's
+    // sleep is not just taking the queue off (at most about one frame), it holds the game. Off the same way.
+    else if (enabled && at4X && interval > 0.0 && ms > 1.5 * interval)
+    {
+        const auto oldest = holds[holdNext % 5];
+        holds[holdNext++ % 5] = start;
+
+        if (oldest.time_since_epoch().count() != 0 && start - oldest < std::chrono::seconds(10))
+        {
+            al2At4XGaveUp = true;
+            const auto why = std::format("5 holds over 1.5 real frames within 10 s (last {:.1f} ms, real frame {:.1f} ms)",
+                                         ms, interval);
+            OpenFG::PacerAntiLagAt4X(2, why.c_str());
+            LOG_WARN("Anti-Lag 2: {} at OpenFG 4X+, its sleep stays off at 4X+ for this session", why);
+        }
     }
     static int logged = 0;
     if (ms > 40.0 && logged < 30)

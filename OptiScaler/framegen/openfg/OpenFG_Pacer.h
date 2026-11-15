@@ -109,6 +109,10 @@ void PacerGameMarker(uint32_t type, uint64_t frameId);
 // sleep false: the driver's Anti-Lag 2 sleeps there (OpenFGAntiLagAt4X), the pacer only notes the call.
 double PacerFrameStart(bool sleep = true);
 
+// The driver's Anti-Lag 2 sleep at 4X+ for the pacer's frame brake report: 0 off (OpenFGAntiLagAt4X false), 1 on,
+// 2 turned off by its watch for the session (`why`)
+void PacerAntiLagAt4X(int state, const char* why = nullptr);
+
 // True on the pacer's own present thread (LocalPresent leaves the 3X drop-instead-of-wait path to Streamline's presents)
 bool PacerPresenting();
 
