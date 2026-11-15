@@ -1166,7 +1166,7 @@ class Config
     CustomOptional<std::string> OpenSrPreset { "K" };
     // L and M: the history textures filtered as the RTX does (measured, closer to NVIDIA's image) or the earlier,
     // cheaper approximation (about 0.4 ms less at 1080p Quality on an RX 9070 XT)
-    CustomOptional<bool> OpenSrRtxFilter { true };
+    CustomOptional<bool> OpenSrHistoryFilter { false };
 
     // FSR-RR
     CustomOptional<int> FfxDenoiserIndex { 0 };

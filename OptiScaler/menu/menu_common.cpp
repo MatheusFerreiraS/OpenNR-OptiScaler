@@ -3685,16 +3685,15 @@ void MenuCommon::RenderActiveUpscalerSettings(RenderMenuContext& ctx)
 
                 if (wanted != OSR_PRESET_K)
                 {
-                    if (bool rtx = config->OpenSrRtxFilter.value_or_default(); ImGui::Checkbox("RTX history filter", &rtx))
+                    if (bool hist = config->OpenSrHistoryFilter.value_or_default(); ImGui::Checkbox("History filter", &hist))
                     {
-                        config->OpenSrRtxFilter = rtx;
+                        config->OpenSrHistoryFilter = hist;
                         state.newBackend = Upscaler::OpenSr;
                         state.changeBackend[currentFeature->Handle()->Id] = true;
                     }
-                    ShowTooltip("L and M: the previous frames are read with the texture filter of NVIDIA's GPUs, as\n"
-                                "measured, for an image closer to DLSS. Off: the earlier approximation, a little\n"
-                                "faster (about 0.4 ms at 1080p Quality on an RX 9070 XT). Rebuilds OpenSR as the\n"
-                                "preset does.");
+                    ShowTooltip("L and M: a more precise filter for the previous frames, about 0.4 ms slower\n"
+                                "at 1080p Quality on an RX 9070 XT. Off: the earlier, faster filter.\n"
+                                "Rebuilds OpenSR as the preset does.");
                 }
             }
 
