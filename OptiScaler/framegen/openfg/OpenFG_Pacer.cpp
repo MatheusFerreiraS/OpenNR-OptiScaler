@@ -389,6 +389,7 @@ class Pacer final : public IDXGISwapChain4
 
         CreateBuffers();
         RefreshCache();
+        Prepare();
         _waitable = _inner3 ? _inner3->GetFrameLatencyWaitableObject() : nullptr;
         _thread = std::thread([this] { Run(); });
 
@@ -486,49 +487,8 @@ class Pacer final : public IDXGISwapChain4
             return false;
         }
 
-        if (format != _genFormat || _gensW != _desc1.Width || _gensH != _desc1.Height)
-        {
-            // New textures, for every count up to 6X at once: a count change never reallocates. The old ones may
-            // still be written by a generation list Streamline has not run yet (test 15: the device was removed
-            // going from 4X to 5X when they were released right away), so they go away seconds later.
-            for (uint32_t i = 0; i < Sets; ++i)
-                if (_setBusy[i])
-                {
-                    ++_stats.busy;
-                    return false;
-                }
-
-            for (auto& set : _gens)
-                for (auto& g : set)
-                    if (g)
-                        _graveyard.push_back({ g, Clock::now() }), g = nullptr;
-
-            D3D12_RESOURCE_DESC d {};
-            d.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
-            d.Width = _desc1.Width;
-            d.Height = _desc1.Height;
-            d.DepthOrArraySize = 1;
-            d.MipLevels = 1;
-            d.Format = format;
-            d.SampleDesc = { 1, 0 };
-            d.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
-            D3D12_HEAP_PROPERTIES heap { D3D12_HEAP_TYPE_DEFAULT };
-
-            for (uint32_t i = 0; i < Sets; ++i)
-                for (uint32_t k = 0; k < MaxGen; ++k)
-                    if (FAILED(device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &d,
-                                                               D3D12_RESOURCE_STATE_COMMON, nullptr,
-                                                               IID_PPV_ARGS(&_gens[i][k]))))
-                    {
-                        LOG_ERROR("OpenFG pacer: can't create the generated frame textures");
-                        _genFormat = DXGI_FORMAT_UNKNOWN;
-                        return false;
-                    }
-
-            _genFormat = format;
-            _gensW = _desc1.Width;
-            _gensH = _desc1.Height;
-        }
+        if ((format != _genFormat || _gensW != _desc1.Width || _gensH != _desc1.Height) && !MakeGens(device, format))
+            return false;
 
         // textures replaced a few seconds ago: nothing can still use them
         while (!_graveyard.empty() && Clock::now() - _graveyard.front().since > std::chrono::seconds(3))
@@ -554,6 +514,54 @@ class Pacer final : public IDXGISwapChain4
         for (uint32_t k = 0; k < MaxGen; ++k)
             frame.outputs[k] = k < count ? _gens[s][k] : nullptr;
 
+        return true;
+    }
+
+    // The generated frames' textures for the swapchain's size in `format`, for every count up to 6X at once (caller
+    // holds _jobMutex). Made with the swapchain (creation, resize) too, so the first 4X frame does not wait for them
+    // (test 23: the first Evaluate at 4X took 99 ms on Streamline's thread)
+    bool MakeGens(ID3D12Device* device, DXGI_FORMAT format)
+    {
+        // New textures, for every count up to 6X at once: a count change never reallocates. The old ones may
+        // still be written by a generation list Streamline has not run yet (test 15: the device was removed
+        // going from 4X to 5X when they were released right away), so they go away seconds later.
+        for (uint32_t i = 0; i < Sets; ++i)
+            if (_setBusy[i])
+            {
+                ++_stats.busy;
+                return false;
+            }
+
+        for (auto& set : _gens)
+            for (auto& g : set)
+                if (g)
+                    _graveyard.push_back({ g, Clock::now() }), g = nullptr;
+
+        D3D12_RESOURCE_DESC d {};
+        d.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+        d.Width = _desc1.Width;
+        d.Height = _desc1.Height;
+        d.DepthOrArraySize = 1;
+        d.MipLevels = 1;
+        d.Format = format;
+        d.SampleDesc = { 1, 0 };
+        d.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+        D3D12_HEAP_PROPERTIES heap { D3D12_HEAP_TYPE_DEFAULT };
+
+        for (uint32_t i = 0; i < Sets; ++i)
+            for (uint32_t k = 0; k < MaxGen; ++k)
+                if (FAILED(device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &d,
+                                                           D3D12_RESOURCE_STATE_COMMON, nullptr,
+                                                           IID_PPV_ARGS(&_gens[i][k]))))
+                {
+                    LOG_ERROR("OpenFG pacer: can't create the generated frame textures");
+                    _genFormat = DXGI_FORMAT_UNKNOWN;
+                    return false;
+                }
+
+        _genFormat = format;
+        _gensW = _desc1.Width;
+        _gensH = _desc1.Height;
         return true;
     }
 
@@ -1673,9 +1681,20 @@ class Pacer final : public IDXGISwapChain4
         const HRESULT hr = resize();
         CreateBuffers();
         RefreshCache();
+        Prepare();
         LOG_INFO("OpenFG pacer: swapchain resized ({:X}), {} buffers {}x{} format {}", (UINT) hr,
                  (UINT) _buffers.size(), _desc1.Width, _desc1.Height, (UINT) _desc1.Format);
         return hr;
+    }
+
+    // The generated frames' textures ready before the first 4X frame
+    void Prepare()
+    {
+        std::unique_lock lock(_jobMutex);
+        const DXGI_FORMAT format = PlainFormat(_desc1.Format);
+
+        if (format != _genFormat || _gensW != _desc1.Width || _gensH != _desc1.Height)
+            MakeGens(_device, format);
     }
 
     // Only where no present is running (creation, resize, fullscreen change)
