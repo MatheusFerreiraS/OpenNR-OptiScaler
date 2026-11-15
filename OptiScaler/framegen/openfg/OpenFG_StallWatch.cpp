@@ -271,7 +271,7 @@ void Watch()
                                                                      Clock::duration(start))
                               .count();
 
-        if (ms > 60.0 && seq != reportedSeq)
+        if (ms > 35.0 && seq != reportedSeq) // 35: the ~40 ms first presents after a resize get their stacks too
         {
             reportedSeq = seq;
             second = false;

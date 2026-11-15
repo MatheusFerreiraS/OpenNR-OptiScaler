@@ -76,4 +76,8 @@ bool PacerPresenting();
 // 4X+ for a moment, its sleep and waits would meet a GPU still full of the 4X+ frames)
 bool PacerOwnRecently();
 
+// The game changed the multiplier (any N, FG on / off included) within the last 3 s: Streamline's and our presents
+// change rhythm then, and the GPU still holds frames of the old one
+bool MultiplierChangedRecently();
+
 } // namespace OpenFG
