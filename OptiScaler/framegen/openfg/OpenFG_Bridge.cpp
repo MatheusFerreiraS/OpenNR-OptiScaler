@@ -28,6 +28,7 @@ using PFN_Info = OfgResult (*)(OfgContext*, OfgInfo*);
 using PFN_Indexed = OfgResult (*)(OfgContext*, void*, uint32_t, const OfgTexture*, const OfgTexture*, uint32_t, uint32_t,
                                   uint32_t*);
 using PFN_Error = const char* (*) (OfgContext*);
+using PFN_SetOptions = OfgResult (*)(OfgContext*, float, uint32_t);
 using PFN_Download = OfgResult (*)(OfgContext*, const char*, void*, uint64_t*);
 
 enum class Phase
@@ -48,6 +49,7 @@ PFN_Generate s_generate = nullptr;
 PFN_Info s_info = nullptr;
 PFN_Indexed s_indexed = nullptr;
 PFN_Error s_error = nullptr;
+PFN_SetOptions s_setOptions = nullptr; // older runtimes lack it: the options then rebuild the context
 PFN_Download s_download = nullptr; // validation export of the runtime, for the dump below
 
 OfgContext* s_ctx = nullptr;
@@ -58,6 +60,7 @@ uint32_t s_width = 0, s_height = 0;
 DXGI_FORMAT s_format = DXGI_FORMAT_UNKNOWN;
 uint32_t s_preset = OFG_PRESET_C;
 bool s_hdr10 = false;
+bool s_sharp = false, s_uiRecompose = false;
 bool s_slotReady[OFG_SLOTS] {};
 
 // A/B timing: means of the runtime's GPU timestamps over ~300 real frames
@@ -110,6 +113,7 @@ bool Load()
     s_info = reinterpret_cast<PFN_Info>(GetProcAddress(s_module, "OfgGetInfo"));
     s_indexed = reinterpret_cast<PFN_Indexed>(GetProcAddress(s_module, "OfgRecordGenerateIndexed"));
     s_error = reinterpret_cast<PFN_Error>(GetProcAddress(s_module, "OfgGetLastError"));
+    s_setOptions = reinterpret_cast<PFN_SetOptions>(GetProcAddress(s_module, "OfgSetOptions"));
     s_download = reinterpret_cast<PFN_Download>(GetProcAddress(s_module, "OfgDebugDownload"));
 
     if (!abi || abi() != OFG_ABI_VERSION || !s_create || !s_destroy || !s_inputs || !s_generate || !s_info || !s_error || !s_indexed)
@@ -208,6 +212,8 @@ void StartBuild(ID3D12Device* device, uint32_t width, uint32_t height, DXGI_FORM
     s_height = height;
     s_format = format;
     s_hdr10 = Hdr10(format);
+    s_sharp = Config::Instance()->OpenFGSharpWarp.value_or_default();
+    s_uiRecompose = Config::Instance()->OpenFGUiRecompose.value_or_default();
     s_timedFrames = 0;
     s_sumReal = s_sumGenerated = 0.0;
     s_phase = Phase::Building;
@@ -217,11 +223,10 @@ void StartBuild(ID3D12Device* device, uint32_t width, uint32_t height, DXGI_FORM
 
     LOG_INFO("OpenFG: building for {}x{} format {}, preset {} with {} (sharp warp {}, UI recompose {}, HDR in PQ {}, HDR10 {})", width,
              height, (UINT) format, PresetName(s_preset), wstring_to_string(dlssg),
-             Config::Instance()->OpenFGSharpWarp.value_or_default(), Config::Instance()->OpenFGUiRecompose.value_or_default(),
-             Config::Instance()->OpenFGHdrPQ.value_or_default(), s_hdr10);
+             s_sharp, s_uiRecompose, Config::Instance()->OpenFGHdrPQ.value_or_default(), s_hdr10);
 
     std::thread(
-        [device, width, height, format, dlssg, id, preset = s_preset, hdr10 = s_hdr10]()
+        [device, width, height, format, dlssg, id, preset = s_preset, hdr10 = s_hdr10, sharp = s_sharp, uiRecompose = s_uiRecompose]()
         {
             OfgCreateInfo ci {};
             ci.size = sizeof(ci);
@@ -232,9 +237,9 @@ void StartBuild(ID3D12Device* device, uint32_t width, uint32_t height, DXGI_FORM
             ci.dlssg_dll = dlssg.c_str();
             ci.log = RuntimeLog;
             ci.preset = preset;
-            ci.candidate_blend = Config::Instance()->OpenFGSharpWarp.value_or_default() ? 0.08f : 0.f;
+            ci.candidate_blend = sharp ? 0.08f : 0.f;
             ci.hdr_space = Config::Instance()->OpenFGHdrPQ.value_or_default() ? 1 : 0;
-            ci.ui_recompose = Config::Instance()->OpenFGUiRecompose.value_or_default() ? 1 : 0;
+            ci.ui_recompose = uiRecompose ? 1 : 0;
             ci.color_space = hdr10 ? 1 : 0;
 
             OfgContext* ctx = nullptr;
@@ -290,6 +295,24 @@ bool RecordInputs(ID3D12Device* device, ID3D12GraphicsCommandList* list, uint32_
     {
         StartBuild(device, width, height, format);
         return false;
+    }
+
+    // the menu's sharp warp / HUD recompose go to the live context (push constants, no rebuild)
+    const bool sharp = Config::Instance()->OpenFGSharpWarp.value_or_default();
+    const bool uiRecompose = Config::Instance()->OpenFGUiRecompose.value_or_default();
+
+    if (sharp != s_sharp || uiRecompose != s_uiRecompose)
+    {
+        if (s_setOptions == nullptr)
+        {
+            StartBuild(device, width, height, format);
+            return false;
+        }
+
+        s_setOptions(s_ctx, sharp ? 0.08f : 0.f, uiRecompose ? 1 : 0);
+        s_sharp = sharp;
+        s_uiRecompose = uiRecompose;
+        LOG_INFO("OpenFG: sharp warp {}, UI recompose {}", sharp, uiRecompose);
     }
 
     OfgFrameInputs fi {};

@@ -123,6 +123,9 @@ OFG_API OfgResult OfgRecordGenerate(OfgContext* ctx, void* command_list, uint32_
 OFG_API OfgResult OfgRecordGenerateIndexed(OfgContext* ctx, void* command_list, uint32_t slot, const OfgTexture* backbuffer,
                                            const OfgTexture* output, uint32_t index, uint32_t count, uint32_t* interpolated);
 OFG_API OfgResult OfgGetInfo(OfgContext* ctx, OfgInfo* info);
+/* Changes candidate_blend and ui_recompose of OfgCreateInfo on a live context, between recordings; the next
+ * OfgRecordGenerate(Indexed) takes them. */
+OFG_API OfgResult OfgSetOptions(OfgContext* ctx, float candidate_blend, uint32_t ui_recompose);
 /* last error of the context, or of the last OfgCreate when ctx is null */
 OFG_API const char* OfgGetLastError(OfgContext* ctx);
 

@@ -6642,6 +6642,12 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
             ImGui::PopItemWidth();
             ShowTooltip("Changing it rebuilds OpenFG (a few seconds the first time)");
 
+            ConfigCheckbox("Sharper warp", config->OpenFGSharpWarp,
+                           "Blends only by time where the two warped frames agree\n"
+                           "Sharper, a bit further from DLSS-G");
+            ImGui::SameLine(0.0f, 6.0f);
+            ConfigCheckbox("HUD recompose", config->OpenFGUiRecompose, "Keeps the HUD from ghosting");
+
             ImGui::Text("OpenFG: %s", OpenFG::Status().c_str());
             float realMs = 0.0f, generatedMs = 0.0f;
             uint32_t count = 0;
