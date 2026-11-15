@@ -60,7 +60,15 @@ uint32_t s_width = 0, s_height = 0;
 DXGI_FORMAT s_format = DXGI_FORMAT_UNKNOWN;
 uint32_t s_preset = OFG_PRESET_C;
 bool s_hdr10 = false;
-bool s_sharp = false, s_uiRecompose = false;
+bool s_sharp = false;
+// OfgCreateInfo.ui_recompose: 0 / 1 as set, 3 (auto, unset) = on only with a UI texture from the game
+uint32_t s_uiRecompose = 0;
+
+uint32_t UiRecompose()
+{
+    const auto& v = Config::Instance()->OpenFGUiRecompose;
+    return v.has_value() ? (v.value() ? 1u : 0u) : 3u;
+}
 bool s_slotReady[OFG_SLOTS] {};
 
 // A/B timing: means of the runtime's GPU timestamps over ~300 real frames
@@ -213,7 +221,7 @@ void StartBuild(ID3D12Device* device, uint32_t width, uint32_t height, DXGI_FORM
     s_format = format;
     s_hdr10 = Hdr10(format);
     s_sharp = Config::Instance()->OpenFGSharpWarp.value_or_default();
-    s_uiRecompose = Config::Instance()->OpenFGUiRecompose.value_or_default();
+    s_uiRecompose = UiRecompose();
     s_timedFrames = 0;
     s_sumReal = s_sumGenerated = 0.0;
     s_phase = Phase::Building;
@@ -251,7 +259,7 @@ void StartBuild(ID3D12Device* device, uint32_t width, uint32_t height, DXGI_FORM
             ci.preset = preset;
             ci.candidate_blend = sharp ? 0.08f : 0.f;
             ci.hdr_space = Config::Instance()->OpenFGHdrPQ.value_or_default() ? 1 : 0;
-            ci.ui_recompose = uiRecompose ? 1 : 0;
+            ci.ui_recompose = uiRecompose;
             ci.color_space = hdr10 ? 1 : 0;
             ci.estimate_camera = Config::Instance()->OpenFGEstimateCamera.value_or_default() ? 1 : 0;
 
@@ -312,7 +320,7 @@ bool RecordInputs(ID3D12Device* device, ID3D12GraphicsCommandList* list, uint32_
 
     // the menu's sharp warp / HUD recompose go to the live context (push constants, no rebuild)
     const bool sharp = Config::Instance()->OpenFGSharpWarp.value_or_default();
-    const bool uiRecompose = Config::Instance()->OpenFGUiRecompose.value_or_default();
+    const uint32_t uiRecompose = UiRecompose();
 
     if (sharp != s_sharp || uiRecompose != s_uiRecompose)
     {
@@ -322,7 +330,7 @@ bool RecordInputs(ID3D12Device* device, ID3D12GraphicsCommandList* list, uint32_
             return false;
         }
 
-        s_setOptions(s_ctx, sharp ? 0.08f : 0.f, uiRecompose ? 1 : 0);
+        s_setOptions(s_ctx, sharp ? 0.08f : 0.f, uiRecompose);
         s_sharp = sharp;
         s_uiRecompose = uiRecompose;
         LOG_INFO("OpenFG: sharp warp {}, UI recompose {}", sharp, uiRecompose);

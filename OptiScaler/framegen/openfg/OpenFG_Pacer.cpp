@@ -40,6 +40,9 @@ std::atomic<bool> s_fed { false }; // the installed pacer is fed by the FFX fram
 std::atomic<uint32_t> s_gameFrames { 0 };
 std::atomic<int64_t> s_lastOwnPresent { 0 }; // steady clock ticks of the pacer's last own present
 std::atomic<int64_t> s_lastChange { 0 };     // steady clock ticks of the game's last multiplier change
+std::atomic<bool> s_dynamic { false };       // the game's Dynamic MFG: the pacer presents every count (2X..6X)
+std::atomic<uint32_t> s_dynMax { 0 };
+std::atomic<float> s_dynTarget { 0.0f };
 
 double Ms(Clock::duration d) { return std::chrono::duration<double, std::milli>(d).count(); }
 
@@ -697,6 +700,12 @@ class Pacer final : public IDXGISwapChain4
         ThrottleToGpu();
     }
 
+    double RealInterval()
+    {
+        std::unique_lock lock(_jobMutex);
+        return _frameInterval;
+    }
+
     // ---- IUnknown ---------------------------------------------------------------------------------------------
 
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) override
@@ -734,6 +743,7 @@ class Pacer final : public IDXGISwapChain4
                     s_pacer = nullptr;
                     s_installed = false;
                     s_fed = false;
+                    s_dynamic = false;
                 }
             }
 
@@ -955,7 +965,7 @@ class Pacer final : public IDXGISwapChain4
             if (_swallow > 0)
             {
                 --_swallow;
-                return S_OK;
+                return OwnStatus();
             }
         }
 
@@ -1009,14 +1019,14 @@ class Pacer final : public IDXGISwapChain4
             // generation is still not done on the GPU (this one included), Streamline's thread waits here on the CPU. No fps target,
             // nothing capped: the real fps becomes what the GPU does with FG.
             ThrottleToGpu();
-            return S_OK;
+            return OwnStatus();
         }
 
         if (_waitingReal && _waitingEarly)
         {
             // the real frame already went with the generated ones: nothing to copy, nothing to wait for
             _waitingReal = _waitingEarly = false;
-            return S_OK;
+            return OwnStatus();
         }
 
         if (_waitingReal)
@@ -1052,7 +1062,7 @@ class Pacer final : public IDXGISwapChain4
                       Ms(now - _lastStart));
                 lock.unlock();
                 _jobCv.notify_all();
-                return S_OK;
+                return OwnStatus();
             }
         }
 
@@ -1062,7 +1072,7 @@ class Pacer final : public IDXGISwapChain4
         // Leaving 4X+ the same while the pacer still has frames to present: Streamline's thread waiting here for them
         // (up to 250 ms) could not signal the GPU waits it put on the game's queue, and the driver's Anti-Lag wait in
         // our last presents waited for that GPU: ~200 ms on 6X -> 2X (test 24)
-        const bool own = OpenFG::PacerOwnFrames() >= (_fed ? 1u : 3u);
+        const bool own = OpenFG::PacerOwnFrames() > 0;
 
         if (own || !_jobs.empty() || _busyPresenting)
         {
@@ -1076,7 +1086,7 @@ class Pacer final : public IDXGISwapChain4
             if (waitingLoose >= (own ? 1u : Loose - 1))
             {
                 ++_stats.looseDropped;
-                return S_OK;
+                return OwnStatus();
             }
 
             const uint32_t loose = _nextLoose++ % Loose;
@@ -1108,7 +1118,7 @@ class Pacer final : public IDXGISwapChain4
                 ++_stats.through;
                 lock.unlock();
                 _jobCv.notify_all();
-                return S_OK;
+                return OwnStatus();
             }
         }
 
@@ -1133,6 +1143,10 @@ class Pacer final : public IDXGISwapChain4
         Report(); // 2X / 3X windows too: their slow presents no longer land in the first 4X+ report
         return hr;
     }
+
+    // Streamline's present answered with a lost device once the pacer's own present saw one (S_OK hid it). Occluded
+    // stays hidden: this Windows never returned it to a flip swapchain, and a stale one could stall a game
+    HRESULT OwnStatus() const { return _lost.load(); }
 
     // ---- the pacer's thread -----------------------------------------------------------------------------------
 
@@ -1432,6 +1446,9 @@ class Pacer final : public IDXGISwapChain4
 
         while (!done())
         {
+            if (_lost.load() != S_OK)
+                return false; // a lost device never writes it
+
             const double ms = Ms(Clock::now() - start);
 
             if (ms > 60.0 && !told)
@@ -1700,6 +1717,15 @@ class Pacer final : public IDXGISwapChain4
             LOG_WARN("OpenFG pacer: Present took {:.1f} ms (flags {:X}, {}, game asks {} generated, thread {})", ms, flags,
                      !protect ? "own" : "straight through", s_gameFrames.load(), GetCurrentThreadId());
 
+        if (!protect)
+        {
+            // a lost device stays lost and goes back on Streamline's next present; occluded only counted
+            if (hr == DXGI_STATUS_OCCLUDED)
+                ++_stats.occluded;
+            if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET || hr == DXGI_ERROR_DEVICE_HUNG)
+                _lost = hr;
+        }
+
         if (hr != S_OK && hr != DXGI_STATUS_OCCLUDED && _errorsLogged++ < 10)
             LOG_WARN("OpenFG pacer: Present returned {:X}", (UINT) hr);
 
@@ -1896,7 +1922,7 @@ class Pacer final : public IDXGISwapChain4
                      "avg {:.1f}, generated wait {:.0f}, real hand-over wait {:.0f}, real copy wait {:.0f}, grid wait {:.0f}, "
                      "presenting {:.0f}; frames queued avg {:.2f} max {}; copy to the swapchain done on the GPU after the "
                      "Present call (the flip held by it) avg {:.2f} ms max {:.1f}, over 1 ms {}, flips' spacing off by {:.2f} ms (rms); "
-                     "spans shortened to catch up {:.0f} ms; pacer thread CPU {:.0f} ms/s",
+                     "spans shortened to catch up {:.0f} ms; pacer thread CPU {:.0f} ms/s; own presents occluded {}",
                      secs, _stats.presents / secs, _stats.real / secs, _stats.generated, _stats.shownReal,
                      _stats.lostReal, _stats.lateReal, _stats.through, _stats.catchUp,
                      _stats.lateCount ? _stats.lateSum / _stats.lateCount : 0.0, _stats.lateMax, _stats.presentMax,
@@ -1909,7 +1935,7 @@ class Pacer final : public IDXGISwapChain4
                      _stats.markMs, _stats.handMs, _stats.realCopyMs, _stats.gridMs, _stats.presentMs,
                      _stats.readyCount ? (double) _stats.queuedSum / _stats.readyCount : 0.0, _stats.queuedMax,
                      _stats.copyLagCount ? _stats.copyLagSum / _stats.copyLagCount : 0.0,
-                     _stats.copyLagCount ? _stats.copyLagMax : 0.0, _stats.copyLagOver1, _stats.gapCount ? std::sqrt(_stats.gapDevSum / _stats.gapCount) : 0.0, _stats.squeezeMs, cpuMs / secs);
+                     _stats.copyLagCount ? _stats.copyLagMax : 0.0, _stats.copyLagOver1, _stats.gapCount ? std::sqrt(_stats.gapDevSum / _stats.gapCount) : 0.0, _stats.squeezeMs, cpuMs / secs, _stats.occluded);
 
         _stats = {};
         _stats.since = now;
@@ -2035,7 +2061,7 @@ class Pacer final : public IDXGISwapChain4
         double e2rSum = 0.0, e2rMax = 0.0, squeezeMs = 0.0;
         uint32_t e2rCount = 0, queuedSum = 0, queuedMax = 0;
         double copyLagSum = 0.0, copyLagMax = 0.0, gapDevSum = 0.0;
-        uint32_t copyLagCount = 0, copyLagOver1 = 0, gapCount = 0;
+        uint32_t copyLagCount = 0, copyLagOver1 = 0, gapCount = 0, occluded = 0;
     } _stats;
 
     double _cpuLast = 0.0;
@@ -2044,6 +2070,7 @@ class Pacer final : public IDXGISwapChain4
     std::atomic<uint32_t> _slowLogged { 0 };
     std::mutex _reportMutex;
     uint32_t _errorsLogged = 0;
+    std::atomic<HRESULT> _lost { S_OK };
 };
 
 bool Wanted()
@@ -2170,7 +2197,43 @@ uint32_t PacerForwardFrames(uint32_t frames)
 uint32_t PacerOwnFrames()
 {
     const uint32_t frames = s_gameFrames.load();
-    return s_installed.load() && frames >= (s_fed.load() ? 1u : 3u) ? std::min(frames, MaxGen) : 0;
+    return s_installed.load() && frames >= (s_fed.load() || s_dynamic.load() ? 1u : 3u) ? std::min(frames, MaxGen) : 0;
+}
+
+void PacerSetDynamic(bool on, uint32_t maxFrames, float targetFps)
+{
+    if (!s_installed.load())
+        on = false;
+
+    s_dynMax = std::clamp<uint32_t>(maxFrames, 1, MaxGen);
+    s_dynTarget = targetFps;
+
+    if (s_dynamic.exchange(on) != on)
+    {
+        s_lastChange = Clock::now().time_since_epoch().count();
+        LOG_INFO("OpenFG pacer: Dynamic MFG {} (up to {} generated frames, target {:.0f} fps)",
+                 on ? "on, the pacer presents every count and picks it per real frame, Streamline is told 1" : "off",
+                 s_dynMax.load(), targetFps);
+
+        if (on && s_gameFrames.load() == 0)
+            s_gameFrames = 1;
+    }
+}
+
+bool PacerDynamic() { return s_dynamic.load() && s_installed.load(); }
+uint32_t PacerDynamicMax() { return s_dynMax.load(); }
+float PacerDynamicTarget() { return s_dynTarget.load(); }
+
+void PacerSetFrames(uint32_t frames)
+{
+    if (s_gameFrames.exchange(frames) != frames)
+        s_lastChange = Clock::now().time_since_epoch().count();
+}
+
+double PacerRealInterval()
+{
+    std::shared_lock lock(s_pacerMutex);
+    return s_pacer != nullptr ? s_pacer->RealInterval() : 0.0;
 }
 
 FfxSwapchainScope::FfxSwapchainScope() { t_ffxCreating = true; }

@@ -66,10 +66,36 @@ int Walk(CONTEXT* ctx, DWORD64* pcs, int max)
     return n;
 }
 
+constexpr size_t StackCopyMax = 256 * 1024;
+
+size_t CopyStack(const BYTE* from, BYTE* to, size_t size)
+{
+    __try
+    {
+        memcpy(to, from, size);
+        return size;
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+        return 0;
+    }
+}
+
+// While the thread is suspended only its context and a copy of its stack are taken; the unwind runs on the copy after
+// ResumeThread. RtlLookupFunctionEntry takes the loader's function table lock: with the thread suspended while it held
+// it (a DLL being mapped) the lookup never returned and the game stayed frozen (stall_deadlock test: 6 of 20000
+// captures of a thread loading DLLs, before)
 void Capture(DWORD tid, Stack& out)
 {
+    static BYTE* copy = static_cast<BYTE*>(VirtualAlloc(nullptr, StackCopyMax, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
+    static std::mutex copyMutex; // the watch thread and the pacer's snapshots
+    std::scoped_lock lock(copyMutex);
     out.tid = tid;
     out.count = 0;
+
+    if (copy == nullptr)
+        return;
+
     HANDLE th = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION, FALSE, tid);
 
     if (th == nullptr)
@@ -77,16 +103,44 @@ void Capture(DWORD tid, Stack& out)
 
     alignas(16) CONTEXT ctx {};
     ctx.ContextFlags = CONTEXT_FULL;
+    size_t size = 0;
 
     if (SuspendThread(th) != (DWORD) -1)
     {
-        if (GetThreadContext(th, &ctx))
-            out.count = Walk(&ctx, out.pc, MaxFrames);
+        MEMORY_BASIC_INFORMATION mbi {};
+
+        if (GetThreadContext(th, &ctx) &&
+            VirtualQuery(reinterpret_cast<void*>(ctx.Rsp), &mbi, sizeof(mbi)) == sizeof(mbi))
+        {
+            const DWORD64 top = reinterpret_cast<DWORD64>(mbi.BaseAddress) + mbi.RegionSize;
+            size = CopyStack(reinterpret_cast<const BYTE*>(ctx.Rsp), copy,
+                             (size_t) std::min<DWORD64>(top - ctx.Rsp, StackCopyMax));
+        }
 
         ResumeThread(th);
     }
 
     CloseHandle(th);
+
+    if (size < 8)
+        return;
+
+    // pointers into the original stack (frame pointers, saved stack pointers) point into the copy
+    const DWORD64 lo = ctx.Rsp, hi = ctx.Rsp + size, delta = reinterpret_cast<DWORD64>(copy) - lo;
+    auto move = [&](DWORD64& v)
+    {
+        if (v >= lo && v < hi)
+            v += delta;
+    };
+
+    for (DWORD64* r : { &ctx.Rax, &ctx.Rbx, &ctx.Rcx, &ctx.Rdx, &ctx.Rsi, &ctx.Rdi, &ctx.Rbp, &ctx.Rsp, &ctx.R8,
+                        &ctx.R9, &ctx.R10, &ctx.R11, &ctx.R12, &ctx.R13, &ctx.R14, &ctx.R15 })
+        move(*r);
+
+    for (size_t o = 0; o + 8 <= size; o += 8)
+        move(*reinterpret_cast<DWORD64*>(copy + o));
+
+    out.count = Walk(&ctx, out.pc, MaxFrames);
 }
 
 std::string ExportNear(HMODULE module, DWORD64 offset)

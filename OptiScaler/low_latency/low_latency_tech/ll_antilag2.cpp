@@ -31,7 +31,7 @@ inline HRESULT AntiLag2::al2_sleep()
     // OpenFG 4X and up: no latency sleep at the start of the game's frame unless asked for (the driver's sleep held the
     // game ~190 ms every few seconds there, test 15); an fps limit set through it stays
     bool enabled = is_enabled();
-    if (enabled && (OpenFG::PacerOwnFrames() >= 3 || OpenFG::PacerOwnRecently() ||
+    if (enabled && (OpenFG::PacerOwnFrames() >= 3 || OpenFG::PacerOwnRecently() || OpenFG::PacerDynamic() ||
                     (State::Instance().openFgActive && ReflexHooks::dlssgFrameCountToGenerate() >= 3)) &&
         !Config::Instance()->OpenFGAntiLagAt4X.value_or_default())
         enabled = false;
@@ -51,6 +51,32 @@ inline HRESULT AntiLag2::al2_sleep()
         ++logged;
         LOG_WARN("Anti-Lag 2 Update held the game thread {:.1f} ms (enabled {}, max fps {}, generated per real {})", ms,
                  enabled, max_fps, ReflexHooks::dlssgFrameCountToGenerate());
+    }
+
+    // How long the game's frame start waits in Anti-Lag 2, every 5 s while OpenFG runs: the part of the input
+    // latency it takes off (the pacer's "game present -> real shown" starts after it, so it can't show it). For the
+    // OpenFGAntiLagAt4X A/B in game.
+    if (State::Instance().openFgActive)
+    {
+        static auto windowStart = start;
+        static double sum = 0.0, worst = 0.0;
+        static uint32_t calls = 0, sleeping = 0;
+        sum += ms;
+        worst = std::max(worst, ms);
+        ++calls;
+        sleeping += enabled ? 1u : 0u;
+        const double window = std::chrono::duration<double>(std::chrono::steady_clock::now() - windowStart).count();
+
+        if (window >= 5.0)
+        {
+            LOG_INFO("Anti-Lag 2: last {:.1f} s, {} frames, frame start held avg {:.2f} ms max {:.1f}, sleep on in {} "
+                     "(OpenFG {} generated per real, OpenFGAntiLagAt4X {})",
+                     window, calls, sum / calls, worst, sleeping, OpenFG::PacerOwnFrames(),
+                     Config::Instance()->OpenFGAntiLagAt4X.value_or_default());
+            windowStart = std::chrono::steady_clock::now();
+            sum = worst = 0.0;
+            calls = sleeping = 0;
+        }
     }
 
     // log_event("al2_sleep", "{}", Util::GetTimestamp() - pre_sleep);
@@ -231,7 +257,8 @@ void AntiLag2::set_async_marker(IUnknown* pCommandQueue, const MarkerParams& mar
         // The same for 3 s after any multiplier change (2X -> 3X: the first 3X presents of Streamline's waited the
         // driver's 200 ms with its pacing thread inside them, test 24 21:35:12 / 21:36:28 / 21:39:54)
         const bool pacer =
-            OpenFG::PacerOwnFrames() >= 3 || OpenFG::PacerOwnRecently() || OpenFG::MultiplierChangedRecently();
+            OpenFG::PacerOwnFrames() >= 3 || OpenFG::PacerOwnRecently() || OpenFG::MultiplierChangedRecently() ||
+            OpenFG::PacerDynamic();
         const bool multiFrame = ReflexHooks::dlssgFrameCountToGenerate() > 1 || pacer;
         const bool repeated = previous_frame_id == marker_params.frame_id && !presentMarkersStalled;
 

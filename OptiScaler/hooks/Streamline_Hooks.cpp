@@ -2458,11 +2458,24 @@ sl::Result StreamlineHooks::hkslDLSSGSetOptions(const sl::ViewportHandle& viewpo
     // once per real frame with the inputs
     if (state.activeFgNvngx == FGNvngxReplacement::OpenFG && OpenFG::PacerInstalled())
     {
-        const bool on = newOptions.mode != sl::DLSSGMode::eOff;
-        const uint32_t forwarded = OpenFG::PacerForwardFrames(on ? newOptions.numFramesToGenerate : 0);
+        // Dynamic MFG: Streamline runs 2X and the pacer picks the count per real frame (Streamline's own Dynamic MFG
+        // presented 4X+ itself: ~200 ms stalls, and Anti-Lag 2 went off for the session, test 24)
+        const bool dynamic = newOptions.mode == sl::DLSSGMode::eDynamic;
+        OpenFG::PacerSetDynamic(dynamic, newOptions.numFramesToGenerate, newOptions.dynamicTargetFrameRate);
 
-        if (on && forwarded != 0)
-            newOptions.numFramesToGenerate = forwarded;
+        if (dynamic)
+        {
+            newOptions.mode = sl::DLSSGMode::eOn;
+            newOptions.numFramesToGenerate = 1;
+        }
+        else
+        {
+            const bool on = newOptions.mode != sl::DLSSGMode::eOff;
+            const uint32_t forwarded = OpenFG::PacerForwardFrames(on ? newOptions.numFramesToGenerate : 0);
+
+            if (on && forwarded != 0)
+                newOptions.numFramesToGenerate = forwarded;
+        }
     }
 
     state.dlssgLastSetMode = newOptions.mode;

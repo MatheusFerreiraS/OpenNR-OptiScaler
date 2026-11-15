@@ -48,6 +48,19 @@ uint32_t PacerForwardFrames(uint32_t frames);
 // Generated frames per real one the pacer is making now (0: not in charge)
 uint32_t PacerOwnFrames();
 
+// The game's Dynamic MFG under its DLSS-FG with the pacer installed: Streamline is told 2X (eOn, 1 frame) and never
+// runs MFG itself (that held its present thread ~200 ms in the driver's Anti-Lag wait, test 24); the pacer presents
+// every count, 2X..6X, with the count picked per real frame (PacerSetFrames). `maxFrames` / `targetFps`: the game's.
+#define OPENFG_PACER_DYNAMIC 1
+void PacerSetDynamic(bool on, uint32_t maxFrames = 0, float targetFps = 0.0f);
+bool PacerDynamic();
+uint32_t PacerDynamicMax();
+float PacerDynamicTarget();
+// The count for the next real frame in Dynamic MFG (no log, it changes often)
+void PacerSetFrames(uint32_t frames);
+// The real frame interval the pacer measures (median of the last Evaluate intervals, ms; 0: none yet)
+double PacerRealInterval();
+
 // Evaluate side. BeginFrame: textures for `count` generated frames of this real frame (backbuffer desc `bb`), in
 // D3D12_RESOURCE_STATE_COMMON; false: not now (the frame goes Streamline's way). EndFrame after the
 // generation was recorded on the list Streamline runs before its next present (generated = 0: nothing written).

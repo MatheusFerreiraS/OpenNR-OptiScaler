@@ -7,6 +7,8 @@
 #include <hooks/Streamline_Hooks.h>
 #include <hooks/Reflex_Hooks.h>
 #include <framegen/openfg/OpenFG_Pacer.h>
+#include <framegen/xefg/XeFG_DynamicCount.h>
+#include <Util.h>
 #include <chrono>
 
 // As Streamline's DLSS-FG hands them over (the other replacements read them the same way)
@@ -291,12 +293,48 @@ NVSDK_NGX_Result Nvngx_OpenFG::D3D12_EvaluateFeature(ID3D12GraphicsCommandList* 
                                  in);
     }
 
-    // 4X and up: Streamline was told 2X (one call per real frame) and the pacer presents; all the frames are made here
-    // into its textures. Streamline's own generated present is dropped by the pacer, its output gets frame 1 anyway.
+    // The game's Dynamic MFG (Streamline told 2X): the count of this real frame, picked as XeFG's Dynamic MFG does, to
+    // keep the presented rate near the game's target (else just under the refresh rate), up to the game's count
+    if (OpenFG::PacerDynamic() && index == 1 && count == 1)
+    {
+        static XeFG_DynamicCount picker;
+        static double refreshAtMs = -1e9;
+        static int refresh = 0;
+        const double nowMs = Util::MillisecondsNow();
+
+        if (nowMs - refreshAtMs > 2000.0)
+        {
+            refreshAtMs = nowMs;
+            refresh = Util::GetActiveRefreshRate(State::Instance().currentSwapchainDesc.OutputWindow);
+        }
+
+        double target = OpenFG::PacerDynamicTarget();
+        if (target <= 0.0 && refresh > 0)
+            target = std::floor(refresh - refresh * refresh / 3600.0); // 158 at 165 Hz, as XeFG's
+
+        XeFG_DynamicCount::Sample s;
+        s.nowMs = nowMs;
+        s.frameMs = OpenFG::PacerRealInterval();
+        s.targetFps = target;
+        s.refreshFps = refresh;
+        s.maxCount = (int) OpenFG::PacerDynamicMax();
+        s.currentCount = (int) std::max(OpenFG::PacerOwnFrames(), 1u);
+        s.minCount = 1;
+        const int picked = picker.Update(s);
+
+        if (picked != s.currentCount)
+            LOG_DEBUG("OpenFG Dynamic MFG: {}X (real frame {:.2f} ms, target {:.0f} fps)", picked + 1, s.frameMs, target);
+
+        OpenFG::PacerSetFrames((uint32_t) std::max(picked, 1));
+    }
+
+    // 4X and up (every count in Dynamic MFG): Streamline was told 2X (one call per real frame) and the pacer presents;
+    // all the frames are made here into its textures. Streamline's own generated present is dropped by the pacer, its
+    // output gets frame 1 anyway.
     bool ownMade = false;
     const uint32_t own = OpenFG::PacerOwnFrames();
 
-    if (own >= 3 && index == 1 && count == 1)
+    if (own > 0 && index == 1 && count == 1)
     {
         OpenFG::PacerFrame frame;
 

@@ -1421,7 +1421,7 @@ class Config
     CustomOptional<bool> OpenFGAllowTearing { true };
     // Sharper generated frames (preset C): where both moved real frames agree, their blend by t without the DLSS-FG
     // weights that mix the unmoved frames back in (runtime candidate_blend 0.08; no extra cost); read when it is built
-    CustomOptional<bool> OpenFGSharpWarp { false };
+    CustomOptional<bool> OpenFGSharpWarp { true };
     // UI pixels of generated frames from the nearer real frame's UI over the moved HUD-less (no ghosted counters)
     CustomOptional<bool> OpenFGUiRecompose { false };
     // HDR (scRGB or HDR10) worked on in PQ as before 2026-11-14 (default: an SDR-like space, better frames)

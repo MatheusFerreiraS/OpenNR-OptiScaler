@@ -1482,7 +1482,7 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_EvaluateFeature(ID3D12GraphicsCom
 
         // OpenFG 4X and up: Streamline runs 2X for the pacer, the count is the game's (the 1 it passes here flipped
         // the shared count every frame, and Anti-Lag 2 read it at the wrong moment now and then)
-        if (const uint32_t own = OpenFG::PacerOwnFrames(); own >= 3)
+        if (const uint32_t own = OpenFG::PacerOwnFrames(); own > 0)
             frameCount = (int) own;
         State::Instance().dlssgDetectedInterpolationCount = frameCount;
         ReflexHooks::setDlssgFrameCount(frameCount);
