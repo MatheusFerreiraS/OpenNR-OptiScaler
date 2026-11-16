@@ -863,7 +863,7 @@
 { "Keybinds", "Billentyűk" },
 { "Kind: %s\nPointer: %p\nDimension: %u | Flags: 0x%X\nMips: %u | Arrays: %u | Samples: %u\nUpdates: %llu", "Típus: %s\nMutató: %p\nDimenzió: %u | Flagek: 0x%X\nMipek: %u | Tömbök: %u | Minták: %u\nFrissítések: %llu" },
 { "L and M: a more precise filter for the previous frames, about 0.4 ms slower\nat 1080p Quality on an RX 9070 XT. Off: the earlier, faster filter.\nRebuilds OpenSR as the preset does.", "L és M: pontosabb szűrő az előző képkockákhoz, kb. 0,4 ms-mal lassabb\n1080p Quality mellett egy RX 9070 XT-n. Ki: a korábbi, gyorsabb szűrő.\nÚjraépíti az OpenSR-t, mint a preset." },
-{ "L and M: simpler maths inside the network, about 0.25 ms faster. The picture\nstays close to the default one. Rebuilds OpenSR as the preset does.", "L és M: egyszerűbb számítások a hálózatban, kb. 0,25 ms-kal gyorsabb. A kép\nközel marad az alapértelmezetthez. Újraépíti az OpenSR-t, mint a preset." },
+{ "L and M: simpler maths inside the network, about 0.25 ms faster with the same\nlook. Off: the standard maths. Rebuilds OpenSR as the preset does.", "L és M: egyszerűbb számítások a hálózatban, kb. 0,25 ms-mal gyorsabb ugyanazzal a\nképpel. Ki: a szabványos számítások. Újraépíti az OpenSR-t, mint a preset." },
 { "Label size", "Felirat mérete" },
 { "Label the sides", "Oldalak feliratozása" },
 { "Language", "Nyelv" },

@@ -863,7 +863,7 @@
 { "Keybinds", "按键绑定" },
 { "Kind: %s\nPointer: %p\nDimension: %u | Flags: 0x%X\nMips: %u | Arrays: %u | Samples: %u\nUpdates: %llu", "类型：%s\n指针：%p\n维度：%u | 标志：0x%X\nMips：%u | 数组：%u | 采样：%u\n更新：%llu" },
 { "L and M: a more precise filter for the previous frames, about 0.4 ms slower\nat 1080p Quality on an RX 9070 XT. Off: the earlier, faster filter.\nRebuilds OpenSR as the preset does.", "L 和 M：对之前的帧使用更精确的过滤，在 RX 9070 XT 上 1080p Quality\n约慢 0.4 ms。关闭：使用之前更快的过滤。\n与切换预设一样会重建 OpenSR。" },
-{ "L and M: simpler maths inside the network, about 0.25 ms faster. The picture\nstays close to the default one. Rebuilds OpenSR as the preset does.", "L 和 M：网络内部使用更简单的计算，约快 0.25 ms。画面\n与默认的接近。与切换预设一样会重建 OpenSR。" },
+{ "L and M: simpler maths inside the network, about 0.25 ms faster with the same\nlook. Off: the standard maths. Rebuilds OpenSR as the preset does.", "L 和 M：网络内部使用更简单的计算，约快 0.25 ms，画面相同。\n关闭：使用标准计算。与切换预设一样会重建 OpenSR。" },
 { "Label size", "标签大小" },
 { "Label the sides", "标注两侧" },
 { "Language", "语言" },

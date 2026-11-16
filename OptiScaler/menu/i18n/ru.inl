@@ -863,7 +863,7 @@
 { "Keybinds", "Клавиши" },
 { "Kind: %s\nPointer: %p\nDimension: %u | Flags: 0x%X\nMips: %u | Arrays: %u | Samples: %u\nUpdates: %llu", "Тип: %s\nУказатель: %p\nИзмерение: %u | Флаги: 0x%X\nMips: %u | Arrays: %u | Samples: %u\nОбновлений: %llu" },
 { "L and M: a more precise filter for the previous frames, about 0.4 ms slower\nat 1080p Quality on an RX 9070 XT. Off: the earlier, faster filter.\nRebuilds OpenSR as the preset does.", "L и M: более точный фильтр для предыдущих кадров, примерно на 0,4 мс медленнее\nв 1080p Quality на RX 9070 XT. Выкл.: прежний, более быстрый фильтр.\nПересоздаёт OpenSR, как смена пресета." },
-{ "L and M: simpler maths inside the network, about 0.25 ms faster. The picture\nstays close to the default one. Rebuilds OpenSR as the preset does.", "L и M: упрощённые вычисления внутри сети, примерно на 0,25 ms быстрее. Изображение\nостаётся близким к стандартному. Пересоздаёт OpenSR, как смена пресета." },
+{ "L and M: simpler maths inside the network, about 0.25 ms faster with the same\nlook. Off: the standard maths. Rebuilds OpenSR as the preset does.", "L и M: упрощённые вычисления внутри сети, примерно на 0,25 мс быстрее при том же\nизображении. Выкл.: стандартные вычисления. Пересоздаёт OpenSR, как смена пресета." },
 { "Label size", "Размер подписи" },
 { "Label the sides", "Подписать стороны" },
 { "Language", "Язык" },

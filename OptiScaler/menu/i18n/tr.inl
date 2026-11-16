@@ -863,7 +863,7 @@
 { "Keybinds", "Tuş atamaları" },
 { "Kind: %s\nPointer: %p\nDimension: %u | Flags: 0x%X\nMips: %u | Arrays: %u | Samples: %u\nUpdates: %llu", "Tür: %s\nİşaretçi: %p\nBoyut: %u | Bayraklar: 0x%X\nMip: %u | Dizi: %u | Örnek: %u\nGüncelleme: %llu" },
 { "L and M: a more precise filter for the previous frames, about 0.4 ms slower\nat 1080p Quality on an RX 9070 XT. Off: the earlier, faster filter.\nRebuilds OpenSR as the preset does.", "L ve M: önceki kareler için daha hassas bir filtre, RX 9070 XT'de 1080p Quality'de\nyaklaşık 0,4 ms daha yavaş. Kapalı: önceki, daha hızlı filtre.\nÖn ayar gibi OpenSR'yi yeniden oluşturur." },
-{ "L and M: simpler maths inside the network, about 0.25 ms faster. The picture\nstays close to the default one. Rebuilds OpenSR as the preset does.", "L ve M: ağ içinde daha basit hesaplar, yaklaşık 0,25 ms daha hızlı. Görüntü\nvarsayılana yakın kalır. Ön ayar gibi OpenSR'yi yeniden oluşturur." },
+{ "L and M: simpler maths inside the network, about 0.25 ms faster with the same\nlook. Off: the standard maths. Rebuilds OpenSR as the preset does.", "L ve M: ağ içinde daha basit hesaplar, aynı görüntüyle yaklaşık 0,25 ms daha\nhızlı. Kapalı: standart hesaplar. Ön ayar gibi OpenSR'yi yeniden oluşturur." },
 { "Label size", "Etiket boyutu" },
 { "Label the sides", "Yanları etiketle" },
 { "Language", "Dil" },

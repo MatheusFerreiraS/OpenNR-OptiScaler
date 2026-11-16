@@ -863,7 +863,7 @@
 { "Keybinds", "Atajos" },
 { "Kind: %s\nPointer: %p\nDimension: %u | Flags: 0x%X\nMips: %u | Arrays: %u | Samples: %u\nUpdates: %llu", "Tipo: %s\nPuntero: %p\nDimensión: %u | Flags: 0x%X\nMips: %u | Arrays: %u | Muestras: %u\nActualizaciones: %llu" },
 { "L and M: a more precise filter for the previous frames, about 0.4 ms slower\nat 1080p Quality on an RX 9070 XT. Off: the earlier, faster filter.\nRebuilds OpenSR as the preset does.", "L y M: un filtro más preciso para los fotogramas anteriores, unos 0,4 ms más lento\nen 1080p Quality en una RX 9070 XT. Desactivado: el filtro anterior, más rápido.\nRecrea OpenSR como el preset." },
-{ "L and M: simpler maths inside the network, about 0.25 ms faster. The picture\nstays close to the default one. Rebuilds OpenSR as the preset does.", "L y M: cálculos más simples dentro de la red, alrededor de un 0,25 ms más rápido. La imagen\nqueda cerca de la predeterminada. Recrea OpenSR como el preset." },
+{ "L and M: simpler maths inside the network, about 0.25 ms faster with the same\nlook. Off: the standard maths. Rebuilds OpenSR as the preset does.", "L y M: cálculos más simples dentro de la red, unos 0,25 ms más rápido con la misma\nimagen. Desactivado: los cálculos estándar. Recrea OpenSR como el preset." },
 { "Label size", "Tamaño de etiqueta" },
 { "Label the sides", "Etiquetar los lados" },
 { "Language", "Idioma" },

@@ -863,7 +863,7 @@
 { "Keybinds", "Prečaci" },
 { "Kind: %s\nPointer: %p\nDimension: %u | Flags: 0x%X\nMips: %u | Arrays: %u | Samples: %u\nUpdates: %llu", "Vrsta: %s\nPokazivač: %p\nDimenzija: %u | Zastavice: 0x%X\nMipovi: %u | Nizovi: %u | Uzorci: %u\nAžuriranja: %llu" },
 { "L and M: a more precise filter for the previous frames, about 0.4 ms slower\nat 1080p Quality on an RX 9070 XT. Off: the earlier, faster filter.\nRebuilds OpenSR as the preset does.", "L i M: precizniji filtar za prethodne sličice, oko 0,4 ms sporiji\nna 1080p Quality na RX 9070 XT. Isključeno: raniji, brži filtar.\nPonovno stvara OpenSR kao promjena preseta." },
-{ "L and M: simpler maths inside the network, about 0.25 ms faster. The picture\nstays close to the default one. Rebuilds OpenSR as the preset does.", "L i M: jednostavniji izračuni unutar mreže, oko 0,25 ms brže. Slika\nostaje blizu zadane. Ponovno stvara OpenSR kao promjena preseta." },
+{ "L and M: simpler maths inside the network, about 0.25 ms faster with the same\nlook. Off: the standard maths. Rebuilds OpenSR as the preset does.", "L i M: jednostavniji izračuni unutar mreže, oko 0,25 ms brže uz istu\nsliku. Isključeno: standardni izračuni. Ponovno stvara OpenSR kao promjena preseta." },
 { "Label size", "Veličina oznake" },
 { "Label the sides", "Označi strane" },
 { "Language", "Jezik" },

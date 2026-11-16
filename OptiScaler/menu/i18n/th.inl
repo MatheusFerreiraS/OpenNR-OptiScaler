@@ -863,7 +863,7 @@
 { "Keybinds", "ปุ่มลัด" },
 { "Kind: %s\nPointer: %p\nDimension: %u | Flags: 0x%X\nMips: %u | Arrays: %u | Samples: %u\nUpdates: %llu", "ชนิด: %s\nPointer: %p\nมิติ: %u | Flags: 0x%X\nMips: %u | Arrays: %u | Samples: %u\nอัปเดต: %llu" },
 { "L and M: a more precise filter for the previous frames, about 0.4 ms slower\nat 1080p Quality on an RX 9070 XT. Off: the earlier, faster filter.\nRebuilds OpenSR as the preset does.", "L และ M: ตัวกรองที่แม่นยำขึ้นสำหรับเฟรมก่อนหน้า ช้าลงประมาณ 0.4 ms\nที่ 1080p Quality บน RX 9070 XT ปิด: ตัวกรองเดิมที่เร็วกว่า\nสร้าง OpenSR ใหม่เหมือนการเปลี่ยนพรีเซ็ต" },
-{ "L and M: simpler maths inside the network, about 0.25 ms faster. The picture\nstays close to the default one. Rebuilds OpenSR as the preset does.", "L และ M: การคำนวณในเครือข่ายง่ายขึ้น เร็วขึ้นประมาณ 0.25 ms ภาพ\nยังใกล้เคียงค่าเริ่มต้น สร้าง OpenSR ใหม่เหมือนการเปลี่ยนพรีเซ็ต" },
+{ "L and M: simpler maths inside the network, about 0.25 ms faster with the same\nlook. Off: the standard maths. Rebuilds OpenSR as the preset does.", "L และ M: การคำนวณในเครือข่ายง่ายขึ้น เร็วขึ้นประมาณ 0.25 ms ด้วยภาพเดิม\nปิด: การคำนวณมาตรฐาน สร้าง OpenSR ใหม่เหมือนการเปลี่ยนพรีเซ็ต" },
 { "Label size", "ขนาดป้าย" },
 { "Label the sides", "ติดป้ายแต่ละฝั่ง" },
 { "Language", "ภาษา" },

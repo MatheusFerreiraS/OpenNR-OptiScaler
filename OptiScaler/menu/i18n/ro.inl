@@ -863,7 +863,7 @@
 { "Keybinds", "Taste rapide" },
 { "Kind: %s\nPointer: %p\nDimension: %u | Flags: 0x%X\nMips: %u | Arrays: %u | Samples: %u\nUpdates: %llu", "Tip: %s\nPointer: %p\nDimensiune: %u | Flags: 0x%X\nMips: %u | Arrays: %u | Samples: %u\nActualizări: %llu" },
 { "L and M: a more precise filter for the previous frames, about 0.4 ms slower\nat 1080p Quality on an RX 9070 XT. Off: the earlier, faster filter.\nRebuilds OpenSR as the preset does.", "L și M: un filtru mai precis pentru cadrele anterioare, cu aproximativ 0,4 ms mai lent\nla 1080p Quality pe un RX 9070 XT. Oprit: filtrul anterior, mai rapid.\nRecreează OpenSR ca la schimbarea presetului." },
-{ "L and M: simpler maths inside the network, about 0.25 ms faster. The picture\nstays close to the default one. Rebuilds OpenSR as the preset does.", "L și M: calcule mai simple în rețea, cu aproximativ 0,25 ms mai rapid. Imaginea\nrămâne apropiată de cea implicită. Recreează OpenSR ca la schimbarea presetului." },
+{ "L and M: simpler maths inside the network, about 0.25 ms faster with the same\nlook. Off: the standard maths. Rebuilds OpenSR as the preset does.", "L și M: calcule mai simple în rețea, cu aproximativ 0,25 ms mai rapid, cu aceeași\nimagine. Oprit: calculele standard. Recreează OpenSR ca la schimbarea presetului." },
 { "Label size", "Mărime etichetă" },
 { "Label the sides", "Etichetează părțile" },
 { "Language", "Limbă" },

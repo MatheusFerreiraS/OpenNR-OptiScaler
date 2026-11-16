@@ -3701,8 +3701,8 @@ void MenuCommon::RenderActiveUpscalerSettings(RenderMenuContext& ctx)
                         state.newBackend = Upscaler::OpenSr;
                         state.changeBackend[currentFeature->Handle()->Id] = true;
                     }
-                    ShowTooltip("L and M: simpler maths inside the network, about 0.25 ms faster. The picture\n"
-                                "stays close to the default one. Rebuilds OpenSR as the preset does.");
+                    ShowTooltip("L and M: simpler maths inside the network, about 0.25 ms faster with the same\n"
+                                "look. Off: the standard maths. Rebuilds OpenSR as the preset does.");
                 }
             }
 

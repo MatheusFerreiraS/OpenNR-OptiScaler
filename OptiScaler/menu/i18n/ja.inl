@@ -863,7 +863,7 @@
 { "Keybinds", "キー割り当て" },
 { "Kind: %s\nPointer: %p\nDimension: %u | Flags: 0x%X\nMips: %u | Arrays: %u | Samples: %u\nUpdates: %llu", "種類: %s\nポインター: %p\nDimension: %u | Flags: 0x%X\nMips: %u | Arrays: %u | Samples: %u\n更新: %llu" },
 { "L and M: a more precise filter for the previous frames, about 0.4 ms slower\nat 1080p Quality on an RX 9070 XT. Off: the earlier, faster filter.\nRebuilds OpenSR as the preset does.", "L と M：前のフレームにより正確なフィルターを使います。RX 9070 XT の\n1080p Quality で約 0.4 ms 遅くなります。オフ：以前の高速なフィルター。\nプリセットと同様に OpenSR を作り直します。" },
-{ "L and M: simpler maths inside the network, about 0.25 ms faster. The picture\nstays close to the default one. Rebuilds OpenSR as the preset does.", "L と M：ネットワーク内の計算を簡略化し、約 0.25 ms 高速になります。画像は\n標準に近いままです。プリセットと同様に OpenSR を作り直します。" },
+{ "L and M: simpler maths inside the network, about 0.25 ms faster with the same\nlook. Off: the standard maths. Rebuilds OpenSR as the preset does.", "L と M：ネットワーク内の計算を簡略化し、同じ画像のまま約 0.25 ms 高速になります。\nオフ：標準の計算。プリセットと同様に OpenSR を作り直します。" },
 { "Label size", "ラベルのサイズ" },
 { "Label the sides", "左右にラベルを表示" },
 { "Language", "言語" },

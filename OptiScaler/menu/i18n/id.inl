@@ -863,7 +863,7 @@
 { "Keybinds", "Tombol pintas" },
 { "Kind: %s\nPointer: %p\nDimension: %u | Flags: 0x%X\nMips: %u | Arrays: %u | Samples: %u\nUpdates: %llu", "Jenis: %s\nPointer: %p\nDimensi: %u | Flags: 0x%X\nMips: %u | Arrays: %u | Samples: %u\nUpdate: %llu" },
 { "L and M: a more precise filter for the previous frames, about 0.4 ms slower\nat 1080p Quality on an RX 9070 XT. Off: the earlier, faster filter.\nRebuilds OpenSR as the preset does.", "L dan M: filter yang lebih presisi untuk frame sebelumnya, sekitar 0,4 ms lebih lambat\npada 1080p Quality di RX 9070 XT. Mati: filter sebelumnya, lebih cepat.\nMembuat ulang OpenSR seperti saat ganti preset." },
-{ "L and M: simpler maths inside the network, about 0.25 ms faster. The picture\nstays close to the default one. Rebuilds OpenSR as the preset does.", "L dan M: perhitungan lebih sederhana di dalam jaringan, sekitar 0,25 ms lebih cepat. Gambar\ntetap dekat dengan bawaan. Membuat ulang OpenSR seperti saat ganti preset." },
+{ "L and M: simpler maths inside the network, about 0.25 ms faster with the same\nlook. Off: the standard maths. Rebuilds OpenSR as the preset does.", "L dan M: perhitungan lebih sederhana di dalam jaringan, sekitar 0,25 ms lebih cepat dengan\ngambar yang sama. Mati: perhitungan standar. Membuat ulang OpenSR seperti saat ganti preset." },
 { "Label size", "Ukuran label" },
 { "Label the sides", "Beri label tiap sisi" },
 { "Language", "Bahasa" },

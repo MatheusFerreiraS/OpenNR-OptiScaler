@@ -863,7 +863,7 @@
 { "Keybinds", "Klavišai" },
 { "Kind: %s\nPointer: %p\nDimension: %u | Flags: 0x%X\nMips: %u | Arrays: %u | Samples: %u\nUpdates: %llu", "Tipas: %s\nPointer: %p\nDimensija: %u | Flags: 0x%X\nMips: %u | Arrays: %u | Samples: %u\nAtnaujinimai: %llu" },
 { "L and M: a more precise filter for the previous frames, about 0.4 ms slower\nat 1080p Quality on an RX 9070 XT. Off: the earlier, faster filter.\nRebuilds OpenSR as the preset does.", "L ir M: tikslesnis ankstesnių kadrų filtras, apie 0,4 ms lėtesnis\n1080p Quality su RX 9070 XT. Išjungta: ankstesnis, greitesnis filtras.\nIš naujo sukuria OpenSR, kaip ir keičiant presetą." },
-{ "L and M: simpler maths inside the network, about 0.25 ms faster. The picture\nstays close to the default one. Rebuilds OpenSR as the preset does.", "L ir M: paprastesni skaičiavimai tinkle, apie 0,25 ms greičiau. Vaizdas\nlieka artimas numatytajam. Iš naujo sukuria OpenSR, kaip ir keičiant presetą." },
+{ "L and M: simpler maths inside the network, about 0.25 ms faster with the same\nlook. Off: the standard maths. Rebuilds OpenSR as the preset does.", "L ir M: paprastesni skaičiavimai tinkle, apie 0,25 ms greičiau su tuo pačiu\nvaizdu. Išjungta: standartiniai skaičiavimai. Iš naujo sukuria OpenSR, kaip ir keičiant presetą." },
 { "Label size", "Etiketės dydis" },
 { "Label the sides", "Pažymėti puses" },
 { "Language", "Kalba" },

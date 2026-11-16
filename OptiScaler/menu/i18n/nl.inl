@@ -863,7 +863,7 @@
 { "Keybinds", "Sneltoetsen" },
 { "Kind: %s\nPointer: %p\nDimension: %u | Flags: 0x%X\nMips: %u | Arrays: %u | Samples: %u\nUpdates: %llu", "Soort: %s\nPointer: %p\nDimensie: %u | Flags: 0x%X\nMips: %u | Arrays: %u | Samples: %u\nUpdates: %llu" },
 { "L and M: a more precise filter for the previous frames, about 0.4 ms slower\nat 1080p Quality on an RX 9070 XT. Off: the earlier, faster filter.\nRebuilds OpenSR as the preset does.", "L en M: een preciezer filter voor de vorige frames, ongeveer 0,4 ms trager\nop 1080p Quality met een RX 9070 XT. Uit: het eerdere, snellere filter.\nBouwt OpenSR opnieuw op, zoals de preset." },
-{ "L and M: simpler maths inside the network, about 0.25 ms faster. The picture\nstays close to the default one. Rebuilds OpenSR as the preset does.", "L en M: eenvoudigere berekeningen in het netwerk, ongeveer 0,25 ms sneller. Het beeld\nblijft dicht bij het standaardbeeld. Bouwt OpenSR opnieuw op, zoals de preset." },
+{ "L and M: simpler maths inside the network, about 0.25 ms faster with the same\nlook. Off: the standard maths. Rebuilds OpenSR as the preset does.", "L en M: eenvoudigere berekeningen in het netwerk, ongeveer 0,25 ms sneller met hetzelfde\nbeeld. Uit: de standaardberekeningen. Bouwt OpenSR opnieuw op, zoals de preset." },
 { "Label size", "Labelgrootte" },
 { "Label the sides", "Kanten labelen" },
 { "Language", "Taal" },

@@ -863,7 +863,7 @@
 { "Keybinds", "Phím tắt" },
 { "Kind: %s\nPointer: %p\nDimension: %u | Flags: 0x%X\nMips: %u | Arrays: %u | Samples: %u\nUpdates: %llu", "Loại: %s\nPointer: %p\nChiều: %u | Flags: 0x%X\nMips: %u | Arrays: %u | Samples: %u\nCập nhật: %llu" },
 { "L and M: a more precise filter for the previous frames, about 0.4 ms slower\nat 1080p Quality on an RX 9070 XT. Off: the earlier, faster filter.\nRebuilds OpenSR as the preset does.", "L và M: bộ lọc chính xác hơn cho các khung hình trước, chậm hơn khoảng 0,4 ms\nở 1080p Quality trên RX 9070 XT. Tắt: bộ lọc cũ, nhanh hơn.\nTạo lại OpenSR giống như khi đổi preset." },
-{ "L and M: simpler maths inside the network, about 0.25 ms faster. The picture\nstays close to the default one. Rebuilds OpenSR as the preset does.", "L và M: phép tính đơn giản hơn bên trong mạng, nhanh hơn khoảng 0,25 ms. Hình ảnh\nvẫn gần với mặc định. Tạo lại OpenSR giống như khi đổi preset." },
+{ "L and M: simpler maths inside the network, about 0.25 ms faster with the same\nlook. Off: the standard maths. Rebuilds OpenSR as the preset does.", "L và M: phép tính đơn giản hơn bên trong mạng, nhanh hơn khoảng 0,25 ms với cùng\nhình ảnh. Tắt: phép tính tiêu chuẩn. Tạo lại OpenSR giống như khi đổi preset." },
 { "Label size", "Cỡ nhãn" },
 { "Label the sides", "Gắn nhãn hai bên" },
 { "Language", "Ngôn ngữ" },

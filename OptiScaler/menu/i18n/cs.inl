@@ -863,7 +863,7 @@
 { "Keybinds", "Zkratky" },
 { "Kind: %s\nPointer: %p\nDimension: %u | Flags: 0x%X\nMips: %u | Arrays: %u | Samples: %u\nUpdates: %llu", "Druh: %s\nPointer: %p\nRozměr: %u | Flagy: 0x%X\nMipy: %u | Pole: %u | Vzorky: %u\nAktualizací: %llu" },
 { "L and M: a more precise filter for the previous frames, about 0.4 ms slower\nat 1080p Quality on an RX 9070 XT. Off: the earlier, faster filter.\nRebuilds OpenSR as the preset does.", "L a M: přesnější filtr pro předchozí snímky, asi o 0,4 ms pomalejší\nv 1080p Quality na RX 9070 XT. Vypnuto: dřívější, rychlejší filtr.\nVytvoří OpenSR znovu jako změna presetu." },
-{ "L and M: simpler maths inside the network, about 0.25 ms faster. The picture\nstays close to the default one. Rebuilds OpenSR as the preset does.", "L a M: jednodušší výpočty uvnitř sítě, asi o 0,25 ms rychlejší. Obraz\nzůstává blízko výchozímu. Vytvoří OpenSR znovu jako změna presetu." },
+{ "L and M: simpler maths inside the network, about 0.25 ms faster with the same\nlook. Off: the standard maths. Rebuilds OpenSR as the preset does.", "L a M: jednodušší výpočty uvnitř sítě, asi o 0,25 ms rychlejší se stejným\nobrazem. Vypnuto: standardní výpočty. Vytvoří OpenSR znovu jako změna presetu." },
 { "Label size", "Velikost popisků" },
 { "Label the sides", "Popsat strany" },
 { "Language", "Jazyk" },

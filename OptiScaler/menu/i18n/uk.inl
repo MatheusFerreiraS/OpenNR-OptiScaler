@@ -863,7 +863,7 @@
 { "Keybinds", "Клавіші" },
 { "Kind: %s\nPointer: %p\nDimension: %u | Flags: 0x%X\nMips: %u | Arrays: %u | Samples: %u\nUpdates: %llu", "Тип: %s\nВказівник: %p\nРозмірність: %u | Прапорці: 0x%X\nMip-рівні: %u | Масиви: %u | Семпли: %u\nОновлення: %llu" },
 { "L and M: a more precise filter for the previous frames, about 0.4 ms slower\nat 1080p Quality on an RX 9070 XT. Off: the earlier, faster filter.\nRebuilds OpenSR as the preset does.", "L і M: точніший фільтр для попередніх кадрів, приблизно на 0,4 мс повільніший\nу 1080p Quality на RX 9070 XT. Вимк.: попередній, швидший фільтр.\nПерестворює OpenSR, як зміна пресету." },
-{ "L and M: simpler maths inside the network, about 0.25 ms faster. The picture\nstays close to the default one. Rebuilds OpenSR as the preset does.", "L і M: простіші обчислення всередині мережі, приблизно на 0,25 ms швидше. Зображення\nлишається близьким до стандартного. Перестворює OpenSR, як зміна пресету." },
+{ "L and M: simpler maths inside the network, about 0.25 ms faster with the same\nlook. Off: the standard maths. Rebuilds OpenSR as the preset does.", "L і M: простіші обчислення всередині мережі, приблизно на 0,25 мс швидше з тим самим\nзображенням. Вимк.: стандартні обчислення. Перестворює OpenSR, як зміна пресету." },
 { "Label size", "Розмір підпису" },
 { "Label the sides", "Підписати сторони" },
 { "Language", "Мова" },

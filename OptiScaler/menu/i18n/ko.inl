@@ -863,7 +863,7 @@
 { "Keybinds", "단축키" },
 { "Kind: %s\nPointer: %p\nDimension: %u | Flags: 0x%X\nMips: %u | Arrays: %u | Samples: %u\nUpdates: %llu", "종류: %s\n포인터: %p\n차원: %u | 플래그: 0x%X\n밉: %u | 배열: %u | 샘플: %u\n업데이트: %llu" },
 { "L and M: a more precise filter for the previous frames, about 0.4 ms slower\nat 1080p Quality on an RX 9070 XT. Off: the earlier, faster filter.\nRebuilds OpenSR as the preset does.", "L과 M: 이전 프레임에 더 정밀한 필터를 사용합니다. RX 9070 XT의\n1080p Quality에서 약 0.4 ms 느립니다. 끄기: 이전의 더 빠른 필터.\n프리셋처럼 OpenSR을 다시 만듭니다." },
-{ "L and M: simpler maths inside the network, about 0.25 ms faster. The picture\nstays close to the default one. Rebuilds OpenSR as the preset does.", "L과 M: 네트워크 내부 계산을 단순화해 약 0.25 ms 빠릅니다. 이미지는\n기본값에 가깝게 유지됩니다. 프리셋처럼 OpenSR을 다시 만듭니다." },
+{ "L and M: simpler maths inside the network, about 0.25 ms faster with the same\nlook. Off: the standard maths. Rebuilds OpenSR as the preset does.", "L과 M: 네트워크 내부 계산을 단순화해 같은 이미지로 약 0.25 ms 빠릅니다.\n끄기: 표준 계산. 프리셋처럼 OpenSR을 다시 만듭니다." },
 { "Label size", "라벨 크기" },
 { "Label the sides", "양쪽에 라벨 표시" },
 { "Language", "언어" },
