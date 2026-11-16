@@ -33,8 +33,118 @@ struct Stack
     DWORD64 pc[MaxFrames] {};
 };
 
-// No allocation and no lock of ours between SuspendThread and ResumeThread (the thread may hold the heap's)
-int Walk(CONTEXT* ctx, DWORD64* pcs, int max)
+constexpr size_t StackCopyMax = 256 * 1024;
+constexpr size_t StackCopySlack = 64 * 1024; // zeros past the copy, room for the reads of the topmost frames
+
+bool InImage(DWORD64 address)
+{
+    MEMORY_BASIC_INFORMATION mbi {};
+    return VirtualQuery(reinterpret_cast<void*>(address), &mbi, sizeof(mbi)) == sizeof(mbi) && mbi.State == MEM_COMMIT &&
+           mbi.Type == MEM_IMAGE;
+}
+
+struct Reach
+{
+    DWORD64 bytes = 8; // above the frame base: saved registers, the frame itself and its return address
+    int frameReg = 0;  // CONTEXT register number, 0: none
+    DWORD64 frameOffset = 0;
+};
+
+// What RtlVirtualUnwind will read for this function, from its unwind codes (chained ones too); false for anything
+// not followed here, and the walk stops there
+bool UnwindReach(DWORD64 base, const RUNTIME_FUNCTION* fe, Reach& r)
+{
+    DWORD64 frame = 0, saves = 0;
+
+    for (int chain = 0; chain < 8; ++chain)
+    {
+        auto* info = reinterpret_cast<const BYTE*>(base + fe->UnwindData);
+
+        if (!InImage(reinterpret_cast<DWORD64>(info)))
+            return false;
+
+        const BYTE version = info[0] & 7, flags = info[0] >> 3, count = info[2];
+
+        if (version < 1 || version > 2)
+            return false;
+
+        if (info[3] & 0x0F)
+        {
+            r.frameReg = info[3] & 0x0F;
+            r.frameOffset = (info[3] >> 4) * 16ull;
+        }
+
+        auto* codes = reinterpret_cast<const USHORT*>(info + 4);
+
+        for (int i = 0; i < count; ++i)
+        {
+            const int op = (codes[i] >> 8) & 0x0F, opInfo = codes[i] >> 12;
+            auto slot = [&](int k) { return i + k < count ? (DWORD64) codes[i + k] : 0; };
+
+            switch (op)
+            {
+            case 0: // UWOP_PUSH_NONVOL
+                frame += 8;
+                break;
+            case 1: // UWOP_ALLOC_LARGE
+                frame += opInfo == 0 ? slot(1) * 8 : (slot(1) | (slot(2) << 16));
+                i += opInfo == 0 ? 1 : 2;
+                break;
+            case 2: // UWOP_ALLOC_SMALL
+                frame += opInfo * 8ull + 8;
+                break;
+            case 3: // UWOP_SET_FPREG
+                break;
+            case 4: // UWOP_SAVE_NONVOL
+                saves = (std::max)(saves, slot(1) * 8 + 8);
+                i += 1;
+                break;
+            case 5: // UWOP_SAVE_NONVOL_FAR
+                saves = (std::max)(saves, (slot(1) | (slot(2) << 16)) + 8);
+                i += 2;
+                break;
+            case 6: // version 2: UWOP_EPILOG
+                if (version != 2)
+                    return false;
+                break;
+            case 8: // UWOP_SAVE_XMM128
+                saves = (std::max)(saves, slot(1) * 16 + 16);
+                i += 1;
+                break;
+            case 9: // UWOP_SAVE_XMM128_FAR
+                saves = (std::max)(saves, (slot(1) | (slot(2) << 16)) + 16);
+                i += 2;
+                break;
+            case 10: // UWOP_PUSH_MACHFRAME
+                frame += 48;
+                break;
+            default:
+                return false;
+            }
+        }
+
+        if (!(flags & UNW_FLAG_CHAININFO))
+        {
+            r.bytes = (std::max)(frame + 8, saves) + 8;
+            return true;
+        }
+
+        fe = reinterpret_cast<const RUNTIME_FUNCTION*>(&codes[(count + 1) & ~1]);
+    }
+
+    return false;
+}
+
+DWORD64 Register(const CONTEXT* ctx, int n)
+{
+    const DWORD64* regs = &ctx->Rax; // Rax, Rcx, Rdx, Rbx, Rsp, Rbp, Rsi, Rdi, R8-R15: the unwind codes' order
+    return regs[n];
+}
+
+// Runs on the copy of a stack, after the thread was resumed. Every read RtlVirtualUnwind makes is checked first to land
+// in that copy or in image code: a fault is not ours to catch here, a game's vectored handler sees it before the
+// __except (Cyberpunk's crash reporter ended the game on one, a frame register that was not a frame pointer)
+int Walk(CONTEXT* ctx, DWORD64* pcs, int max, DWORD64 lo, DWORD64 hi, DWORD64 readable)
 {
     int n = 0;
 
@@ -43,20 +153,42 @@ int Walk(CONTEXT* ctx, DWORD64* pcs, int max)
         while (n < max && ctx->Rip != 0)
         {
             pcs[n++] = ctx->Rip;
+
+            const DWORD64 rsp = ctx->Rsp;
+
+            if (rsp < lo || rsp + 8 > hi || !InImage(ctx->Rip))
+                break;
+
             DWORD64 base = 0;
             auto* fe = RtlLookupFunctionEntry(ctx->Rip, &base, nullptr);
 
             if (fe == nullptr)
             {
-                ctx->Rip = *reinterpret_cast<DWORD64*>(ctx->Rsp);
+                ctx->Rip = *reinterpret_cast<DWORD64*>(rsp);
                 ctx->Rsp += 8;
+                continue;
             }
-            else
+
+            Reach r;
+
+            if (!InImage(reinterpret_cast<DWORD64>(fe)) || !UnwindReach(base, fe, r) || rsp + r.bytes > readable)
+                break;
+
+            if (r.frameReg != 0)
             {
-                PVOID handlerData = nullptr;
-                DWORD64 establisher = 0;
-                RtlVirtualUnwind(UNW_FLAG_NHANDLER, base, ctx->Rip, fe, ctx, &handlerData, &establisher, nullptr);
+                const DWORD64 fp = Register(ctx, r.frameReg);
+
+                if (fp < lo + r.frameOffset || fp >= hi || fp + r.bytes > readable)
+                    break;
             }
+
+            PVOID handlerData = nullptr;
+            DWORD64 establisher = 0;
+            RtlVirtualUnwind(UNW_FLAG_NHANDLER, base, ctx->Rip, const_cast<PRUNTIME_FUNCTION>(fe), ctx, &handlerData,
+                             &establisher, nullptr);
+
+            if (ctx->Rsp <= rsp)
+                break;
         }
     }
     __except (EXCEPTION_EXECUTE_HANDLER)
@@ -65,8 +197,6 @@ int Walk(CONTEXT* ctx, DWORD64* pcs, int max)
 
     return n;
 }
-
-constexpr size_t StackCopyMax = 256 * 1024;
 
 size_t CopyStack(const BYTE* from, BYTE* to, size_t size)
 {
@@ -87,7 +217,8 @@ size_t CopyStack(const BYTE* from, BYTE* to, size_t size)
 // captures of a thread loading DLLs, before)
 void Capture(DWORD tid, Stack& out)
 {
-    static BYTE* copy = static_cast<BYTE*>(VirtualAlloc(nullptr, StackCopyMax, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
+    static BYTE* copy = static_cast<BYTE*>(
+        VirtualAlloc(nullptr, StackCopyMax + StackCopySlack, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
     static std::mutex copyMutex; // the watch thread and the pacer's snapshots
     std::scoped_lock lock(copyMutex);
     out.tid = tid;
@@ -125,6 +256,9 @@ void Capture(DWORD tid, Stack& out)
     if (size < 8)
         return;
 
+    // what an earlier thread left past this one's stack would read as frames
+    memset(copy + size, 0, StackCopyMax + StackCopySlack - size);
+
     // pointers into the original stack (frame pointers, saved stack pointers) point into the copy
     const DWORD64 lo = ctx.Rsp, hi = ctx.Rsp + size, delta = reinterpret_cast<DWORD64>(copy) - lo;
     auto move = [&](DWORD64& v)
@@ -140,7 +274,8 @@ void Capture(DWORD tid, Stack& out)
     for (size_t o = 0; o + 8 <= size; o += 8)
         move(*reinterpret_cast<DWORD64*>(copy + o));
 
-    out.count = Walk(&ctx, out.pc, MaxFrames);
+    const DWORD64 start = reinterpret_cast<DWORD64>(copy);
+    out.count = Walk(&ctx, out.pc, MaxFrames, start, start + size, start + StackCopyMax + StackCopySlack);
 }
 
 std::string ExportNear(HMODULE module, DWORD64 offset)
