@@ -3694,6 +3694,15 @@ void MenuCommon::RenderActiveUpscalerSettings(RenderMenuContext& ctx)
                     ShowTooltip("L and M: a more precise filter for the previous frames, about 0.4 ms slower\n"
                                 "at 1080p Quality on an RX 9070 XT. Off: the earlier, faster filter.\n"
                                 "Rebuilds OpenSR as the preset does.");
+
+                    if (bool fast = config->OpenSrFast.value_or_default(); ImGui::Checkbox("Fast mode", &fast))
+                    {
+                        config->OpenSrFast = fast;
+                        state.newBackend = Upscaler::OpenSr;
+                        state.changeBackend[currentFeature->Handle()->Id] = true;
+                    }
+                    ShowTooltip("L and M: simpler maths inside the network, about 0.25 ms faster. The picture\n"
+                                "stays close to the default one. Rebuilds OpenSR as the preset does.");
                 }
             }
 
