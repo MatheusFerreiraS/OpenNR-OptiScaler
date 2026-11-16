@@ -174,6 +174,7 @@ bool Config::Reload(std::filesystem::path iniPath)
             OpenFGAntiLagAt4X.set_from_config(readBool("FrameGen", "OpenFGAntiLagAt4X"));
             OpenFGFrameBrake.set_from_config(readInt("FrameGen", "OpenFGFrameBrake"));
             OpenFGAllowTearing.set_from_config(readBool("FrameGen", "OpenFGAllowTearing"));
+            OpenFGEvenSpacing.set_from_config(readBool("FrameGen", "OpenFGEvenSpacing"));
             OpenFGSharpWarp.set_from_config(readBool("FrameGen", "OpenFGSharpWarp"));
             OpenFGUiRecompose.set_from_config(readBool("FrameGen", "OpenFGUiRecompose"));
             OpenFGHdrPQ.set_from_config(readBool("FrameGen", "OpenFGHdrPQ"));
@@ -1425,6 +1426,7 @@ bool Config::SaveIni()
         ini.SetValue("FrameGen", "OpenFGAntiLagAt4X", GetBoolValue(Instance()->OpenFGAntiLagAt4X.value_for_config()).c_str());
         ini.SetValue("FrameGen", "OpenFGFrameBrake", GetIntValue(Instance()->OpenFGFrameBrake.value_for_config()).c_str());
         ini.SetValue("FrameGen", "OpenFGAllowTearing", GetBoolValue(Instance()->OpenFGAllowTearing.value_for_config()).c_str());
+        ini.SetValue("FrameGen", "OpenFGEvenSpacing", GetBoolValue(Instance()->OpenFGEvenSpacing.value_for_config()).c_str());
         ini.SetValue("FrameGen", "OpenFGSharpWarp", GetBoolValue(Instance()->OpenFGSharpWarp.value_for_config()).c_str());
         ini.SetValue("FrameGen", "OpenFGUiRecompose", GetBoolValue(Instance()->OpenFGUiRecompose.value_for_config()).c_str());
         ini.SetValue("FrameGen", "OpenFGHdrPQ", GetBoolValue(Instance()->OpenFGHdrPQ.value_for_config()).c_str());

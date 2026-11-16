@@ -1424,6 +1424,9 @@ class Config
     CustomOptional<int> OpenFGFrameBrake { 0 };
     // Tearing on the pacer's presents (4X+): false = whole frames, the newest at each refresh above the refresh rate
     CustomOptional<bool> OpenFGAllowTearing { true };
+    // 4X+ pacer: a real frame's span shortened only for a backlog of the pacer's own, not for the GPU still generating
+    // (GPU-bound: even spacing instead of a saw, the real frame a bit later). Default false: as before
+    CustomOptional<bool> OpenFGEvenSpacing { false };
     // Sharper generated frames (preset C): where both moved real frames agree, their blend by t without the DLSS-FG
     // weights that mix the unmoved frames back in (runtime candidate_blend 0.25; no extra cost); read when it is built
     CustomOptional<bool> OpenFGSharpWarp { true };

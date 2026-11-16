@@ -1303,6 +1303,12 @@ class Pacer final : public IDXGISwapChain4
             // the generation done on the GPU (CPU wait here: our queue never waits on the GPU): the token the
             // generation list writes at its end, else the game's queue point taken at Streamline's generated present
             const auto markStart = Clock::now();
+            // done on the GPU already at the pick-up: only then is a late pick-up a backlog of ours (else the GPU is)
+            const bool readyAtPickup =
+                job.token != 0 && _marksMapped != nullptr
+                    ? reinterpret_cast<volatile uint32_t*>(_marksMapped)[job.set] == job.token
+                    : _game.fence->GetCompletedValue() >= job.gensReady;
+            _jobGapMin = 1e9, _jobGapMax = 0.0, _jobGapFirst = -1.0;
             const bool gensDone = job.token != 0 && _marksMapped != nullptr
                                       ? WaitMark(job.set, job.token, "generated frames not done on the GPU")
                                       : WaitGame(job.gensReady, "game queue behind the generated frames");
@@ -1341,7 +1347,12 @@ class Pacer final : public IDXGISwapChain4
             // one shrinks by that much, down to half, so the lateness goes away within a frame or two with every
             // generated frame kept. Without it a late frame stayed late (the grid only had 2% of slack): with uneven
             // frame times the thread fell 2-3 frames behind and dropped (pacer_game with jitter).
-            const double behind = Ms(markStart - job.start);
+            // OpenFGEvenSpacing: a frame whose generation the GPU was still doing at the pick-up is not late on our
+            // side. GPU-bound the generated frames come ready about a real interval after the hand-over, while the
+            // thread is still on the previous frame: counted as lateness that squeezed every frame into about half
+            // an interval (5 steps of ~1.5 ms and one of ~9.5 ms at 6X/58, the saw on the frame time graph), a
+            // squeeze that feeds itself. The real frame shows that much later instead (5/6 of the squeeze at 6X).
+            const double behind = EvenSpacing() && !readyAtPickup ? 0.0 : Ms(markStart - job.start);
 
             if (behind > 0.5)
             {
@@ -1446,6 +1457,17 @@ class Pacer final : public IDXGISwapChain4
                                std::max(realTarget, Clock::now()));
                 ++_stats.shownReal;
 
+                // the spacing of this real frame's presents (the frame time graph): longest, shortest, the first
+                if (gens > 0 && _jobGapFirst >= 0.0 && _jobGapMax < 100.0)
+                {
+                    _stats.gapLongSum += _jobGapMax;
+                    _stats.gapShortSum += _jobGapMin;
+                    _stats.gapFirstSum += _jobGapFirst;
+                    _stats.gapFirstLongest += _jobGapFirst >= _jobGapMax ? 1u : 0u;
+                    _stats.readyFirst += readyAtPickup ? 1u : 0u;
+                    ++_stats.gapJobs;
+                }
+
                 // how long the real frame waited between Streamline handing it over and its present
                 if (realArrived.time_since_epoch().count() != 0)
                 {
@@ -1511,6 +1533,18 @@ class Pacer final : public IDXGISwapChain4
     }
 
     // ---- the game's frame against the GPU (frame timing report, frame brake) ---------------------------------
+
+    // [FrameGen] OpenFGEvenSpacing: only a backlog of the pacer's own shortens a real frame's span, not the GPU
+    // still generating at the pick-up (off: as before)
+    static bool EvenSpacing()
+    {
+#ifndef OPENFG_PACER_STANDALONE
+        return Config::Instance()->OpenFGEvenSpacing.value_or_default();
+#else
+        static const bool on = getenv("OPENFG_EVEN_SPACING") && atoi(getenv("OPENFG_EVEN_SPACING")) != 0;
+        return on;
+#endif
+    }
 
     static int BrakeMode()
     {
@@ -2206,6 +2240,13 @@ class Pacer final : public IDXGISwapChain4
 
         if (!protect)
         {
+            if (_lastShown.time_since_epoch().count() != 0)
+            {
+                const double gap = Ms(t - _lastShown);
+                _jobGapMin = std::min(_jobGapMin, gap), _jobGapMax = std::max(_jobGapMax, gap);
+                if (_jobGapFirst < 0.0)
+                    _jobGapFirst = gap;
+            }
             _lastShown = t, _declareUntil = t + std::chrono::seconds(2);
             s_lastOwnPresent = t.time_since_epoch().count();
         }
@@ -2555,7 +2596,10 @@ class Pacer final : public IDXGISwapChain4
                      "avg {:.1f}, generated wait {:.0f}, real hand-over wait {:.0f}, real copy wait {:.0f}, grid wait {:.0f}, "
                      "presenting {:.0f}; frames queued avg {:.2f} max {}; copy to the swapchain done on the GPU after the "
                      "Present call (the flip held by it) avg {:.2f} ms max {:.1f}, over 1 ms {}, flips' spacing off by {:.2f} ms (rms); "
-                     "spans shortened to catch up {:.0f} ms; pacer thread CPU {:.0f} ms/s; own presents occluded {}",
+                     "spans shortened to catch up {:.0f} ms; pacer thread CPU {:.0f} ms/s; own presents occluded {}; "
+                     "own presents' spacing per real frame: longest avg {:.2f} ms, shortest avg {:.2f}, before the first "
+                     "generated avg {:.2f} (the longest in {} of {}), generated already done at the pick-up {}, even "
+                     "spacing {}",
                      secs, _stats.presents / secs, _stats.real / secs, _stats.generated, _stats.shownReal,
                      _stats.lostReal, _stats.lateReal, _stats.through, _stats.catchUp,
                      _stats.lateCount ? _stats.lateSum / _stats.lateCount : 0.0, _stats.lateMax, _stats.presentMax,
@@ -2568,7 +2612,11 @@ class Pacer final : public IDXGISwapChain4
                      _stats.markMs, _stats.handMs, _stats.realCopyMs, _stats.gridMs, _stats.presentMs,
                      _stats.readyCount ? (double) _stats.queuedSum / _stats.readyCount : 0.0, _stats.queuedMax,
                      _stats.copyLagCount ? _stats.copyLagSum / _stats.copyLagCount : 0.0,
-                     _stats.copyLagCount ? _stats.copyLagMax : 0.0, _stats.copyLagOver1, _stats.gapCount ? std::sqrt(_stats.gapDevSum / _stats.gapCount) : 0.0, _stats.squeezeMs, cpuMs / secs, _stats.occluded);
+                     _stats.copyLagCount ? _stats.copyLagMax : 0.0, _stats.copyLagOver1, _stats.gapCount ? std::sqrt(_stats.gapDevSum / _stats.gapCount) : 0.0, _stats.squeezeMs, cpuMs / secs, _stats.occluded,
+                     _stats.gapJobs ? _stats.gapLongSum / _stats.gapJobs : 0.0,
+                     _stats.gapJobs ? _stats.gapShortSum / _stats.gapJobs : 0.0,
+                     _stats.gapJobs ? _stats.gapFirstSum / _stats.gapJobs : 0.0, _stats.gapFirstLongest, _stats.gapJobs,
+                     _stats.readyFirst, EvenSpacing());
 
         // the game's frame against the GPU (latency markers): how far it runs ahead, what the frame brake takes off
         if (_stats.qeCount + _stats.freeBefore + _stats.inexact > 0)
@@ -2602,6 +2650,7 @@ class Pacer final : public IDXGISwapChain4
     Ring _game;    // the queue Streamline and the game use (where it writes our buffers)
     Ring _present; // the real swapchain's queue
     Clock::time_point _lastShown {};    // our last present
+    double _jobGapMin = 1e9, _jobGapMax = 0.0, _jobGapFirst = -1.0; // the current real frame's present spacing
     Clock::time_point _declareUntil {}; // frame generation declared to the driver until then
     FrameGenDeclaration _declare;
 
@@ -2749,6 +2798,8 @@ class Pacer final : public IDXGISwapChain4
         // where the pacer thread's time goes, and the game's present to the real frame on screen
         double idleMs = 0.0, markMs = 0.0, handMs = 0.0, realCopyMs = 0.0, gridMs = 0.0, presentMs = 0.0, pickSum = 0.0;
         double e2rSum = 0.0, e2rMax = 0.0, squeezeMs = 0.0;
+        double gapLongSum = 0.0, gapShortSum = 0.0, gapFirstSum = 0.0;
+        uint32_t gapJobs = 0, gapFirstLongest = 0, readyFirst = 0;
         uint32_t e2rCount = 0, queuedSum = 0, queuedMax = 0;
         double copyLagSum = 0.0, copyLagMax = 0.0, gapDevSum = 0.0;
         uint32_t copyLagCount = 0, copyLagOver1 = 0, gapCount = 0, occluded = 0;
