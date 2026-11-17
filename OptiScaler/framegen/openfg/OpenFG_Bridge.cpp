@@ -342,6 +342,7 @@ void StartBuild(ID3D12Device* device, uint32_t width, uint32_t height, DXGI_FORM
             ci.hdr_paper_white = Config::Instance()->OpenFGHdrPaperWhite.value_or_default();
             ci.cubic_warp = Config::Instance()->OpenFGCubicWarp.value_or_default() ? 1 : 0;
             ci.candidate_gate = Config::Instance()->OpenFGReflectionGuard.value_or_default() ? 0.02f : 0.f;
+            ci.candidate_pick = Config::Instance()->OpenFGReflectionGuard.value_or_default() ? 0.2f : 0.f;
 
             OfgContext* ctx = nullptr;
             const auto result = s_create(&ci, &ctx);
@@ -790,6 +791,7 @@ void StartBuildVk(VkPhysicalDevice physicalDevice, VkDevice device, PFN_vkGetDev
             ci.hdr_paper_white = Config::Instance()->OpenFGHdrPaperWhite.value_or_default();
             ci.cubic_warp = Config::Instance()->OpenFGCubicWarp.value_or_default() ? 1 : 0;
             ci.candidate_gate = Config::Instance()->OpenFGReflectionGuard.value_or_default() ? 0.02f : 0.f;
+            ci.candidate_pick = Config::Instance()->OpenFGReflectionGuard.value_or_default() ? 0.2f : 0.f;
 
             OfgVkDevice vd { sizeof(vd), physicalDevice, device, (void*) getDeviceProcAddr };
             OfgContext* ctx = nullptr;

@@ -110,6 +110,10 @@ typedef struct OfgCreateInfo {
                                     the DLSS-FG weights take both moved frames (both >= this, e.g. 0.02) at the pixel or
                                     in the 5x5 around at half size: reflections and other content the MVs do not move
                                     are left to the weights (no double image there) */
+    float candidate_pick;        /* optional (preset C): 0 = off; > 0 = where the DLSS-FG weights take both moved frames and
+                                    these still differ (mean |difference| above this, full at twice it, e.g. 0.2), the
+                                    nearer real frame's side instead of their blend by t: a mirror shows once, at the
+                                    real frames' pace, instead of twice */
 } OfgCreateInfo;
 
 typedef struct OfgFrameInputs {
