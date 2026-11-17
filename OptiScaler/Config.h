@@ -1430,8 +1430,9 @@ class Config
     // (GPU-bound: even spacing instead of a saw, the real frame a bit later). Read every real frame (live)
     CustomOptional<bool> OpenFGEvenSpacing { true };
     // Sharper generated frames (preset C): where both moved real frames agree, their blend by t without the DLSS-FG
-    // weights that mix the unmoved frames back in (runtime candidate_blend 0.25; no extra cost); read when it is built
-    CustomOptional<bool> OpenFGSharpWarp { true };
+    // weights that mix the unmoved frames back in (runtime candidate_blend 0.25; no extra cost). Off by default: with a
+    // low base frame rate and fast motion it leaves trails, and it doubles reflections
+    CustomOptional<bool> OpenFGSharpWarp { false };
     // UI pixels of generated frames from the nearer real frame's UI over the moved HUD-less (no ghosted counters)
     CustomOptional<bool> OpenFGUiRecompose { false };
     // HDR (scRGB or HDR10) worked on in PQ as before 2026-11-14 (default: an SDR-like space, better frames)
@@ -1444,7 +1445,8 @@ class Config
     CustomOptional<bool> OpenFGCubicWarp { false };
     // Reflections and other content the game's MVs do not move show once instead of twice: with OpenFGSharpWarp the
     // areas the DLSS-FG weights turn down as a whole are left to them (runtime candidate_gate 0.02), and where both moved
-    // frames are taken but still differ (a mirror) the nearer one is used (candidate_pick 0.2); read when it is built
+    // frames are taken but still differ (a mirror) the nearer one is used (candidate_pick 0.2); read when it is built.
+    // Only with OpenFGSharpWarp on: without it the DLSS-FG chain runs as is
     CustomOptional<bool> OpenFGReflectionGuard { true };
     // OpenFG with final-image NR (PresentWithoutUpscaler, games without an upscaler): FSR FG's swapchain takes the
     // optical-flow motion and depth XeFG gets there

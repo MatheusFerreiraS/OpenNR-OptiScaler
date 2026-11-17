@@ -6858,18 +6858,27 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
             ImGui::PopItemWidth();
             ShowTooltip("Changing it rebuilds OpenFG (a few seconds the first time)");
 
-            ConfigCheckbox("Sharper warp", config->OpenFGSharpWarp,
-                           "Blends only by time where the two warped frames agree\n"
-                           "Sharper, a bit further from DLSS-G");
+            ConfigCheckbox("Sharper warp (experimental)", config->OpenFGSharpWarp,
+                           "Sharper with a high base frame rate\n"
+                           "Can leave trails in fast motion or with a low base frame rate");
             ImGui::SameLine(0.0f, 6.0f);
             ConfigCheckbox("HUD recompose", config->OpenFGUiRecompose, "Keeps the HUD from ghosting");
-            ConfigCheckbox("Reflection guard", config->OpenFGReflectionGuard,
-                           "Reflections show once instead of twice (wet floors, glass, mirrors)\n"
-                           "Changing it rebuilds OpenFG");
-            ImGui::SameLine(0.0f, 6.0f);
             ConfigCheckbox("Even spacing", config->OpenFGEvenSpacing,
                            "4X and up: keeps the frames evenly spaced\n"
                            "With the GPU at its limit the real frame shows a few ms later");
+            ImGui::SameLine(0.0f, 6.0f);
+            const bool sharpWarp = config->OpenFGSharpWarp.value_or_default();
+            ImGui::BeginDisabled(!sharpWarp);
+            ConfigCheckbox("Reflection guard", config->OpenFGReflectionGuard,
+                           "With Sharper warp: reflections show once instead of twice (wet floors, glass, mirrors)\n"
+                           "Changing it rebuilds OpenFG");
+            ImGui::EndDisabled();
+
+            if (!sharpWarp)
+            {
+                ImGui::SameLine(0.0f, 6.0f);
+                ImGui::TextDisabled("(only with Sharper warp)");
+            }
 
             ImGui::Text("OpenFG: %s", OpenFG::Status().c_str());
             float realMs = 0.0f, generatedMs = 0.0f;

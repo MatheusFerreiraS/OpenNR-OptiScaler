@@ -245,7 +245,11 @@ bool Hdr10(DXGI_FORMAT format)
 }
 
 uint32_t ConfigPreset() { return Config::Instance()->OpenFGPreset.value_or_default() == 1 ? OFG_PRESET_A : OFG_PRESET_C; }
-bool ConfigGuard() { return Config::Instance()->OpenFGReflectionGuard.value_or_default(); }
+// The guard only patches the sharp warp: without it the chain is the DLSS-FG's own, the guard's pick included off
+bool ConfigGuard()
+{
+    return Config::Instance()->OpenFGReflectionGuard.value_or_default() && Config::Instance()->OpenFGSharpWarp.value_or_default();
+}
 
 const char* PresetName(uint32_t preset) { return preset == OFG_PRESET_A ? "A" : "C"; }
 
