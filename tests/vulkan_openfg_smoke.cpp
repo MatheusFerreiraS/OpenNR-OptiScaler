@@ -35,8 +35,8 @@
 // OFG_SMOKE_PROFILE=rdr2: a game made like Red Dead Redemption 2's Vulkan renderer: a 1.1 instance (raised to 1.3 by
 // OptiScaler), timeline semaphores through VK_KHR_timeline_semaphore and its own feature structure, acquires through
 // vkAcquireNextImage2KHR, depth in D32_SFLOAT_S8_UINT.
-// OFG_SMOKE_PROFILE=bgr10: an A2R10G10B10 swapchain, which the runtime does not take: OpenFG refuses with its reason,
-// FSR FG goes on.
+// OFG_SMOKE_PROFILE=rgb10 / srgb: an A2B10G10R10 / B8G8R8A8_SRGB swapchain in SDR (with the 8-bit UNORM ones, all the
+// driver offers for an SDR surface on an RX 9070 XT; A2R10G10B10 is not offered, FFX's swapchain fails on it).
 // Exit code: the number of failed checks.
 
 namespace
@@ -227,7 +227,9 @@ bool MakeSwapchain(uint32_t width, uint32_t height)
     VkSwapchainCreateInfoKHR info { VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR };
     info.surface = game.surface;
     info.minImageCount = std::max(3u, caps.minImageCount);
-    info.imageFormat = profile == "bgr10" ? VK_FORMAT_A2R10G10B10_UNORM_PACK32 : VK_FORMAT_B8G8R8A8_UNORM;
+    info.imageFormat = profile == "rgb10"  ? VK_FORMAT_A2B10G10R10_UNORM_PACK32
+                       : profile == "srgb" ? VK_FORMAT_B8G8R8A8_SRGB
+                                           : VK_FORMAT_B8G8R8A8_UNORM;
     info.imageColorSpace = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
     info.imageExtent = caps.currentExtent.width != UINT32_MAX ? caps.currentExtent : VkExtent2D { width, height };
     info.imageArrayLayers = 1;
@@ -701,7 +703,6 @@ int main(int argc, char** argv)
     fpsCap = argc > 5 ? atof(argv[5]) : 0.0;
     if (const char* p = getenv("OFG_SMOKE_PROFILE"))
         profile = p;
-    const bool refused = profile == "bgr10";
     const bool multi = on && multiplier >= 3;
     presentMode = mode == "mailbox"     ? VK_PRESENT_MODE_MAILBOX_KHR
                   : mode == "immediate" ? VK_PRESENT_MODE_IMMEDIATE_KHR
@@ -727,13 +728,7 @@ int main(int argc, char** argv)
     Check(!game.deviceLost, "no device lost at 1280x720");
     if (Rdr2())
         Check(log.find("Raising the API version from 1.1 to 1.") != std::string::npos, "the 1.1 instance raised for FG");
-    if (on && refused)
-    {
-        Check(log.find("OpenFG Vulkan: not running, FSR FG goes on: backbuffer format") != std::string::npos,
-              "OpenFG refuses the swapchain format with its reason");
-        Check(log.find("OpenFG Vulkan timing") == std::string::npos, "no OpenFG frames on a refused format");
-    }
-    else if (on)
+    if (on)
     {
         Check(log.find("OpenFG Vulkan: device") != std::string::npos, "the game's device was made with OpenFG's additions");
         Check(log.find("OpenFG Vulkan: running") != std::string::npos, "OpenFG running at 1280x720");
@@ -766,7 +761,7 @@ int main(int argc, char** argv)
     log = ReadLog();
     Print("phase 2: %.1f fps, swapchain %ux%u", fps2, game.extent.width, game.extent.height);
     Check(!game.deviceLost, "no device lost after the resize");
-    if (on && !refused)
+    if (on)
     {
         Check(Count(log, "OpenFG Vulkan: running") > running, "OpenFG running again after the resize");
         Check(Count(log, "OpenFG Vulkan timing") > timing, "OpenFG generated frames after the resize");
@@ -779,7 +774,7 @@ int main(int argc, char** argv)
     }
 
     // 3: the multiplier changed live (the menu's setting), every step a few pacing windows
-    if (multi && !refused)
+    if (multi)
     {
         Check(SetMultiplier(multiplier), "OptiScaler's OpenFGMultiplier reached through its PDB");
         for (int x : { 6, 2, 3, multiplier })
