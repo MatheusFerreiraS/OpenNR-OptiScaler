@@ -6595,11 +6595,16 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
     {
         const std::string xefgOnly = "With NR without upscaling, OptiFG runs on XeFG or DLSSG only";
         outputOptions[fsrfgOutputIndex].set_disabled(true, xefgOnly);
-        outputOptions[(uint32_t) FGOutput::OpenFG].set_disabled(true, xefgOnly);
+        // OpenFG takes the same guides on D3D12 with [FrameGen] OpenFGFinalImage (experimental)
+        const bool openFgFinalImage = config->OpenFGFinalImage.value_or_default() &&
+                                      state.swapchainApi == API::DX12 &&
+                                      state.swapchainInteropApi == SwapchainInteropApi::None;
+        outputOptions[openfgOutputIndex].set_disabled(!openFgFinalImage, xefgOnly);
 
         const auto output = config->FGOutput.value_or_default();
         const bool finalImageOutput =
-            output == FGOutput::XeFG || (output == FGOutput::DLSSG && !outputOptions[dlssgOutputIndex].disabled);
+            output == FGOutput::XeFG || (output == FGOutput::DLSSG && !outputOptions[dlssgOutputIndex].disabled) ||
+            (output == FGOutput::OpenFG && !outputOptions[openfgOutputIndex].disabled);
         if (!finalImageOutput && !outputOptions[xefgOutputIndex].disabled)
             config->FGOutput = FGOutput::XeFG;
     }

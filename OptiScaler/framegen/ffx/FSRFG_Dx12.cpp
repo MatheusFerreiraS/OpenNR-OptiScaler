@@ -942,8 +942,13 @@ ffxReturnCode_t FSRFG_Dx12::DispatchCallback(ffxDispatchDescFrameGeneration* par
         params->numGeneratedFrames = 0;
     }
 
+    // OpenFG on final-image NR's optical-flow guides: no upscaler feature by design
+    const bool finalImageGuides = OpenFG::Active() && Config::Instance()->OpenFGFinalImage.value_or_default() &&
+                                  Config::Instance()->DlssNrPresent.value_or_default();
+
     // If fg is active but upscaling paused
-    if ((state.currentFeature == nullptr && state.activeFgInput == FGInput::Upscaler) || state.fgChanged ||
+    if ((state.currentFeature == nullptr && state.activeFgInput == FGInput::Upscaler && !finalImageGuides) ||
+        state.fgChanged ||
         fIndex < 0 || !IsActive() || (state.currentFeature && state.currentFeature->FrameCount() == 0))
     {
         LOG_WARN("Upscaling paused! frameID: {}", params->frameID);
