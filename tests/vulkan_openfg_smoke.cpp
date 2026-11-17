@@ -32,12 +32,19 @@
 // refresh rate without the game being held (immediate, 60 real frames at 4X = 240 presents a second; the AMD driver
 // offers no mailbox on Windows).
 //   vulkan_openfg_smoke on|off [seconds per phase] [multiplier 2..6] [fifo|mailbox|immediate] [real fps cap]
+// OFG_SMOKE_PROFILE=rdr2: a game made like Red Dead Redemption 2's Vulkan renderer: a 1.1 instance (raised to 1.3 by
+// OptiScaler), timeline semaphores through VK_KHR_timeline_semaphore and its own feature structure, acquires through
+// vkAcquireNextImage2KHR, depth in D32_SFLOAT_S8_UINT.
+// OFG_SMOKE_PROFILE=bgr10: an A2R10G10B10 swapchain, which the runtime does not take: OpenFG refuses with its reason,
+// FSR FG goes on.
 // Exit code: the number of failed checks.
 
 namespace
 {
 constexpr uint32_t kRenderW = 960, kRenderH = 540, kOutW = 1280, kOutH = 720;
 int failures = 0;
+std::string profile;
+bool Rdr2() { return profile == "rdr2"; }
 VkPresentModeKHR presentMode = VK_PRESENT_MODE_FIFO_KHR;
 double fpsCap = 0.0;
 
@@ -220,7 +227,7 @@ bool MakeSwapchain(uint32_t width, uint32_t height)
     VkSwapchainCreateInfoKHR info { VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR };
     info.surface = game.surface;
     info.minImageCount = std::max(3u, caps.minImageCount);
-    info.imageFormat = VK_FORMAT_B8G8R8A8_UNORM;
+    info.imageFormat = profile == "bgr10" ? VK_FORMAT_A2R10G10B10_UNORM_PACK32 : VK_FORMAT_B8G8R8A8_UNORM;
     info.imageColorSpace = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
     info.imageExtent = caps.currentExtent.width != UINT32_MAX ? caps.currentExtent : VkExtent2D { width, height };
     info.imageArrayLayers = 1;
@@ -269,7 +276,7 @@ bool Setup()
         return false;
 
     VkApplicationInfo app { VK_STRUCTURE_TYPE_APPLICATION_INFO };
-    app.apiVersion = VK_API_VERSION_1_3;
+    app.apiVersion = Rdr2() ? VK_API_VERSION_1_1 : VK_API_VERSION_1_3;
     const char* instanceExtensions[] = { VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_WIN32_SURFACE_EXTENSION_NAME };
     VkInstanceCreateInfo instanceInfo { VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO };
     instanceInfo.pApplicationInfo = &app;
@@ -317,11 +324,18 @@ bool Setup()
     features13.dynamicRendering = VK_TRUE;
     VkPhysicalDeviceVulkan12Features features12 { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES, &features13 };
     features12.timelineSemaphore = VK_TRUE;
-    const char* deviceExtensions[] = { VK_KHR_SWAPCHAIN_EXTENSION_NAME };
+    VkPhysicalDeviceTimelineSemaphoreFeatures timeline { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TIMELINE_SEMAPHORE_FEATURES };
+    timeline.timelineSemaphore = VK_TRUE;
+    const char* deviceExtensions[] = { VK_KHR_SWAPCHAIN_EXTENSION_NAME, VK_KHR_TIMELINE_SEMAPHORE_EXTENSION_NAME };
     VkDeviceCreateInfo deviceInfo { VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, &features12 };
     deviceInfo.queueCreateInfoCount = 1;
     deviceInfo.pQueueCreateInfos = &queueInfo;
     deviceInfo.enabledExtensionCount = 1;
+    if (Rdr2())
+    {
+        deviceInfo.pNext = &timeline;
+        deviceInfo.enabledExtensionCount = 2;
+    }
     deviceInfo.ppEnabledExtensionNames = deviceExtensions;
     if (vkCreateDevice(game.physical, &deviceInfo, nullptr, &game.device) != VK_SUCCESS)
         return false;
@@ -366,7 +380,7 @@ bool Setup()
     const VkImageUsageFlags sampled = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
     if (!MakeImage(game.colour, kRenderW, kRenderH, VK_FORMAT_R16G16B16A16_SFLOAT, sampled | VK_IMAGE_USAGE_STORAGE_BIT,
                    VK_IMAGE_ASPECT_COLOR_BIT) ||
-        !MakeImage(game.depth, kRenderW, kRenderH, VK_FORMAT_D32_SFLOAT,
+        !MakeImage(game.depth, kRenderW, kRenderH, Rdr2() ? VK_FORMAT_D32_SFLOAT_S8_UINT : VK_FORMAT_D32_SFLOAT,
                    sampled | VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT, VK_IMAGE_ASPECT_DEPTH_BIT) ||
         !MakeImage(game.motion, kRenderW, kRenderH, VK_FORMAT_R16G16_SFLOAT, sampled | VK_IMAGE_USAGE_STORAGE_BIT,
                    VK_IMAGE_ASPECT_COLOR_BIT) ||
@@ -425,8 +439,19 @@ bool Frame()
         TranslateMessage(&msg), DispatchMessageW(&msg);
 
     uint32_t index = 0;
-    VkResult r = vkAcquireNextImageKHR(game.device, game.swapchain, 5'000'000'000ull, game.acquired, VK_NULL_HANDLE,
-                                       &index);
+    VkResult r;
+    if (Rdr2())
+    {
+        static auto acquire2 = (PFN_vkAcquireNextImage2KHR) vkGetDeviceProcAddr(game.device, "vkAcquireNextImage2KHR");
+        VkAcquireNextImageInfoKHR acquire { VK_STRUCTURE_TYPE_ACQUIRE_NEXT_IMAGE_INFO_KHR };
+        acquire.swapchain = game.swapchain;
+        acquire.timeout = 5'000'000'000ull;
+        acquire.semaphore = game.acquired;
+        acquire.deviceMask = 1;
+        r = acquire2(game.device, &acquire, &index);
+    }
+    else
+        r = vkAcquireNextImageKHR(game.device, game.swapchain, 5'000'000'000ull, game.acquired, VK_NULL_HANDLE, &index);
     if (r == VK_ERROR_OUT_OF_DATE_KHR)
         return false;
     if (r == VK_ERROR_DEVICE_LOST)
@@ -450,13 +475,16 @@ bool Frame()
     vkCmdCopyBufferToImage(game.cmd, game.staging, game.colour.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
     Barrier(game.colour.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
             VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-    VkImageSubresourceRange depthRange { VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1 };
+    const VkImageAspectFlags depthAspects =
+        Rdr2() ? VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT : VK_IMAGE_ASPECT_DEPTH_BIT;
+    // the layout OptiScaler's NGX Vulkan input takes for granted for every input
+    const VkImageLayout depthRead = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    VkImageSubresourceRange depthRange { depthAspects, 0, 1, 0, 1 };
     VkImageSubresourceRange colourRange { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
-    Barrier(game.depth.image, VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    Barrier(game.depth.image, depthAspects, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
     VkClearDepthStencilValue depth { 0.25f, 0 };
     vkCmdClearDepthStencilImage(game.cmd, game.depth.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &depth, 1, &depthRange);
-    Barrier(game.depth.image, VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-            VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    Barrier(game.depth.image, depthAspects, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, depthRead);
     Barrier(game.motion.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
     VkClearColorValue mv {};
     mv.float32[0] = 4.f; // the picture moved left by 4 render pixels: current -> previous is +4
@@ -671,12 +699,15 @@ int main(int argc, char** argv)
     const int multiplier = argc > 3 ? std::clamp(atoi(argv[3]), 2, 6) : 2;
     const std::string mode = argc > 4 ? argv[4] : "fifo";
     fpsCap = argc > 5 ? atof(argv[5]) : 0.0;
+    if (const char* p = getenv("OFG_SMOKE_PROFILE"))
+        profile = p;
+    const bool refused = profile == "bgr10";
     const bool multi = on && multiplier >= 3;
     presentMode = mode == "mailbox"     ? VK_PRESENT_MODE_MAILBOX_KHR
                   : mode == "immediate" ? VK_PRESENT_MODE_IMMEDIATE_KHR
                                         : VK_PRESENT_MODE_FIFO_KHR;
-    Print("%s, %dX, present mode %s, real frame cap %.0f", on ? "OpenFGVulkan on" : "OpenFGVulkan off", multiplier,
-          mode.c_str(), fpsCap);
+    Print("%s, %dX, present mode %s, real frame cap %.0f, profile %s", on ? "OpenFGVulkan on" : "OpenFGVulkan off",
+          multiplier, mode.c_str(), fpsCap, profile.empty() ? "plain" : profile.c_str());
     if (!LoadLibraryW(L"vulkan-1.dll") || !LoadLibraryW(L"OptiScaler.dll"))
     {
         Print("FAIL setup: OptiScaler.dll or vulkan-1.dll did not load (%lu)", GetLastError());
@@ -694,7 +725,15 @@ int main(int argc, char** argv)
     std::string log = ReadLog();
     Print("phase 1: %.1f fps", fps1);
     Check(!game.deviceLost, "no device lost at 1280x720");
-    if (on)
+    if (Rdr2())
+        Check(log.find("Raising the API version from 1.1 to 1.") != std::string::npos, "the 1.1 instance raised for FG");
+    if (on && refused)
+    {
+        Check(log.find("OpenFG Vulkan: not running, FSR FG goes on: backbuffer format") != std::string::npos,
+              "OpenFG refuses the swapchain format with its reason");
+        Check(log.find("OpenFG Vulkan timing") == std::string::npos, "no OpenFG frames on a refused format");
+    }
+    else if (on)
     {
         Check(log.find("OpenFG Vulkan: device") != std::string::npos, "the game's device was made with OpenFG's additions");
         Check(log.find("OpenFG Vulkan: running") != std::string::npos, "OpenFG running at 1280x720");
@@ -727,7 +766,7 @@ int main(int argc, char** argv)
     log = ReadLog();
     Print("phase 2: %.1f fps, swapchain %ux%u", fps2, game.extent.width, game.extent.height);
     Check(!game.deviceLost, "no device lost after the resize");
-    if (on)
+    if (on && !refused)
     {
         Check(Count(log, "OpenFG Vulkan: running") > running, "OpenFG running again after the resize");
         Check(Count(log, "OpenFG Vulkan timing") > timing, "OpenFG generated frames after the resize");
@@ -740,7 +779,7 @@ int main(int argc, char** argv)
     }
 
     // 3: the multiplier changed live (the menu's setting), every step a few pacing windows
-    if (multi)
+    if (multi && !refused)
     {
         Check(SetMultiplier(multiplier), "OptiScaler's OpenFGMultiplier reached through its PDB");
         for (int x : { 6, 2, 3, multiplier })
