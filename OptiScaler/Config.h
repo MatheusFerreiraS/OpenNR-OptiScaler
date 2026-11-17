@@ -1432,7 +1432,8 @@ class Config
     // Sharper generated frames (preset C): where both moved real frames agree, their blend by t without the DLSS-FG
     // weights that mix the unmoved frames back in (runtime candidate_blend 0.25; no extra cost); read when it is built
     CustomOptional<bool> OpenFGSharpWarp { true };
-    // UI pixels of generated frames from the nearer real frame's UI over the moved HUD-less (no ghosted counters)
+    // Generated frames made from the moved HUD-less with the nearer real frame's UI over it (no HUD moving with the
+    // scene, no ghosted counters). Unset = auto: on when the game gives both a HUD-less and a UI texture
     CustomOptional<bool> OpenFGUiRecompose { false };
     // HDR (scRGB or HDR10) worked on in PQ as before 2026-11-14 (default: an SDR-like space, better frames)
     CustomOptional<bool> OpenFGHdrPQ { false };

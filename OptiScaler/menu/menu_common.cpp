@@ -6862,7 +6862,14 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
                            "Blends only by time where the two warped frames agree\n"
                            "Sharper, a bit further from DLSS-G");
             ImGui::SameLine(0.0f, 6.0f);
-            ConfigCheckbox("HUD recompose", config->OpenFGUiRecompose, "Keeps the HUD from ghosting");
+            // unset = auto: the box shows what the runtime does (on when the game gives a HUD-less and a UI texture)
+            bool hudRecompose = config->OpenFGUiRecompose.has_value() ? config->OpenFGUiRecompose.value()
+                                                                      : OpenFG::UiRecomposeActive();
+
+            if (ImGui::Checkbox("HUD recompose", &hudRecompose))
+                config->OpenFGUiRecompose = hudRecompose;
+
+            ShowTooltip("Keeps the HUD from ghosting");
             ConfigCheckbox("Reflection guard", config->OpenFGReflectionGuard,
                            "Reflections show once instead of twice (wet floors, glass, mirrors)\n"
                            "Changing it rebuilds OpenFG");
