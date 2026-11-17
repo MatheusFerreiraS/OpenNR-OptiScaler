@@ -1427,8 +1427,8 @@ class Config
     // Tearing on the pacer's presents (4X+): false = whole frames, the newest at each refresh above the refresh rate
     CustomOptional<bool> OpenFGAllowTearing { true };
     // 4X+ pacer: a real frame's span shortened only for a backlog of the pacer's own, not for the GPU still generating
-    // (GPU-bound: even spacing instead of a saw, the real frame a bit later). Default false: as before
-    CustomOptional<bool> OpenFGEvenSpacing { false };
+    // (GPU-bound: even spacing instead of a saw, the real frame a bit later). Read every real frame (live)
+    CustomOptional<bool> OpenFGEvenSpacing { true };
     // Sharper generated frames (preset C): where both moved real frames agree, their blend by t without the DLSS-FG
     // weights that mix the unmoved frames back in (runtime candidate_blend 0.25; no extra cost); read when it is built
     CustomOptional<bool> OpenFGSharpWarp { true };
@@ -1445,7 +1445,7 @@ class Config
     // Reflections and other content the game's MVs do not move show once instead of twice: with OpenFGSharpWarp the
     // areas the DLSS-FG weights turn down as a whole are left to them (runtime candidate_gate 0.02), and where both moved
     // frames are taken but still differ (a mirror) the nearer one is used (candidate_pick 0.2); read when it is built
-    CustomOptional<bool> OpenFGReflectionGuard { false };
+    CustomOptional<bool> OpenFGReflectionGuard { true };
     // OpenFG with final-image NR (PresentWithoutUpscaler, games without an upscaler): FSR FG's swapchain takes the
     // optical-flow motion and depth XeFG gets there
     CustomOptional<bool> OpenFGFinalImage { false };

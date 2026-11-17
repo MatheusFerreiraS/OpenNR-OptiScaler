@@ -72,6 +72,7 @@ ID3D12Device* s_device = nullptr;
 uint32_t s_width = 0, s_height = 0;
 DXGI_FORMAT s_format = DXGI_FORMAT_UNKNOWN;
 uint32_t s_preset = OFG_PRESET_C;
+bool s_guard = false;
 bool s_hdr10 = false;
 bool s_sharp = false;
 // OfgCreateInfo.ui_recompose: 0 / 1 as set, 3 (auto, unset) = on only with a UI texture from the game
@@ -244,6 +245,7 @@ bool Hdr10(DXGI_FORMAT format)
 }
 
 uint32_t ConfigPreset() { return Config::Instance()->OpenFGPreset.value_or_default() == 1 ? OFG_PRESET_A : OFG_PRESET_C; }
+bool ConfigGuard() { return Config::Instance()->OpenFGReflectionGuard.value_or_default(); }
 
 const char* PresetName(uint32_t preset) { return preset == OFG_PRESET_A ? "A" : "C"; }
 
@@ -280,6 +282,7 @@ void StartBuild(ID3D12Device* device, uint32_t width, uint32_t height, DXGI_FORM
         r = false;
 
     s_preset = ConfigPreset();
+    s_guard = ConfigGuard();
     // what this build is for, before any failure: a failure holds for these only (RecordInputs)
     s_device = device;
     s_width = width;
@@ -307,7 +310,7 @@ void StartBuild(ID3D12Device* device, uint32_t width, uint32_t height, DXGI_FORM
 
     LOG_INFO("OpenFG: building for {}x{} format {}, preset {} with {} (sharp warp {}, reflection guard {}, UI recompose {}, HDR in PQ {}, HDR10 {})",
              width, height, (UINT) format, PresetName(s_preset), wstring_to_string(dlssg), s_sharp,
-             Config::Instance()->OpenFGReflectionGuard.value_or_default(), s_uiRecompose,
+             s_guard, s_uiRecompose,
              Config::Instance()->OpenFGHdrPQ.value_or_default(), s_hdr10);
 
     // The shaders beside OptiScaler, not beside the loaded runtime: the RE Engine (with REFramework) loads the game
@@ -322,7 +325,7 @@ void StartBuild(ID3D12Device* device, uint32_t width, uint32_t height, DXGI_FORM
     }
 
     std::thread(
-        [device, width, height, format, dlssg, id, shaderDir, preset = s_preset, hdr10 = s_hdr10, sharp = s_sharp, uiRecompose = s_uiRecompose]()
+        [device, width, height, format, dlssg, id, shaderDir, preset = s_preset, guard = s_guard, hdr10 = s_hdr10, sharp = s_sharp, uiRecompose = s_uiRecompose]()
         {
             OfgCreateInfo ci {};
             ci.size = sizeof(ci);
@@ -341,8 +344,8 @@ void StartBuild(ID3D12Device* device, uint32_t width, uint32_t height, DXGI_FORM
             ci.estimate_camera = Config::Instance()->OpenFGEstimateCamera.value_or_default() ? 1 : 0;
             ci.hdr_paper_white = Config::Instance()->OpenFGHdrPaperWhite.value_or_default();
             ci.cubic_warp = Config::Instance()->OpenFGCubicWarp.value_or_default() ? 1 : 0;
-            ci.candidate_gate = Config::Instance()->OpenFGReflectionGuard.value_or_default() ? 0.02f : 0.f;
-            ci.candidate_pick = Config::Instance()->OpenFGReflectionGuard.value_or_default() ? 0.2f : 0.f;
+            ci.candidate_gate = guard ? 0.02f : 0.f;
+            ci.candidate_pick = guard ? 0.2f : 0.f;
 
             OfgContext* ctx = nullptr;
             const auto result = s_create(&ci, &ctx);
@@ -409,7 +412,7 @@ bool RecordInputs(ID3D12Device* device, ID3D12GraphicsCommandList* list, uint32_
     if (!Load() || device == nullptr || list == nullptr)
         return false;
 
-    if (s_phase == Phase::Failed && ConfigPreset() == s_preset && device == s_device && width == s_width &&
+    if (s_phase == Phase::Failed && ConfigPreset() == s_preset && ConfigGuard() == s_guard && device == s_device && width == s_width &&
         height == s_height && format == s_format)
         return false;
 
@@ -417,7 +420,7 @@ bool RecordInputs(ID3D12Device* device, ID3D12GraphicsCommandList* list, uint32_
         return false;
 
     if (s_ctx == nullptr || device != s_device || width != s_width || height != s_height || format != s_format ||
-        ConfigPreset() != s_preset || Hdr10(format) != s_hdr10)
+        ConfigPreset() != s_preset || ConfigGuard() != s_guard || Hdr10(format) != s_hdr10)
     {
         StartBuild(device, width, height, format);
         return false;
@@ -709,6 +712,7 @@ struct VkSide
     uint32_t width = 0, height = 0;
     VkFormat format = VK_FORMAT_UNDEFINED;
     uint32_t preset = OFG_PRESET_C;
+    bool guard = false;
     uint32_t uiRecompose = 0;
     bool hdr10 = false;
     bool sharp = false;
@@ -737,6 +741,7 @@ void StartBuildVk(VkPhysicalDevice physicalDevice, VkDevice device, PFN_vkGetDev
 
     s_vkUsed = true;
     s_vk.preset = ConfigPreset();
+    s_vk.guard = ConfigGuard();
     s_vk.device = device;
     s_vk.width = width;
     s_vk.height = height;
@@ -775,7 +780,7 @@ void StartBuildVk(VkPhysicalDevice physicalDevice, VkDevice device, PFN_vkGetDev
 
     std::thread(
         [physicalDevice, device, getDeviceProcAddr, width, height, format, dlssg, id, shaderDir, preset = s_vk.preset,
-         hdr10, sharp = s_vk.sharp, uiRecompose = s_vk.uiRecompose]()
+         guard = s_vk.guard, hdr10, sharp = s_vk.sharp, uiRecompose = s_vk.uiRecompose]()
         {
             OfgCreateInfo ci {};
             ci.size = sizeof(ci);
@@ -793,8 +798,8 @@ void StartBuildVk(VkPhysicalDevice physicalDevice, VkDevice device, PFN_vkGetDev
             ci.estimate_camera = Config::Instance()->OpenFGEstimateCamera.value_or_default() ? 1 : 0;
             ci.hdr_paper_white = Config::Instance()->OpenFGHdrPaperWhite.value_or_default();
             ci.cubic_warp = Config::Instance()->OpenFGCubicWarp.value_or_default() ? 1 : 0;
-            ci.candidate_gate = Config::Instance()->OpenFGReflectionGuard.value_or_default() ? 0.02f : 0.f;
-            ci.candidate_pick = Config::Instance()->OpenFGReflectionGuard.value_or_default() ? 0.2f : 0.f;
+            ci.candidate_gate = guard ? 0.02f : 0.f;
+            ci.candidate_pick = guard ? 0.2f : 0.f;
 
             OfgVkDevice vd { sizeof(vd), physicalDevice, device, (void*) getDeviceProcAddr };
             OfgContext* ctx = nullptr;
@@ -944,7 +949,8 @@ bool RecordInputsVk(VkPhysicalDevice physicalDevice, VkDevice device, PFN_vkGetD
     if (!Load() || s_createVk == nullptr || device == VK_NULL_HANDLE || cmd == VK_NULL_HANDLE)
         return false;
 
-    const bool sameSetup = ConfigPreset() == s_vk.preset && device == s_vk.device && width == s_vk.width &&
+    const bool sameSetup = ConfigPreset() == s_vk.preset && ConfigGuard() == s_vk.guard && device == s_vk.device &&
+                           width == s_vk.width &&
                            height == s_vk.height && format == s_vk.format && hdr10 == s_vk.hdr10;
 
     if ((s_vk.phase == Phase::Failed && sameSetup) || s_vk.phase == Phase::Building)
