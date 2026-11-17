@@ -1442,6 +1442,9 @@ class Config
     CustomOptional<float> OpenFGHdrPaperWhite { 200.0f };
     // With OpenFGSharpWarp: where the moved frames agree, Catmull-Rom detail of the nearer frame (sharper, ~+0.02 ms at 1080p)
     CustomOptional<bool> OpenFGCubicWarp { false };
+    // With OpenFGSharpWarp: leave to the DLSS-FG weights the areas they turn down as a whole (reflections and other
+    // content the game's MVs do not move: no double image there; runtime candidate_gate 0.02); read when it is built
+    CustomOptional<bool> OpenFGReflectionGuard { false };
     // OpenFG on the FSR FG swapchain of a Vulkan game (the game's device gets the runtime's features; OpenFGMultiplier
     // 3..6 at its creation: OpenFG_VkMulti presents the extra frames between FFX's presents); off = FSR FG
     CustomOptional<bool> OpenFGVulkan { false };

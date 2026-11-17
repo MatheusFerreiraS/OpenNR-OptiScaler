@@ -106,6 +106,10 @@ typedef struct OfgCreateInfo {
                                     worked on as SDR white; 0 (or < 40) = 200 */
     uint32_t cubic_warp;         /* optional (preset C, with candidate_blend > 0): 1 = where the moved frames agree, the nearer
                                     one re-sampled by Catmull-Rom adds its detail; sharper, ~+0.02 ms per generated frame */
+    float candidate_gate;        /* optional (preset C, with candidate_blend > 0): 0 = off; > 0 = candidate_blend only where
+                                    the DLSS-FG weights take both moved frames (both >= this, e.g. 0.02) at the pixel or
+                                    in the 5x5 around at half size: reflections and other content the MVs do not move
+                                    are left to the weights (no double image there) */
 } OfgCreateInfo;
 
 typedef struct OfgFrameInputs {

@@ -305,9 +305,10 @@ void StartBuild(ID3D12Device* device, uint32_t width, uint32_t height, DXGI_FORM
     const uint64_t id = ++s_buildId;
     device->AddRef();
 
-    LOG_INFO("OpenFG: building for {}x{} format {}, preset {} with {} (sharp warp {}, UI recompose {}, HDR in PQ {}, HDR10 {})", width,
-             height, (UINT) format, PresetName(s_preset), wstring_to_string(dlssg),
-             s_sharp, s_uiRecompose, Config::Instance()->OpenFGHdrPQ.value_or_default(), s_hdr10);
+    LOG_INFO("OpenFG: building for {}x{} format {}, preset {} with {} (sharp warp {}, reflection guard {}, UI recompose {}, HDR in PQ {}, HDR10 {})",
+             width, height, (UINT) format, PresetName(s_preset), wstring_to_string(dlssg), s_sharp,
+             Config::Instance()->OpenFGReflectionGuard.value_or_default(), s_uiRecompose,
+             Config::Instance()->OpenFGHdrPQ.value_or_default(), s_hdr10);
 
     // The shaders beside OptiScaler, not beside the loaded runtime: the RE Engine (with REFramework) loads the game
     // folder's DLLs from copies in _storage_, where the openfg folder is not copied
@@ -340,6 +341,7 @@ void StartBuild(ID3D12Device* device, uint32_t width, uint32_t height, DXGI_FORM
             ci.estimate_camera = Config::Instance()->OpenFGEstimateCamera.value_or_default() ? 1 : 0;
             ci.hdr_paper_white = Config::Instance()->OpenFGHdrPaperWhite.value_or_default();
             ci.cubic_warp = Config::Instance()->OpenFGCubicWarp.value_or_default() ? 1 : 0;
+            ci.candidate_gate = Config::Instance()->OpenFGReflectionGuard.value_or_default() ? 0.02f : 0.f;
 
             OfgContext* ctx = nullptr;
             const auto result = s_create(&ci, &ctx);
@@ -787,6 +789,7 @@ void StartBuildVk(VkPhysicalDevice physicalDevice, VkDevice device, PFN_vkGetDev
             ci.estimate_camera = Config::Instance()->OpenFGEstimateCamera.value_or_default() ? 1 : 0;
             ci.hdr_paper_white = Config::Instance()->OpenFGHdrPaperWhite.value_or_default();
             ci.cubic_warp = Config::Instance()->OpenFGCubicWarp.value_or_default() ? 1 : 0;
+            ci.candidate_gate = Config::Instance()->OpenFGReflectionGuard.value_or_default() ? 0.02f : 0.f;
 
             OfgVkDevice vd { sizeof(vd), physicalDevice, device, (void*) getDeviceProcAddr };
             OfgContext* ctx = nullptr;
