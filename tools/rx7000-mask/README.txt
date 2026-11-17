@@ -17,7 +17,7 @@ What it runs, at 5 sizes (648p, 720p, 960p, 1080p, 4K), always with the driver's
    110 MB) from the same place the OpenNR installer uses.
 3. Close games and other heavy programs (browsers with video too).
 4. Double-click run-test.bat. If Windows says it protected your PC, click "More info", then "Run anyway".
-5. Wait. It takes about 10 to 15 minutes, plus the download.
+5. Wait. It takes about 15 to 25 minutes, plus the download.
 6. When it says "Done", send us the one file it names:
    OpenNR-RX7000-mask-result-<date>.zip (next to run-test.bat; the folder opens by itself).
    Please also tell us your card and whether anything looked odd (black screen, driver reset).

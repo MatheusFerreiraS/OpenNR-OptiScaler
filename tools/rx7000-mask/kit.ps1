@@ -74,7 +74,7 @@ function SetEnv($vars) { foreach ($k in $vars.Keys) { Set-Item -Path "Env:$k" -V
 function ClearEnv($vars) { foreach ($k in $vars.Keys) { Remove-Item -Path "Env:$k" -ErrorAction SilentlyContinue } }
 
 Write-Host ''
-Write-Host 'OpenNR RX 7000 ViT attention kit. This takes about 10 to 15 minutes. Please do not close this window.'
+Write-Host 'OpenNR RX 7000 ViT attention kit. This takes about 15 to 25 minutes. Please do not close this window.'
 Write-Host ''
 
 Write-Host '[1/5] System and Vulkan...'
@@ -86,22 +86,7 @@ $amd = $sysText | Where-Object { $_ -match '^vulkan device \d+: .*vendor 1002' }
 if ($amd) { Line "INFO $amd" }
 if ($code -ne 0) { Line "FAIL vkprobe exit $(Hex $code)" }
 
-Write-Host '[2/5] The driver''s machine code for the RX 7000 kernels (a minute or two)...'
-$isa = Join-Path $result 'isa'
-New-Item -ItemType Directory -Path $isa | Out-Null
-$spv = @(Get-ChildItem -LiteralPath (Join-Path $files 'dlssnr-amd\shaders-rdna3') -Filter 'g_*.spv' | ForEach-Object { "dlssnr-amd\shaders-rdna3\$($_.Name)" })
-$code = Run 'isadump.exe' ("--real --out `"$isa`" " + ($spv -join ' ')) (Join-Path $result 'isa-shipped.txt') 15
-$n = @(Get-ChildItem -LiteralPath $isa -Filter '*.isa').Count
-foreach ($b in 'old', 'fix') {
-    $d = Join-Path $isa $b
-    New-Item -ItemType Directory -Path $d | Out-Null
-    $null = Run 'isadump.exe' "--real --out `"$d`" variants\$b\g_vitattncm.spv" (Join-Path $result "isa-$b.txt") 5
-}
-$dev = First (Join-Path $result 'isa-shipped.txt') '^# '
-Line ("{0} driver machine code: {1} of {2} kernels{3}" -f $(if ($n -eq $spv.Count) { 'PASS' } else { 'FAIL' }), $n, $spv.Count,
-      $(if ($dev) { " ($($dev.Substring(2)))" } else { " (isadump exit $(Hex $code))" }))
-
-Write-Host '[3/5] The model (about 110 MB, unless it is already in files\dlssnr-amd)...'
+Write-Host '[2/5] The model (about 110 MB, unless it is already in files\dlssnr-amd)...'
 $m = @{ name = 'dlssnr-small.bin'; size = 113917248; sha = '7e966e2639dbec6596aa0bac3b8761137d2c40ca8cb4aca30df7ca10043c6e33';
         url = 'https://huggingface.co/datasets/zmodelerlover/amd-nr/resolve/main/mochizuki/model-small-1/dlssnr-small.bin' }
 try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12 } catch {}
@@ -253,7 +238,7 @@ $step = 0
 if ($model) {
     foreach ($set in $sets) {
         ++$step
-        Write-Host "[4/5] Pictures ($step/3), $($set.what): $($Pics.Count) sizes x $($set.runs) runs..."
+        Write-Host "[3/5] Pictures ($step/3), $($set.what): $($Pics.Count) sizes x $($set.runs) runs..."
         RunSet $set $Pics $set.runs
         if ($script:notRdna3) { Line 'SKIPPED the pictures: this card picked the FP8 network (not an RX 7000)'; break }
     }
@@ -265,6 +250,25 @@ foreach ($t in 'nat', 'old', 'fix') {
     foreach ($k in ($steps[$t].Keys | Sort-Object)) { $p = $k -split '\|'; $csv.Add("$t,$($p[0]),$($p[1]),$($steps[$t][$k].ToString('0.0000', [Globalization.CultureInfo]::InvariantCulture))") }
 }
 Set-Content -LiteralPath (Join-Path $result 'kernel-times.csv') -Value $csv
+
+# The driver's machine code (VK_AMD_shader_info) of the two ViT attention bodies and of the kernels ACO runs faster,
+# for reading; the large kernels take the driver a minute or more each.
+Write-Host '[4/5] The driver''s machine code for some of the kernels (5 to 10 minutes)...'
+$isa = Join-Path $result 'isa'
+New-Item -ItemType Directory -Path $isa | Out-Null
+$spv = @('attn', 'ffwd3', 'fswin32nh', 'fswinfusedup64', 'fswinpup256', 'gemmproj', 'gemmprojc', 'gemmprojt', 'gemmvact',
+         'gemmvqkvs', 'vitattn') | ForEach-Object { "dlssnr-amd\shaders-rdna3\g_$_.spv" }
+$code = Run 'isadump.exe' ("--out `"$isa`" " + ($spv -join ' ')) (Join-Path $result 'isa-shipped.txt') 30
+$n = @(Get-ChildItem -LiteralPath $isa -Filter '*.isa').Count
+foreach ($b in 'old', 'fix') {
+    $d = Join-Path $isa $b
+    New-Item -ItemType Directory -Path $d | Out-Null
+    $null = Run 'isadump.exe' "--out `"$d`" variants\$b\g_vitattncm.spv" (Join-Path $result "isa-$b.txt") 10
+    $n += @(Get-ChildItem -LiteralPath $d -Filter '*.isa').Count
+}
+$dev = First (Join-Path $result 'isa-shipped.txt') '^# '
+Line ("{0} driver machine code: {1} of {2} kernels{3}" -f $(if ($n -eq $spv.Count + 2) { 'PASS' } else { 'FAIL' }), $n, ($spv.Count + 2),
+      $(if ($dev) { " ($($dev.Substring(2)))" } else { " (isadump exit $(Hex $code))" }))
 
 Write-Host '[5/5] Writing the result...'
 if ($script:notRdna3) { $short.Add('This card did not take the RX 7000 network, so the pictures were skipped. Please tell us which card this is.') }
