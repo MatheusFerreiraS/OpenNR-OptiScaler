@@ -3768,7 +3768,7 @@ void MenuCommon::RenderActiveUpscalerSettings(RenderMenuContext& ctx)
                     ImGui::TextWrapped("%s", info.message);
             }
 
-            ImGui::TextDisabled("Weights: %s", wstring_to_string(OpenSr::DlssPath()).c_str());
+            ImGui::TextDisabled("Weights: %s", OpenSr::DlssShown().c_str());
             ImGui::Spacing();
             ImGui::Spacing();
         }

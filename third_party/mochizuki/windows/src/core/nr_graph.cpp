@@ -98,11 +98,11 @@ namespace nr { thread_local const std::atomic<bool>* build_cancel = nullptr; }
 // Fewer, heavier subgroups: 4K -14% a layer, 1080p +3%.
 // The subgroups of an ffwd3 workgroup share one weight group and take
 // consecutive token tiles (ffwd3_t.comp NR_FFWD_GMAJOR); must match the SPVs.
-// 1 once shaders-rdna3 carries the g_vitattncm.spv whose partial last key block loads no zero matrix (the driver
-// dropped that zero, so 240 and 288 tokens came out wrong): the driver's matrix ViT attention then runs at every
-// size (NR_RDNA3_VITATTN_COOP_MIN 0). Flip only together with that payload.
+// 1: shaders-rdna3 carries the g_vitattncm.spv whose partial last key block loads no zero matrix (the driver
+// dropped that zero, so 240 and 288 tokens came out wrong; the fix confirmed on a 7800 XT and two 7900 XTX): the
+// driver's matrix ViT attention then runs at every size (NR_RDNA3_VITATTN_COOP_MIN 0). 0 only with an older payload.
 #ifndef NR_RDNA3_VITATTN_FIXED
-#define NR_RDNA3_VITATTN_FIXED 0
+#define NR_RDNA3_VITATTN_FIXED 1
 #endif
 #ifndef NR_GEMM_REMAP_HOST
 #define NR_GEMM_REMAP_HOST 0  // gemm1x1 NR_GEMM_REMAP_PC workgroup order; must match the SPVs

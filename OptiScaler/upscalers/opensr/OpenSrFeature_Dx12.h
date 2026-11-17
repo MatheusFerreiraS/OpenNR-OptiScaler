@@ -20,6 +20,8 @@ std::string Refusal(int createFlags, unsigned renderWidth, unsigned renderHeight
 bool Info(OsrInfo& info);
 // The nvngx_dlss.dll the weights come from.
 std::wstring DlssPath();
+// The same with its version and where it was found, for the menu.
+std::string DlssShown();
 // The preset asked for in the INI ([OpenSR] Preset) or picked in the menu.
 uint32_t PresetFromConfig();
 } // namespace OpenSr

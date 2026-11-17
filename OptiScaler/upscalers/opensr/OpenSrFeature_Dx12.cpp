@@ -11,6 +11,7 @@
 #include <cmath>
 #include <filesystem>
 #include <format>
+#include <fstream>
 #include <mutex>
 #include <thread>
 #include <utility>
@@ -28,6 +29,7 @@ LUID s_luid {};
 std::string s_reason;
 std::string s_blocked;
 std::wstring s_dlssPath;
+std::string s_dlssShown;
 void* s_infoContext = nullptr;
 
 std::string RuntimeError()
@@ -87,7 +89,8 @@ bool Load()
 
 // Where an nvngx_dlss.dll to build the weights from may be, in order: copies kept for them alone in the opensr folder
 // (any nvngx_dlss*.dll, so OptiScaler's own lookup for nvngx_dlss.dll never lands on one), OptiScaler's lookup, the one
-// the game loaded, the one beside the game's exe. Usable takes the first the runtime accepts.
+// the game loaded, the one beside the game's exe. Any version: the runtime looks for the weights by content and Usable
+// takes the first file it accepts (310.5 and newer carry K, L and M; 310.2 and 310.3 K alone).
 std::vector<std::pair<const char*, std::wstring>> DlssCandidates()
 {
     std::vector<std::pair<const char*, std::wstring>> found;
@@ -132,6 +135,25 @@ std::vector<std::pair<const char*, std::wstring>> DlssCandidates()
     return found;
 }
 
+// The same bytes: a copy of a file already tried gets the same answer from the runtime
+bool SameFile(const std::wstring& a, const std::wstring& b)
+{
+    std::error_code ec;
+    const auto size = std::filesystem::file_size(a, ec);
+    if (ec || size != std::filesystem::file_size(b, ec) || ec)
+        return false;
+    std::ifstream fa(a, std::ios::binary), fb(b, std::ios::binary);
+    std::vector<char> ba(1 << 20), bb(1 << 20);
+    while (fa && fb)
+    {
+        fa.read(ba.data(), ba.size());
+        fb.read(bb.data(), bb.size());
+        if (fa.gcount() != fb.gcount() || memcmp(ba.data(), bb.data(), (size_t) fa.gcount()) != 0)
+            return false;
+    }
+    return fa.eof() && fb.eof();
+}
+
 D3D12_RESOURCE_STATES Barrier(const CustomOptional<int32_t, NoDefault>& value, D3D12_RESOURCE_STATES fallback)
 {
     return value.has_value() ? (D3D12_RESOURCE_STATES) value.value() : fallback;
@@ -165,14 +187,29 @@ bool Usable(LUID adapter)
 
     const auto candidates = DlssCandidates();
     int32_t rc = OSR_OK;
-    std::string firstReason;
+    std::string firstReason, version;
+    std::vector<std::wstring> tried;
     s_dlssPath.clear();
+    s_dlssShown.clear();
     // none found still asks the runtime, for the answer about the GPU
     for (size_t i = 0; i < (std::max) (candidates.size(), size_t(1)); ++i)
     {
         const wchar_t* path = candidates.empty() ? nullptr : candidates[i].second.c_str();
         if (path != nullptr)
-            LOG_INFO("OpenSR: nvngx_dlss.dll {} ({})", candidates[i].first, wstring_to_string(path));
+        {
+            const auto same =
+                std::find_if(tried.begin(), tried.end(), [&](const std::wstring& t) { return SameFile(t, path); });
+            if (same != tried.end())
+            {
+                LOG_INFO("OpenSR: nvngx_dlss.dll {} ({}): the same file as {}, skipped", candidates[i].first,
+                         wstring_to_string(path), wstring_to_string(*same));
+                continue;
+            }
+            tried.push_back(path);
+            version = Util::GetFileVersionString(path);
+            LOG_INFO("OpenSR: nvngx_dlss.dll {} ({}), version {}", candidates[i].first, wstring_to_string(path),
+                     version.empty() ? "unknown" : version);
+        }
         {
             ScopedSkipVulkanHooks skipVulkanHooks {};
             ScopedCreatingD3DDevice creatingDevice {};
@@ -182,7 +219,11 @@ bool Usable(LUID adapter)
         if (rc == OSR_OK)
         {
             if (path != nullptr)
+            {
                 s_dlssPath = path;
+                s_dlssShown = std::format("{} ({}, {})", wstring_to_string(path),
+                                          version.empty() ? "no version" : version, candidates[i].first);
+            }
             break;
         }
         auto why = RuntimeError();
@@ -190,7 +231,9 @@ bool Usable(LUID adapter)
             why = std::format("not supported here (rc {})", rc);
         LOG_INFO("OpenSR: Check rc={}: {}", rc, why);
         if (firstReason.empty())
-            firstReason = why;
+            firstReason = path != nullptr && !version.empty() && why.find("nvngx_dlss") != std::string::npos
+                              ? std::format("{} (version {})", why, version)
+                              : why;
         // the GPU itself is refused: no DLL changes that
         if (path == nullptr || why.find("nvngx_dlss") == std::string::npos)
             break;
@@ -204,7 +247,8 @@ bool Usable(LUID adapter)
 
     if (s_dlssPath.empty())
     {
-        s_reason = "no nvngx_dlss.dll found, the weights are built from it (put the 310.9.16 one in the opensr folder)";
+        s_reason = "no nvngx_dlss.dll found, the weights are built from it (one of 310.5 or newer, as most recent games "
+                   "ship; or put one in the opensr folder)";
         LOG_INFO("OpenSR: {}", s_reason);
         return false;
     }
@@ -212,7 +256,7 @@ bool Usable(LUID adapter)
     s_reason.clear();
     s_usable = true;
     LOG_INFO("OpenSR: Check passed on adapter {:08X}:{:08X}, weights from {}", (uint32_t) adapter.HighPart,
-             adapter.LowPart, wstring_to_string(s_dlssPath));
+             adapter.LowPart, s_dlssShown);
     return true;
 }
 
@@ -265,6 +309,12 @@ std::wstring DlssPath()
 {
     std::lock_guard lock(s_mutex);
     return s_dlssPath;
+}
+
+std::string DlssShown()
+{
+    std::lock_guard lock(s_mutex);
+    return s_dlssShown;
 }
 
 uint32_t PresetFromConfig()
