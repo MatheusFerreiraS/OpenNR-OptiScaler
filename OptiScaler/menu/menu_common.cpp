@@ -6580,11 +6580,15 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
     const bool d3d9Route = state.swapchainApi == API::DX9 || state.swapchainInteropApi == SwapchainInteropApi::Dx9wDx12;
     outputOptions[fsrfgOutputIndex].set_disabled(d3d9Route, "Unsupported API");
 
-    // OpenFG output requirements: D3D12 through the FSR FG output, or Vulkan with [FrameGen] OpenFGVulkan (experimental)
+    // OpenFG output requirements: D3D12, or D3D11 on the D3D11 -> D3D12 bridge, through the FSR FG output, or Vulkan with
+    // [FrameGen] OpenFGVulkan (experimental)
     auto constexpr openfgOutputIndex = (uint32_t) FGOutput::OpenFG;
     const bool openFgVulkan = state.swapchainApi == API::Vulkan && config->OpenFGVulkan.value_or_default();
-    outputOptions[openfgOutputIndex].set_disabled((state.swapchainApi != API::DX12 && !openFgVulkan) || d3d9Route,
-                                                  "D3D12 only");
+    const bool openFgDx11 =
+        state.swapchainApi == API::DX11 || state.swapchainInteropApi == SwapchainInteropApi::Dx11wDx12;
+    outputOptions[openfgOutputIndex].set_disabled(
+        (state.swapchainApi != API::DX12 && !openFgDx11 && !openFgVulkan) || d3d9Route,
+        "D3D12 and D3D11 games, Vulkan with [FrameGen] OpenFGVulkan");
     outputOptions[dlssgOutputIndex].set_disabled(d3d9Route, "Unsupported API");
 
     if (finalImageOptiFg)
