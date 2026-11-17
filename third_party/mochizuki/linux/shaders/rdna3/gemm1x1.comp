@@ -439,7 +439,7 @@ layout(set = 0, binding = 3, std430) readonly buffer WgtPair4 { fe4m3vec4 wgt_pa
 #ifndef NR_B_V16
 #define NR_B_V16 0
 #endif
-#if NR_B_V16
+#if NR_B_V16 && NR_KFRAG >= 16
 layout(set = 0, binding = 3, std430) readonly buffer WgtU32x4 { uvec4 wgt_u32x4[]; };
 #endif
 #endif
@@ -1395,9 +1395,10 @@ void nr_finish_qkv_pair(NR_FRAG_ACC a, NR_FRAG_ACC b, uint tok0, uint ch0, uint 
         fb[cur][((j)+1)%NR_NFRAG][v]=w2[v]; fb[cur][((j)+1)%NR_NFRAG][v+4]=w3[v]; \
         fb[cur][((j)+1)%NR_NFRAG][v+8]=w6[v]; fb[cur][((j)+1)%NR_NFRAG][v+12]=w7[v]; \
     } }
-#if NR_B_V16
+#if NR_B_V16 && NR_KFRAG >= 16
 // The same records through a 16-byte view: LLPC leaves the f16vec4 reads above eight 8-byte loads with an address
-// each; uvec4 elements are four 16-byte loads.
+// each; uvec4 elements are four 16-byte loads. With fewer k steps a chunk it already merges them (vact, projw, the
+// qkv norms: a few more instructions with the view), so only the 16-step loops take it.
 #undef NR_LDB_J
 #define NR_V16_PUT(dst, base, u) { \
     const uint w_[4] = uint[4]((u).x, (u).y, (u).z, (u).w); \
