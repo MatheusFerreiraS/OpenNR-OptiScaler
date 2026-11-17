@@ -156,7 +156,7 @@ bool Usable(LUID adapter)
 
     if (IdentifyGpu::getPrimaryGpu().vendorId != VendorId::AMD)
     {
-        s_reason = "needs an AMD RX 9000 (RDNA4) GPU";
+        s_reason = "needs an AMD RX 9000 or RX 7000 GPU";
         return false;
     }
 
