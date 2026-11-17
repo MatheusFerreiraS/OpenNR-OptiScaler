@@ -139,10 +139,13 @@ DXGI_FORMAT ResolveBufferFormat(IDXGISwapChain* swapchain, IDXGISwapChain1* swap
 // above one: the resize waits until XeFG lets go.
 void WaitForFgBackBuffers(IDXGISwapChain* swapchain)
 {
+    // FSR FG's swapchain faults on GetBuffer past its buffer count instead of failing
+    DXGI_SWAP_CHAIN_DESC desc {};
+    const UINT count = SUCCEEDED(swapchain->GetDesc(&desc)) && desc.BufferCount != 0 ? std::min(desc.BufferCount, 8u) : 8;
     for (int attempt = 0; attempt < 250; ++attempt)
     {
         bool busy = false;
-        for (UINT i = 0; i < 8 && !busy; ++i)
+        for (UINT i = 0; i < count && !busy; ++i)
         {
             ID3D12Resource* buffer = nullptr;
             if (FAILED(swapchain->GetBuffer(i, IID_PPV_ARGS(&buffer))))
@@ -485,14 +488,18 @@ HRESULT STDMETHODCALLTYPE Dx11wDx12SC::Present(UINT SyncInterval, UINT Flags)
     // and skipping it left XeFG generating, and the pacing hooks on, after Active was unticked.
     // The DLSSG output (OptiScaler's own Streamline; NeuralHub's DLSS-FG on AMD) takes the same guides as XeFG.
     const bool dlssg = State::Instance().activeFgOutput == FGOutput::DLSSG;
-    if (fgHookedPresenter && (State::Instance().activeFgOutput == FGOutput::XeFG || dlssg) &&
+    // OpenFG on FSR FG's swapchain with [FrameGen] OpenFGFinalImage: its own switch, FFX and OpenFG pace it
+    const bool openFg = State::Instance().activeFgOutput == FGOutput::FSRFG && State::Instance().openFgActive &&
+                        Config::Instance()->OpenFGFinalImage.value_or_default();
+    const bool fgOn = openFg ? Config::Instance()->OpenFGEnabled.value_or_default()
+                             : Config::Instance()->FGEnabled.value_or_default();
+    if (fgHookedPresenter && (State::Instance().activeFgOutput == FGOutput::XeFG || dlssg || openFg) &&
         !State::Instance().currentFeature &&
         AmdPresentExperimental::IsTarget() && DlssNr::Backend::PresentRuntimeSupported())
     {
         bool ready = false;
         AmdPresentExperimental::Guides guides;
-        if (neural ||
-            (Config::Instance()->FGEnabled.value_or_default() && State::Instance().activeFgInput == FGInput::Upscaler))
+        if (neural || (fgOn && State::Instance().activeFgInput == FGInput::Upscaler))
         {
             auto settings = DlssNr::AmdBridge::SettingsFromConfig(*Config::Instance(),
                                                                   Config::Instance()->AmdNrScale.value_or_default());
@@ -510,7 +517,7 @@ HRESULT STDMETHODCALLTYPE Dx11wDx12SC::Present(UINT SyncInterval, UINT Flags)
         }
         if (_fg && State::Instance().activeFgInput == FGInput::Upscaler)
         {
-            if (Config::Instance()->FGEnabled.value_or_default())
+            if (fgOn)
             {
                 _fg->StartNewFrame();
                 // XeFG paces with this, as on the D3D9 route. The time between Presents holds XeFG's own wait and
@@ -526,14 +533,14 @@ HRESULT STDMETHODCALLTYPE Dx11wDx12SC::Present(UINT SyncInterval, UINT Flags)
             _fgSwapChain->GetDesc(&desc);
             constants.displayWidth = ready ? guides.width : desc.BufferDesc.Width;
             constants.displayHeight = ready ? guides.height : desc.BufferDesc.Height;
-            if (ready || !_fg->FrameGenerationContext() || !Config::Instance()->FGEnabled.value_or_default())
+            if (ready || !_fg->FrameGenerationContext() || !fgOn)
                 _fg->EvaluateState(_dx12Device, constants);
             if (ready && _fg->IsActive() && !_fg->IsPaused())
             {
                 // As on D3D12: OptiScaler spaces XeFG's presents and the pacing hooks only forward. Their period, fed
                 // back as XeFG's frame time, held the game at it above 2X (Cities: Skylines, 68 fps to 18). Streamline
                 // paces DLSSG's presents itself.
-                if (!dlssg)
+                if (!dlssg && !openFg)
                     MenuOverlayDx::SpaceFrameGeneration();
                 _fg->SetCameraValues(0.1f, 1000.0f, 1.5707963f, float(guides.width) / float(guides.height));
                 _fg->SetMVScale(1.0f, 1.0f);

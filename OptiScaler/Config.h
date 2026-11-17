@@ -1446,6 +1446,9 @@ class Config
     // areas the DLSS-FG weights turn down as a whole are left to them (runtime candidate_gate 0.02), and where both moved
     // frames are taken but still differ (a mirror) the nearer one is used (candidate_pick 0.2); read when it is built
     CustomOptional<bool> OpenFGReflectionGuard { false };
+    // OpenFG with final-image NR (PresentWithoutUpscaler, games without an upscaler): FSR FG's swapchain takes the
+    // optical-flow motion and depth XeFG gets there
+    CustomOptional<bool> OpenFGFinalImage { false };
     // OpenFG on the FSR FG swapchain of a Vulkan game (the game's device gets the runtime's features; OpenFGMultiplier
     // 3..6 at its creation: OpenFG_VkMulti presents the extra frames between FFX's presents); off = FSR FG
     CustomOptional<bool> OpenFGVulkan { false };

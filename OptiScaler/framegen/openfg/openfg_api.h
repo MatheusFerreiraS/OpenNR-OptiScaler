@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT
  * OpenFG runtime: frame generation (DLSS-FG reimplementation, preset C / FG Lite or preset A) recorded into the host's
- * D3D12 command lists. RX 9000 (RDNA4) only for now. docs/FASE8-RUNTIME.md, docs/FASE9-*.md.
+ * D3D12 command lists (or Vulkan). RX 9000 (RDNA4), and RX 7000 / RDNA 3.5 (gfx11) with the net-gfx11 kernels.
+ * docs/FASE8-RUNTIME.md, docs/FASE9-*.md.
  *
  * Per real frame, two recordings with the same slot (0..OFG_SLOTS-1, e.g. frame id % 4):
  *   1. OfgRecordFrameInputs: depth, motion vectors, HUD-less and UI are copied into the slot (on a list that runs

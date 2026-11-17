@@ -53,6 +53,8 @@ static uint32_t _nrGraphicsFamily = UINT32_MAX;
 
 static std::mutex _vkApiVersionMutex;
 static std::unordered_map<VkInstance, uint32_t> _instanceApiVersions;
+// what the driver was given, after the FG raise: OpenFG's kernels need a 1.3 instance in fact, not only asked for
+static std::unordered_map<VkInstance, uint32_t> _instanceDriverApiVersions;
 static std::unordered_map<VkPhysicalDevice, VkInstance> _physicalDeviceInstances;
 
 static std::mutex _surfaceWindowsMutex;
@@ -461,6 +463,7 @@ static void UntrackInstance(VkInstance instance)
 {
     std::scoped_lock lock(_vkApiVersionMutex);
     _instanceApiVersions.erase(instance);
+    _instanceDriverApiVersions.erase(instance);
 
     for (auto it = _physicalDeviceInstances.begin(); it != _physicalDeviceInstances.end();)
     {
@@ -596,6 +599,10 @@ static VkResult hkvkCreateInstance(const VkInstanceCreateInfo* pCreateInfo, cons
         {
             std::scoped_lock lock(_vkApiVersionMutex);
             _instanceApiVersions[*pInstance] = requestedApiVersion;
+            _instanceDriverApiVersions[*pInstance] =
+                localCreateInfo.pApplicationInfo != nullptr && localCreateInfo.pApplicationInfo->apiVersion != 0
+                    ? localCreateInfo.pApplicationInfo->apiVersion
+                    : VK_API_VERSION_1_0;
         }
 
         State::Instance().VulkanInstance = *pInstance;
@@ -787,13 +794,24 @@ static VkResult hkvkCreateDevice(VkPhysicalDevice physicalDevice, const VkDevice
         VkDeviceCreateInfo openFgInfo {};
         void* openFgSetup = nullptr;
         const VkDeviceCreateInfo* createInfo = &localCreateInfo;
-        if (fg != nullptr && OpenFG::VkWanted() &&
-            // the instance was raised to 1.3 above (its tracked version is the game's own); untracked: unknown, refused
-            OpenFG::PrepareVkDevice(physicalDevice,
-                                    requestedApiVersion ? std::max<uint32_t>(requestedApiVersion, VK_API_VERSION_1_3) : 0,
-                                    &localCreateInfo, &openFgInfo, &openFgSetup))
+        if (fg != nullptr && OpenFG::VkWanted())
         {
-            createInfo = &openFgInfo;
+            // the version the driver got for this instance (raised above unless that create was skipped); untracked:
+            // unknown, refused
+            uint32_t driverApiVersion = 0;
+            {
+                std::scoped_lock lock(_vkApiVersionMutex);
+                if (auto it = _instanceDriverApiVersions.find(physicalDeviceInstance);
+                    it != _instanceDriverApiVersions.end())
+                    driverApiVersion = it->second;
+            }
+
+            LOG_INFO("OpenFG Vulkan: instance API version {}.{} (the game asked for {}.{})",
+                     VK_API_VERSION_MAJOR(driverApiVersion), VK_API_VERSION_MINOR(driverApiVersion),
+                     VK_API_VERSION_MAJOR(requestedApiVersion), VK_API_VERSION_MINOR(requestedApiVersion));
+
+            if (OpenFG::PrepareVkDevice(physicalDevice, driverApiVersion, &localCreateInfo, &openFgInfo, &openFgSetup))
+                createInfo = &openFgInfo;
         }
 
         // OpenRR in a Vulkan game: the runtime's kernels run on this device, so what they need goes in now (the
@@ -1678,6 +1696,7 @@ void VulkanHooks::Hook(HMODULE vulkan1)
 
         std::scoped_lock lock(_vkApiVersionMutex);
         _instanceApiVersions.clear();
+        _instanceDriverApiVersions.clear();
         _physicalDeviceInstances.clear();
     }
 }
@@ -1767,6 +1786,7 @@ void VulkanHooks::Unhook()
 
         std::scoped_lock lock(_vkApiVersionMutex);
         _instanceApiVersions.clear();
+        _instanceDriverApiVersions.clear();
         _physicalDeviceInstances.clear();
     }
 }
