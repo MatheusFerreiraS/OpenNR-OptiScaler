@@ -4,8 +4,11 @@
 #    old = the matrix body as 0.6.10 ships it (g_vitattncm), forced at every size
 #    fix = the same body with the partial last key chunk written without a matrix chosen between a load and zeros,
 #          forced at every size
-# Then the driver's own machine code (VK_AMD_shader_info) of every RX 7000 kernel and of both bodies, for reading.
-# Sizes with an RX 9070 XT reference are scored against it; the others against this card's own nat run.
+#    v16 = fix with the GEMMs that read their weight records through a 16-byte view (variants\v16, swapped into
+#          shaders-rdna3 for that set only; variants\ship puts the shipped ones back): same values, fewer loads
+# Then the driver's own machine code (VK_AMD_shader_info) of the kernels, both bodies and the v16 GEMMs, for reading.
+# Sizes with an RX 9070 XT reference are scored against it; the others against this card's own nat run. Every
+# old/fix/v16 run 1 is also compared with nat's, and v16's with fix's (the same math: it should be identical).
 # Our own testing only: KIT_FORCE_RDNA3=1 runs the RDNA3 network on any card, KIT_QUICK=1 two sizes,
 # KIT_QUIET=1 opens no Explorer at the end.
 $ErrorActionPreference = 'Continue'
@@ -22,6 +25,10 @@ foreach ($d in $result, $work, (Join-Path $work 'ref')) {
     New-Item -ItemType Directory -Path $d | Out-Null
 }
 Get-ChildItem -LiteralPath $files -Recurse -Include *.exe, *.dll | Unblock-File -ErrorAction SilentlyContinue
+$shipped = Join-Path $files 'dlssnr-amd\shaders-rdna3'
+function Swap($from) { Copy-Item -Path (Join-Path $files "variants\$from\*.spv") -Destination $shipped -Force }
+Swap 'ship'
+New-Item -ItemType Directory -Path (Join-Path $work 'nat'), (Join-Path $work 'fix') | Out-Null
 Start-Transcript -LiteralPath (Join-Path $result 'console.txt') | Out-Null
 $summary = New-Object System.Collections.Generic.List[string]
 $short = New-Object System.Collections.Generic.List[string]
@@ -74,7 +81,7 @@ function SetEnv($vars) { foreach ($k in $vars.Keys) { Set-Item -Path "Env:$k" -V
 function ClearEnv($vars) { foreach ($k in $vars.Keys) { Remove-Item -Path "Env:$k" -ErrorAction SilentlyContinue } }
 
 Write-Host ''
-Write-Host 'OpenNR RX 7000 ViT attention kit. This takes about 15 to 25 minutes. Please do not close this window.'
+Write-Host 'OpenNR RX 7000 ViT attention kit. This takes about 20 to 30 minutes. Please do not close this window.'
 Write-Host ''
 
 Write-Host '[1/5] System and Vulkan...'
@@ -187,7 +194,7 @@ function Score($bin, $c, $out) {
     return @{ psnr = -1.0; text = $d; bad = 0; min = 45 }
 }
 
-$good = @{}; $vary = @{}; $msAll = @{}; $steps = @{}
+$good = @{}; $vary = @{}; $msAll = @{}; $steps = @{}; $sameFix = @{}
 function RunSet($set, $pics, $runs) {
     $tag = $set.tag
     $good[$tag] = @(); $vary[$tag] = @(); $msAll[$tag] = @{}; $steps[$tag] = @{}
@@ -195,7 +202,7 @@ function RunSet($set, $pics, $runs) {
         $name = $c.name
         Write-Host "    $name ..."
         $dir = Join-Path $result "runs\$tag\$name"
-        $scores = @(); $fails = @(); $info = $null; $ms = @(); $st = @{}
+        $scores = @(); $fails = @(); $info = $null; $ms = @(); $st = @{}; $cross = @()
         for ($k = 1; $k -le $runs; ++$k) {
             $r = E2E "$tag.$name.r$k" $c.w $c.h $set.vars $dir
             if ($r.net -eq 'FP8' -and -not $forced) { $script:notRdna3 = $true; break }
@@ -204,6 +211,14 @@ function RunSet($set, $pics, $runs) {
             if ($r.ms) { $ms += [double]$r.ms }
             foreach ($kk in $r.steps.Keys) { if (-not $st.ContainsKey($kk)) { $st[$kk] = @() }; $st[$kk] += $r.steps[$kk] }
             if ($tag -eq 'nat' -and $k -eq 1 -and -not $c.ref) { Copy-Item -LiteralPath (Join-Path $files $r.bin) -Destination (Join-Path $files "work\ref\$name.bin") }
+            if ($k -eq 1 -and $tag -in 'nat', 'fix') { Copy-Item -LiteralPath (Join-Path $files $r.bin) -Destination (Join-Path $files "work\$tag\$name.bin") }
+            if ($k -eq 1) {
+                foreach ($o in $(if ($tag -eq 'v16') { 'nat', 'fix' } elseif ($tag -ne 'nat') { , 'nat' } else { @() })) {
+                    if (Test-Path -LiteralPath (Join-Path $files "work\$o\$name.bin")) {
+                        $cross += "vs $o " + (RunsDiff "work\$o\$name.bin" $r.bin $c.w $c.h (Join-Path $dir "vs_$o.txt"))
+                    }
+                }
+            }
             $scores += Score $r.bin $c (Join-Path $dir "compare_r$k.txt")
         }
         if ($script:notRdna3) { return }
@@ -224,8 +239,9 @@ function RunSet($set, $pics, $runs) {
         foreach ($kk in $st.Keys) { $steps[$tag]["$name|$kk"] = ($st[$kk] | Measure-Object -Average).Average }
         $vit = if ($st.ContainsKey('vitattn')) { ", vitattn $((($st['vitattn'] | Measure-Object -Average).Average).ToString('0.000')) ms" } else { '' }
         $extra = if ($info) { "$($info.net), $($info.vit), network ms $(($ms | ForEach-Object { $_.ToString('0.00') }) -join ' / ')$vit, first $($info.build)" } else { '' }
-        Line ("{0} {1,-4} {2,-9}: {3}; runs {4}; {5}" -f $verdict, $tag, $name, (($scores | ForEach-Object { $_.text }) -join ' / '),
-              $(if ($diffs.Count) { $diffs -join ', ' } else { '-' }), $extra)
+        Line ("{0} {1,-4} {2,-9}: {3}; runs {4}; {5}{6}" -f $verdict, $tag, $name, (($scores | ForEach-Object { $_.text }) -join ' / '),
+              $(if ($diffs.Count) { $diffs -join ', ' } else { '-' }), $(if ($cross.Count) { ($cross -join ', ') + '; ' } else { '' }), $extra)
+        if ($tag -eq 'v16') { $sameFix[$name] = @($cross | Where-Object { $_ -match '^vs fix identical' }).Count -eq 1 }
         foreach ($f in $fails) { Line "     $f" }
     }
 }
@@ -233,19 +249,21 @@ function RunSet($set, $pics, $runs) {
 $sets = @(
     @{ tag = 'nat'; what = 'native ViT attention'; vars = @{ NR_RDNA3_VITATTN = 'native' }; runs = 1 },
     @{ tag = 'old'; what = 'matrix ViT attention as 0.6.10 ships it'; vars = @{ NR_RDNA3_VITATTN = (Join-Path $files 'variants\old\g_vitattncm.spv') }; runs = 2 },
-    @{ tag = 'fix'; what = 'matrix ViT attention, fixed'; vars = @{ NR_RDNA3_VITATTN = (Join-Path $files 'variants\fix\g_vitattncm.spv') }; runs = 2 })
+    @{ tag = 'fix'; what = 'matrix ViT attention, fixed'; vars = @{ NR_RDNA3_VITATTN = (Join-Path $files 'variants\fix\g_vitattncm.spv') }; runs = 2 },
+    @{ tag = 'v16'; what = 'fixed, with the 16-byte weight loads'; vars = @{ NR_RDNA3_VITATTN = (Join-Path $files 'variants\fix\g_vitattncm.spv') }; runs = 2; swap = 'v16' })
 $step = 0
 if ($model) {
     foreach ($set in $sets) {
         ++$step
-        Write-Host "[3/5] Pictures ($step/3), $($set.what): $($Pics.Count) sizes x $($set.runs) runs..."
-        RunSet $set $Pics $set.runs
+        Write-Host "[3/5] Pictures ($step/$($sets.Count)), $($set.what): $($Pics.Count) sizes x $($set.runs) runs..."
+        if ($set.swap) { Swap $set.swap }
+        try { RunSet $set $Pics $set.runs } finally { if ($set.swap) { Swap 'ship' } }
         if ($script:notRdna3) { Line 'SKIPPED the pictures: this card picked the FP8 network (not an RX 7000)'; break }
     }
 }
 $csv = New-Object System.Collections.Generic.List[string]
 $csv.Add('set,size,kernel,ms')
-foreach ($t in 'nat', 'old', 'fix') {
+foreach ($t in 'nat', 'old', 'fix', 'v16') {
     if (-not $steps.ContainsKey($t)) { continue }
     foreach ($k in ($steps[$t].Keys | Sort-Object)) { $p = $k -split '\|'; $csv.Add("$t,$($p[0]),$($p[1]),$($steps[$t][$k].ToString('0.0000', [Globalization.CultureInfo]::InvariantCulture))") }
 }
@@ -256,37 +274,46 @@ Set-Content -LiteralPath (Join-Path $result 'kernel-times.csv') -Value $csv
 Write-Host '[4/5] The driver''s machine code for some of the kernels (5 to 10 minutes)...'
 $isa = Join-Path $result 'isa'
 New-Item -ItemType Directory -Path $isa | Out-Null
-$spv = @('attn', 'ffwd3', 'fswin32nh', 'fswinfusedup64', 'fswinpup256', 'gemmproj', 'gemmprojc', 'gemmprojt', 'gemmvact',
+$spv = @('attn', 'ffwd3', 'fswin32nh', 'fswinfusedup64', 'gemmproj', 'gemmprojc', 'gemmprojt', 'gemmvact',
          'gemmvqkvs', 'vitattn') | ForEach-Object { "dlssnr-amd\shaders-rdna3\g_$_.spv" }
 $code = Run 'isadump.exe' ("--out `"$isa`" " + ($spv -join ' ')) (Join-Path $result 'isa-shipped.txt') 30
 $n = @(Get-ChildItem -LiteralPath $isa -Filter '*.isa').Count
-foreach ($b in 'old', 'fix') {
+$want = $spv.Count
+foreach ($b in 'old', 'fix', 'v16') {
     $d = Join-Path $isa $b
     New-Item -ItemType Directory -Path $d | Out-Null
-    $null = Run 'isadump.exe' "--out `"$d`" variants\$b\g_vitattncm.spv" (Join-Path $result "isa-$b.txt") 10
+    $list = @(Get-ChildItem -LiteralPath (Join-Path $files "variants\$b") -Filter '*.spv' | ForEach-Object { "variants\$b\$($_.Name)" })
+    $want += $list.Count
+    $null = Run 'isadump.exe' ("--out `"$d`" " + ($list -join ' ')) (Join-Path $result "isa-$b.txt") 10
     $n += @(Get-ChildItem -LiteralPath $d -Filter '*.isa').Count
 }
 $dev = First (Join-Path $result 'isa-shipped.txt') '^# '
-Line ("{0} driver machine code: {1} of {2} kernels{3}" -f $(if ($n -eq $spv.Count + 2) { 'PASS' } else { 'FAIL' }), $n, ($spv.Count + 2),
+Line ("{0} driver machine code: {1} of {2} kernels{3}" -f $(if ($n -eq $want) { 'PASS' } else { 'FAIL' }), $n, $want,
       $(if ($dev) { " ($($dev.Substring(2)))" } else { " (isadump exit $(Hex $code))" }))
 
 Write-Host '[5/5] Writing the result...'
 if ($script:notRdna3) { $short.Add('This card did not take the RX 7000 network, so the pictures were skipped. Please tell us which card this is.') }
 else {
-    foreach ($t in 'nat', 'old', 'fix') {
+    foreach ($t in 'nat', 'old', 'fix', 'v16') {
         if (-not $good.ContainsKey($t)) { continue }
         $ms = ($msAll[$t].Keys | Sort-Object { [int]($_ -split 'x')[-1] } | ForEach-Object { "$_ $($msAll[$t][$_].ToString('0.00'))" }) -join ', '
         $short.Add(("{0,-4}: right and steady at: {1}; changes run to run: {2}; network ms: {3}" -f $t,
                     $(if ($good[$t].Count) { $good[$t] -join ', ' } else { 'none' }), $(if ($vary[$t].Count) { $vary[$t] -join ', ' } else { 'none' }), $ms))
     }
+    if ($sameFix.Count) {
+        $off = @($sameFix.Keys | Where-Object { -not $sameFix[$_] })
+        $short.Add("v16 the same picture as fix: $(if ($off.Count) { "NO at $($off -join ', ')" } else { 'yes, at every size' })")
+    }
 }
 $head = @("OpenNR RX 7000 ViT attention kit, $((Get-Date).ToString('yyyy-MM-dd HH:mm')), $([int]((Get-Date) - $t0).TotalMinutes) min", '',
           'IN SHORT') + ($short | ForEach-Object { "  $_" }) + @('', 'DETAILS')
 $tail = @('', 'How to read this: nat = native ViT attention; old = the matrix ViT attention as 0.6.10 ships it; fix = the same',
-          'matrix body with its last, partly filled key block fixed. All three by the driver''s compiler, forced at every size.',
+          'matrix body with its last, partly filled key block fixed; v16 = fix with 16-byte weight loads in the GEMMs (same',
+          'values: "vs fix identical" expected). All by the driver''s compiler, forced at every size.',
           'GOOD = every run 40 dB or more from the RX 9070 XT (sizes without a reference: 45 dB or more from this card''s nat',
           'run) and the two runs identical. network ms = the network''s GPU time a frame. kernel-times.csv: each kernel''s GPU ms',
-          'a frame. isa\: the driver''s machine code of each kernel (isa\old, isa\fix: the two matrix bodies). Raw logs in runs\.')
+          'a frame. isa\: the driver''s machine code of each kernel (isa\old, isa\fix: the two matrix bodies; isa\v16: the',
+          'GEMMs with 16-byte loads). Raw logs in runs\.')
 Set-Content -LiteralPath (Join-Path $result 'SUMMARY.txt') -Value ($head + $summary + $tail)
 Stop-Transcript | Out-Null
 Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
