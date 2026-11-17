@@ -1456,6 +1456,13 @@ class Pacer final : public IDXGISwapChain4
                 CopyAndPresent(_staging[job.set], D3D12_RESOURCE_STATE_COMMON, job.sync, job.flags, nullptr, 0, false,
                                std::max(realTarget, Clock::now()));
                 ++_stats.shownReal;
+#ifdef OPENFG_PACER_STANDALONE
+                // after the real frame's P line: hand-over -> generated ready, -> real present, picked up late, ready then
+                if (FILE* f = Trace())
+                    fprintf(f, "R %.3f %.3f %.3f %d %u\n", readyMs,
+                            Ms(Clock::now() - job.start),
+                            Ms(markStart - job.start), (int) readyAtPickup, gens);
+#endif
 
                 // the spacing of this real frame's presents (the frame time graph): longest, shortest, the first
                 if (gens > 0 && _jobGapFirst >= 0.0 && _jobGapMax < 100.0)
@@ -1545,6 +1552,15 @@ class Pacer final : public IDXGISwapChain4
         return on;
 #endif
     }
+
+#ifdef OPENFG_PACER_STANDALONE
+    // OPENFG_PRESENT_TRACE=<file>: each own present's time, and after a real frame's present its delays (pacer tools)
+    static FILE* Trace()
+    {
+        static FILE* f = getenv("OPENFG_PRESENT_TRACE") ? fopen(getenv("OPENFG_PRESENT_TRACE"), "w") : nullptr;
+        return f;
+    }
+#endif
 
     static int BrakeMode()
     {
@@ -2249,6 +2265,10 @@ class Pacer final : public IDXGISwapChain4
             }
             _lastShown = t, _declareUntil = t + std::chrono::seconds(2);
             s_lastOwnPresent = t.time_since_epoch().count();
+#ifdef OPENFG_PACER_STANDALONE
+            if (FILE* f = Trace())
+                fprintf(f, "P %.4f\n", Ms(t.time_since_epoch()));
+#endif
         }
         ++_stats.presents;
         ++_presentCount;
