@@ -1352,7 +1352,21 @@ class Pacer final : public IDXGISwapChain4
             // thread is still on the previous frame: counted as lateness that squeezed every frame into about half
             // an interval (5 steps of ~1.5 ms and one of ~9.5 ms at 6X/58, the saw on the frame time graph), a
             // squeeze that feeds itself. The real frame shows that much later instead (5/6 of the squeeze at 6X).
-            const double behind = EvenSpacing() && !readyAtPickup ? 0.0 : Ms(markStart - job.start);
+            bool gpuLate = EvenSpacing() != 0 && !readyAtPickup;
+#ifdef OPENFG_PACER_STANDALONE
+            // OPENFG_EVEN_SPACING=2: only with the GPU proven behind (the next real frame handed over before this one's
+            // generated frames were done on the GPU)
+            if (gpuLate && EvenSpacing() == 2)
+            {
+                lock.lock();
+                gpuLate = false;
+                for (const auto& w : _jobs)
+                    if (w.seq > job.seq && w.set != LooseSet)
+                        gpuLate = true;
+                lock.unlock();
+            }
+#endif
+            const double behind = gpuLate ? 0.0 : Ms(markStart - job.start);
 
             if (behind > 0.5)
             {
@@ -1543,13 +1557,13 @@ class Pacer final : public IDXGISwapChain4
 
     // [FrameGen] OpenFGEvenSpacing: only a backlog of the pacer's own shortens a real frame's span, not the GPU
     // still generating at the pick-up (off: as before)
-    static bool EvenSpacing()
+    static int EvenSpacing()
     {
 #ifndef OPENFG_PACER_STANDALONE
-        return Config::Instance()->OpenFGEvenSpacing.value_or_default();
+        return Config::Instance()->OpenFGEvenSpacing.value_or_default() ? 1 : 0;
 #else
-        static const bool on = getenv("OPENFG_EVEN_SPACING") && atoi(getenv("OPENFG_EVEN_SPACING")) != 0;
-        return on;
+        static const int mode = getenv("OPENFG_EVEN_SPACING") ? atoi(getenv("OPENFG_EVEN_SPACING")) : 0;
+        return mode;
 #endif
     }
 
@@ -2636,7 +2650,7 @@ class Pacer final : public IDXGISwapChain4
                      _stats.gapJobs ? _stats.gapLongSum / _stats.gapJobs : 0.0,
                      _stats.gapJobs ? _stats.gapShortSum / _stats.gapJobs : 0.0,
                      _stats.gapJobs ? _stats.gapFirstSum / _stats.gapJobs : 0.0, _stats.gapFirstLongest, _stats.gapJobs,
-                     _stats.readyFirst, EvenSpacing());
+                     _stats.readyFirst, EvenSpacing() != 0);
 
         // the game's frame against the GPU (latency markers): how far it runs ahead, what the frame brake takes off
         if (_stats.qeCount + _stats.freeBefore + _stats.inexact > 0)
