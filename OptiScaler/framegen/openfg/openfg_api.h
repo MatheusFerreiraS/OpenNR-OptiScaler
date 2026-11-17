@@ -30,7 +30,9 @@
 extern "C" {
 #endif
 
-#if defined(OPENFG_BUILD)
+#if defined(OPENFG_STATIC)   /* the runtime built into another module (OpenFG.asi) */
+#define OFG_API
+#elif defined(OPENFG_BUILD)
 #define OFG_API __declspec(dllexport)
 #else
 #define OFG_API __declspec(dllimport)
@@ -92,9 +94,10 @@ typedef struct OfgCreateInfo {
                                     output is that warp; sharper text / highlights, ~+0.15 ms per generated frame at 1080p */
     uint32_t hdr_space;          /* RGBA16F (scRGB) only: 0 = SDR-like working space (paper white 200 nits, highlights
                                     compressed above it; default), 1 = PQ BT.2020 as before */
-    uint32_t ui_recompose;       /* optional (preset C): 0 = off, UI blended as the DLSS-FG does; 1 = on UI pixels the
-                                    HUD-less of both frames moved and blended plus the UI of the nearer real frame (no
-                                    ghosted counters / minimap); 3 = auto: 1 only on frames with a UI texture (`ui`) */
+    uint32_t ui_recompose;       /* optional (preset C, frames with a HUD-less): 0 = off, UI blended as the DLSS-FG does;
+                                    1 = the generated frame made from the HUD-less of both frames, the UI of the nearer
+                                    real frame over it (no HUD moving with the scene, no ghosted counters / minimap);
+                                    3 = auto: 1 on frames with both a HUD-less and a UI texture (`ui`), else 0 */
     float candidate_blend;       /* optional (preset C): 0 = off; > 0 = where the two moved frames agree (mean |difference|
                                     below this, e.g. 0.1) the generated pixel is them blended by t, without the DLSS-FG
                                     weights that mix the unmoved frames back in; sharper, no extra cost */
@@ -147,6 +150,8 @@ typedef struct OfgInfo {
     char gpu_name[64];
     uint32_t preset;             /* OfgPreset in use */
     uint32_t last_count;         /* generated frames of the last OfgRecordGenerate */
+    uint32_t ui_recompose_active;   /* 1: the last generated frame had its UI recomposed (ui_recompose 1, or 3 = auto
+                                       with the inputs it takes); OfgGetInfo fills hosts' older, shorter OfgInfo too */
 } OfgInfo;
 
 OFG_API uint32_t OfgGetAbiVersion(void);

@@ -75,7 +75,7 @@ uint32_t s_preset = OFG_PRESET_C;
 bool s_guard = false;
 bool s_hdr10 = false;
 bool s_sharp = false;
-// OfgCreateInfo.ui_recompose: 0 / 1 as set, 3 (auto, unset) = on only with a UI texture from the game
+// OfgCreateInfo.ui_recompose: 0 / 1 as set, 3 (auto, unset) = on when the game gives a HUD-less and a UI texture
 uint32_t s_uiRecompose = 0;
 
 uint32_t UiRecompose()
@@ -686,6 +686,19 @@ void Timings(float& realMs, float& generatedMs, uint32_t& count)
         realMs = info.gpu_ms_real;
         generatedMs = info.gpu_ms_generated;
     }
+}
+
+bool UiRecomposeActive()
+{
+    std::lock_guard<std::mutex> lock(s_mutex);
+    OfgContext* ctx = VkUsed() ? VkContext() : s_ctx;
+
+    if (ctx == nullptr || s_info == nullptr)
+        return false;
+
+    // runtimes before ui_recompose_active fill the shorter struct and say so in size
+    OfgInfo info { sizeof(info) };
+    return s_info(ctx, &info) == OFG_OK && info.size >= sizeof(info) && info.ui_recompose_active != 0;
 }
 
 void Shutdown()

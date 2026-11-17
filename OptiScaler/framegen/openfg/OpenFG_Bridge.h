@@ -73,6 +73,8 @@ bool GenerateIndexed(ID3D12GraphicsCommandList* list, uint32_t slot, uint32_t in
 std::string Status();
 // GPU time of the last frames (ms), zero when unknown; count = generated frames of the last real one
 void Timings(float& realMs, float& generatedMs, uint32_t& count);
+// The runtime recomposed the HUD of the last generated frame (HUD recompose on, or auto with the inputs it takes)
+bool UiRecomposeActive();
 
 void Shutdown();
 

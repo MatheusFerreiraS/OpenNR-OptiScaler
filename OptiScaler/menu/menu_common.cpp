@@ -6862,7 +6862,14 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
                            "Sharper with a high base frame rate\n"
                            "Can leave trails in fast motion or with a low base frame rate");
             ImGui::SameLine(0.0f, 6.0f);
-            ConfigCheckbox("HUD recompose", config->OpenFGUiRecompose, "Keeps the HUD from ghosting");
+            // unset = auto: the box shows what the runtime does (on when the game gives a HUD-less and a UI texture)
+            bool hudRecompose = config->OpenFGUiRecompose.has_value() ? config->OpenFGUiRecompose.value()
+                                                                      : OpenFG::UiRecomposeActive();
+
+            if (ImGui::Checkbox("HUD recompose", &hudRecompose))
+                config->OpenFGUiRecompose = hudRecompose;
+
+            ShowTooltip("Keeps the HUD from ghosting");
             ConfigCheckbox("Even spacing", config->OpenFGEvenSpacing,
                            "4X and up: keeps the frames evenly spaced\n"
                            "With the GPU at its limit the real frame shows a few ms later");
