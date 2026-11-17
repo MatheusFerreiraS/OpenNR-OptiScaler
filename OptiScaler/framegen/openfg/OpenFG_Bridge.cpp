@@ -641,6 +641,9 @@ std::string Status()
     if (VkUsed())
         return VkStatus();
 
+    if (State::Instance().swapchainApi == API::Vulkan && !Config::Instance()->OpenFGVulkan.value_or_default())
+        return "Vulkan, off ([FrameGen] OpenFGVulkan=false): FSR FG makes the frames";
+
     std::lock_guard<std::mutex> lock(s_mutex);
 
     switch (s_phase)
@@ -866,6 +869,8 @@ bool PrepareVkDevice(VkPhysicalDevice physicalDevice, uint32_t instanceApiVersio
 {
     *setup = nullptr;
     std::lock_guard<std::mutex> lock(s_mutex);
+    // the menu speaks of the Vulkan side from here on, a refusal's reason included
+    s_vkUsed = true;
 
     if (!Load() || s_prepareVk == nullptr || s_finishVk == nullptr || s_createVk == nullptr)
     {
@@ -942,6 +947,14 @@ bool RecordInputsVk(VkPhysicalDevice physicalDevice, VkDevice device, PFN_vkGetD
 
     if (s_vk.ctx == nullptr || !sameSetup)
     {
+        // what a new game shows first: its inputs as the runtime will read them
+        LOG_INFO("OpenFG Vulkan inputs: depth VkFormat {} {}x{} layout {}, MVs VkFormat {} {}x{} layout {}, render {}x{}, "
+                 "MV scale {:.6f} {:.6f}, inverted depth {}, HUD-less {}, UI {}",
+                 (int) in.depth.format, in.depth.width, in.depth.height, (int) in.depth.layout,
+                 (int) in.motionVectors.format, in.motionVectors.width, in.motionVectors.height,
+                 (int) in.motionVectors.layout, in.renderWidth, in.renderHeight, in.mvScale[0], in.mvScale[1],
+                 in.invertedDepth, in.hudless.image != VK_NULL_HANDLE ? (int) in.hudless.format : -1,
+                 in.ui.image != VK_NULL_HANDLE ? (int) in.ui.format : -1);
         StartBuildVk(physicalDevice, device, getDeviceProcAddr, width, height, format, hdr10);
         return false;
     }
