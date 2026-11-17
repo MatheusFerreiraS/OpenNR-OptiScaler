@@ -1469,21 +1469,30 @@ void RenderMenu(Config* config, float menuResScale)
             {
                 ScopedIndent indent {};
                 MochizukiRenoGroup(config, 7);
-                // ACO: the RX 6000 network takes dlssnr-amd\aco-gfx103x when it is there (MochizukiNrRuntime.cpp
-                // Rdna2Aco); none is made for the RX 7000 one yet. Neither has an int4 variant.
+                // ACO: the FP16 networks take their own bundle, read once a process (MochizukiNrRuntime.cpp Rdna3Aco,
+                // Rdna2Aco); without it the key changes nothing. The installer ships aco-gfx11, aco-gfx103x only kits.
                 const bool rx6000 = fp16Net && !std::strcmp(card, "RX 6000");
-                ImGui::BeginDisabled(fp16Net && !rx6000);
+                const wchar_t* bundle = rx6000 ? L"aco-gfx103x" : L"aco-gfx11";
+                std::error_code ec;
+                const auto bundleDir = Util::DllPath().parent_path() / L"dlssnr-amd" / bundle;
+                const bool acoFiles = !fp16Net || (std::filesystem::exists(bundleDir / L"records", ec) &&
+                                                   std::filesystem::exists(bundleDir / L"shaders", ec));
+                ImGui::BeginDisabled(!acoFiles);
                 bool aco = config->MochizukiAco.value_or_default();
                 if (ImGui::Checkbox("ACO machine code (restart)", &aco))
                     config->MochizukiAco = aco;
                 ImGui::EndDisabled();
                 const std::string acoOff = MenuLocale::Printf(
-                    "Not on the %s: ACO's machine code is made for the RX 9000 only, so the\ndriver compiles "
-                    "the %s network.", card, card);
-                HelpMarker(rx6000 ? "On the RX 6000: runs ACO's gfx10.3 machine code when dlssnr-amd\\aco-gfx103x is"
-                                    "\ninstalled (experimental); without it, or with this off, the driver compiles the"
-                                    "\nnetwork. Save Settings and start the game again to apply it."
-                           : fp16Net ? acoOff.c_str()
+                    "Not on this install: dlssnr-amd\\%s is missing, so the driver compiles\nthe %s network.",
+                    rx6000 ? "aco-gfx103x" : "aco-gfx11", card);
+                HelpMarker(!acoFiles ? acoOff.c_str()
+                           : rx6000 ? "On the RX 6000: runs ACO's gfx10.3 machine code when dlssnr-amd\\aco-gfx103x is"
+                                      "\ninstalled (experimental); without it, or with this off, the driver compiles the"
+                                      "\nnetwork. Save Settings and start the game again to apply it."
+                           : fp16Net ? "On the RX 7000: ACO's machine code runs the kernels where it is faster, while the"
+                                       "\nnetwork is between 1152x648 and 2560x1440; the driver compiles the rest. Off: the"
+                                       "\ndriver compiles the whole network, slower, useful to rule ACO out when something"
+                                       "\nlooks wrong. Save Settings and start the game again to apply it."
                                  : "Runs the network as machine code made in advance by ACO, the Linux driver's compiler,"
                                    "\ninstead of compiling it with AMD's Windows one: about a fifth faster, the same picture."
                                    "\nCC_SMALL_FP8_EXPERIMENTAL and CC_SILVER_AARDWOLD_OPTIMIZED need it. Tested by its"
