@@ -98,6 +98,12 @@ namespace nr { thread_local const std::atomic<bool>* build_cancel = nullptr; }
 // Fewer, heavier subgroups: 4K -14% a layer, 1080p +3%.
 // The subgroups of an ffwd3 workgroup share one weight group and take
 // consecutive token tiles (ffwd3_t.comp NR_FFWD_GMAJOR); must match the SPVs.
+// 1 once shaders-rdna3 carries the g_vitattncm.spv whose partial last key block loads no zero matrix (the driver
+// dropped that zero, so 240 and 288 tokens came out wrong): the driver's matrix ViT attention then runs at every
+// size (NR_RDNA3_VITATTN_COOP_MIN 0). Flip only together with that payload.
+#ifndef NR_RDNA3_VITATTN_FIXED
+#define NR_RDNA3_VITATTN_FIXED 0
+#endif
 #ifndef NR_GEMM_REMAP_HOST
 #define NR_GEMM_REMAP_HOST 0  // gemm1x1 NR_GEMM_REMAP_PC workgroup order; must match the SPVs
 #endif
@@ -6158,13 +6164,13 @@ void NrSession::create_kernels(const std::string& spv_dir, const std::set<std::s
             // vitattn: the native body is right on gfx11 at every size. The cooperative-matrix one (g_vitattncm, 0.5.8's)
             // is faster; the driver's compile of it was wrong at 240 and 288 tokens (1152x648, 1280x720) and right from 448
             // (1706x960) to 2160 (3840x2160) on the RX 7900 XTX and 7800 XT, so it runs from NR_RDNA3_VITATTN_COOP_MIN tokens
-            // (448). ACO's compile of it (aco-gfx11\shaders\g_vitattn.spv, its record in the bundle) was right at 240-960
+            // (448; 0 with NR_RDNA3_VITATTN_FIXED). ACO's compile of it (aco-gfx11\shaders\g_vitattn.spv, its record in the bundle) was right at 240-960
             // and is faster still: it runs there when the bundle is in use. NR_RDNA3_VITATTN=coop / native forces the
             // driver's matrix or native body.
             if (d.kern == "vitattn" && d.push.size() >= 12) {
                 uint32_t tokens = 0;
                 std::memcpy(&tokens, d.push.data() + 8, 4);
-                const uint32_t min_tokens = env_u32("NR_RDNA3_VITATTN_COOP_MIN", 448);
+                const uint32_t min_tokens = env_u32("NR_RDNA3_VITATTN_COOP_MIN", NR_RDNA3_VITATTN_FIXED ? 0 : 448);
                 const std::string cm = spv_dir + "/g_vitattncm.spv";
                 if (mode == "coop" || mode == "native") p = own;
                 const char* body = p != own ? "ACO-cooperative-matrix" : "native";
