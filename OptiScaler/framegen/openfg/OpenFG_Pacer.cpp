@@ -1727,6 +1727,8 @@ class Pacer final : public IDXGISwapChain4
 
         if (sim.time_since_epoch().count() != 0)
             _stats.s2eSum += Ms(now - sim), ++_stats.s2eCount;
+
+        _stats.f2eSum += Ms(now - submit), ++_stats.f2eCount;
     }
 
     // The pacer thread saw `job`'s generation done at `done`. GPU-bound, the GPU then starts the next real frame:
@@ -2735,12 +2737,13 @@ class Pacer final : public IDXGISwapChain4
 
         // the game's frame against the GPU (latency markers): how far it runs ahead, what the frame brake takes off
         if (_stats.qeCount + _stats.freeBefore + _stats.inexact > 0)
-            LOG_INFO("OpenFG pacer: game frame: simulation start -> Evaluate avg {:.1f} ms ({}), simulation start -> real "
-                     "shown avg {:.1f} ms max {:.1f} ({}); GPU still on the previous frame at Evaluate avg {:.1f} ms max "
+            LOG_INFO("OpenFG pacer: game frame: simulation start -> Evaluate avg {:.1f} ms ({}, render submit start -> "
+                     "Evaluate {:.1f}), simulation start -> real shown avg {:.1f} ms max {:.1f} ({}); GPU still on the previous frame at Evaluate avg {:.1f} ms max "
                      "{:.1f} ({}), at render submit start avg {:.1f} ms max {:.1f} ({}); GPU done before the next "
                      "Evaluate {}, not GPU-bound {}; frame brake {} slept avg {:.2f} ms ({}, at the "
                      "game's present {}), now {:.2f} ms",
                      _stats.s2eCount ? _stats.s2eSum / _stats.s2eCount : 0.0, _stats.s2eCount,
+                     _stats.f2eCount ? _stats.f2eSum / _stats.f2eCount : 0.0,
                      _stats.s2rCount ? _stats.s2rSum / _stats.s2rCount : 0.0, _stats.s2rMax, _stats.s2rCount,
                      _stats.qeCount ? _stats.qeSum / _stats.qeCount : 0.0, _stats.qeMax, _stats.qeCount,
                      _stats.qfCount ? _stats.qfSum / _stats.qfCount : 0.0, _stats.qfMax, _stats.qfCount,
@@ -2920,8 +2923,8 @@ class Pacer final : public IDXGISwapChain4
         double copyLagSum = 0.0, copyLagMax = 0.0, gapDevSum = 0.0;
         uint32_t copyLagCount = 0, copyLagOver1 = 0, gapCount = 0, occluded = 0;
         // the game's frame (markers) against the GPU: frame timing report and frame brake
-        double s2eSum = 0.0, s2rSum = 0.0, s2rMax = 0.0, qeSum = 0.0, qeMax = 0.0, qfSum = 0.0, qfMax = 0.0, brakeMs = 0.0;
-        uint32_t s2eCount = 0, s2rCount = 0, qeCount = 0, qfCount = 0, freeBefore = 0, inexact = 0, brakeCount = 0,
+        double s2eSum = 0.0, f2eSum = 0.0, s2rSum = 0.0, s2rMax = 0.0, qeSum = 0.0, qeMax = 0.0, qfSum = 0.0, qfMax = 0.0, brakeMs = 0.0;
+        uint32_t s2eCount = 0, f2eCount = 0, s2rCount = 0, qeCount = 0, qfCount = 0, freeBefore = 0, inexact = 0, brakeCount = 0,
                  brakeAtPresent = 0;
         double brakeMax = 0.0;
         uint32_t proofOk = 0, proofFail = 0, waitedAfterSleep = 0;
