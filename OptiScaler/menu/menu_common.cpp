@@ -6887,6 +6887,22 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
                 ImGui::TextDisabled("(only with Sharper warp)");
             }
 
+            ConfigCheckbox("Early start", config->OpenFGEarlyStart,
+                           "4X and up: the first generated frame shows as soon as it is ready\n"
+                           "The real frame shows a little sooner, same spacing");
+            ImGui::SameLine(0.0f, 6.0f);
+            ImGui::BeginDisabled(!config->OpenFGEvenSpacing.value_or_default());
+            float spacingRatio = config->OpenFGSpacingRatio.value_or_default();
+            ImGui::PushItemWidth(110.0f * menuResScale);
+
+            if (ImGui::SliderFloat("Longest gap", &spacingRatio, 1.0f, 2.0f, "%.1f"))
+                config->OpenFGSpacingRatio = spacingRatio;
+
+            ImGui::PopItemWidth();
+            ShowTooltip("With Even spacing and the GPU at its limit: 1.0 keeps the frames evenly spaced\n"
+                        "Higher: the real frame shows sooner, one gap a little longer");
+            ImGui::EndDisabled();
+
             ImGui::Text("OpenFG: %s", OpenFG::Status().c_str());
             float realMs = 0.0f, generatedMs = 0.0f;
             uint32_t count = 0;
