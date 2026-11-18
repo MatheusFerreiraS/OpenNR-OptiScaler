@@ -1741,7 +1741,7 @@
 { "Will use more VRAM, but Uniscaler needs this\nMaybe some other games might need too", "會使用更多 VRAM，但 Uniscaler 需要它\n其他一些遊戲可能也需要" },
 { "Will use more VRAM, but some games might need this", "會使用更多 VRAM，但有些遊戲可能需要它" },
 { "Wipe", "分割" },
-{ "With Even spacing and the GPU at its limit: 1.0 keeps the frames evenly spaced\nHigher: the real frame shows sooner, one gap a little longer", "開啟均勻間隔且 GPU 滿載時：1.0 保持各幀等間隔\n更高：真實幀更早顯示，其中一個間隔稍長" },
+{ "With Even spacing: 1.0 keeps the frames evenly spaced\nHigher: the real frame shows sooner, one gap a little longer", "開啟均勻間隔時：1.0 保持各幀等間隔\n更高：真實幀更早顯示，其中一個間隔稍長" },
 { "With NR without upscaling, OptiFG runs on XeFG or DLSSG only", "使用無升頻的 NR 時，OptiFG 只能在 XeFG 或 DLSSG 上執行" },
 { "With Sharper warp: reflections show once instead of twice (wet floors, glass, mirrors)\nChanging it rebuilds OpenFG", "開啟更銳利的變形時：反射只顯示一次而不是兩次（濕地面、玻璃、鏡子）\n變更會重建 OpenFG" },
 { "With an upscaler the frame NR sees moves by a fraction of a pixel every frame (the\ncamera jitter), which the game's motion vectors leave out. On, the history is\nfetched where the last frame's sample really was: finer detail may hold steadier.\nNeeds Temporal history. No effect without an upscaler.", "有升頻器時，NR 看到的畫面每個影格都會移動不到一個像素（攝影機抖動），\n而遊戲的動態向量不包含這部分。開啟時，歷史會從上一個影格的取樣\n真正所在的位置讀取：細微細節可能更穩。\n需要「時域歷史」。沒有升頻器時沒有作用。" },

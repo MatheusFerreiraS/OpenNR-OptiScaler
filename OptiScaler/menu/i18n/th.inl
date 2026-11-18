@@ -1741,7 +1741,7 @@
 { "Will use more VRAM, but Uniscaler needs this\nMaybe some other games might need too", "จะใช้ VRAM มากขึ้น แต่ Uniscaler ต้องใช้\nบางเกมอื่นก็อาจต้องใช้ด้วย" },
 { "Will use more VRAM, but some games might need this", "จะใช้ VRAM มากขึ้น แต่บางเกมอาจต้องใช้" },
 { "Wipe", "Wipe" },
-{ "With Even spacing and the GPU at its limit: 1.0 keeps the frames evenly spaced\nHigher: the real frame shows sooner, one gap a little longer", "เมื่อเปิดระยะห่างเท่ากันและ GPU เต็มกำลัง: 1.0 ให้เฟรมห่างเท่ากัน\nสูงขึ้น: เฟรมจริงแสดงเร็วขึ้น ช่วงห่างหนึ่งช่วงยาวขึ้นเล็กน้อย" },
+{ "With Even spacing: 1.0 keeps the frames evenly spaced\nHigher: the real frame shows sooner, one gap a little longer", "เมื่อเปิดระยะห่างเท่ากัน: 1.0 ให้เฟรมห่างเท่ากัน\nสูงขึ้น: เฟรมจริงแสดงเร็วขึ้น ช่วงห่างหนึ่งช่วงยาวขึ้นเล็กน้อย" },
 { "With NR without upscaling, OptiFG runs on XeFG or DLSSG only", "กับ NR แบบไม่ upscale นั้น OptiFG รันบน XeFG หรือ DLSSG เท่านั้น" },
 { "With Sharper warp: reflections show once instead of twice (wet floors, glass, mirrors)\nChanging it rebuilds OpenFG", "เมื่อเปิด Warp คมชัดขึ้น: ภาพสะท้อนแสดงครั้งเดียวแทนสองครั้ง (พื้นเปียก กระจก กระจกเงา)\nการเปลี่ยนจะสร้าง OpenFG ใหม่" },
 { "With an upscaler the frame NR sees moves by a fraction of a pixel every frame (the\ncamera jitter), which the game's motion vectors leave out. On, the history is\nfetched where the last frame's sample really was: finer detail may hold steadier.\nNeeds Temporal history. No effect without an upscaler.", "เมื่อมี upscaler เฟรมที่ NR เห็นจะขยับเศษส่วนของพิกเซลทุกเฟรม (jitter\nของกล้อง) ซึ่ง motion vector ของเกมไม่รวมไว้ เมื่อเปิด ประวัติจะถูก\nดึงจากตำแหน่งที่ sample ของเฟรมก่อนอยู่จริง: รายละเอียดเล็กอาจนิ่งขึ้น\nต้องใช้ ประวัติ temporal ไม่มีผลถ้าไม่มี upscaler" },

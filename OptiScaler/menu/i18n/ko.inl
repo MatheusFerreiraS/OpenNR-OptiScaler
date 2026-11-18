@@ -1741,7 +1741,7 @@
 { "Will use more VRAM, but Uniscaler needs this\nMaybe some other games might need too", "VRAM을 더 쓰지만 Uniscaler에는 필요합니다\n다른 일부 게임에도 필요할 수 있습니다" },
 { "Will use more VRAM, but some games might need this", "VRAM을 더 쓰지만 일부 게임에는 필요할 수 있음" },
 { "Wipe", "와이프" },
-{ "With Even spacing and the GPU at its limit: 1.0 keeps the frames evenly spaced\nHigher: the real frame shows sooner, one gap a little longer", "균일 간격이 켜져 있고 GPU가 한계일 때: 1.0은 프레임을 같은 간격으로 유지합니다\n높이면 실제 프레임이 더 빨리 표시되고 한 간격이 조금 길어집니다" },
+{ "With Even spacing: 1.0 keeps the frames evenly spaced\nHigher: the real frame shows sooner, one gap a little longer", "균일 간격이 켜져 있을 때: 1.0은 프레임을 같은 간격으로 유지합니다\n높이면 실제 프레임이 더 빨리 표시되고 한 간격이 조금 길어집니다" },
 { "With NR without upscaling, OptiFG runs on XeFG or DLSSG only", "업스케일링 없는 NR에서는 OptiFG가 XeFG나 DLSSG에서만 작동" },
 { "With Sharper warp: reflections show once instead of twice (wet floors, glass, mirrors)\nChanging it rebuilds OpenFG", "더 선명한 워프 사용 시: 반사가 두 번이 아니라 한 번만 보입니다(젖은 바닥, 유리, 거울)\n변경하면 OpenFG를 다시 빌드합니다" },
 { "With an upscaler the frame NR sees moves by a fraction of a pixel every frame (the\ncamera jitter), which the game's motion vectors leave out. On, the history is\nfetched where the last frame's sample really was: finer detail may hold steadier.\nNeeds Temporal history. No effect without an upscaler.", "업스케일러를 쓰면 NR이 보는 프레임이 매 프레임 1픽셀 미만으로 움직이는데(카메라\n지터), 게임의 모션 벡터에는 이것이 빠져 있습니다. 켜면 직전 프레임의 샘플이\n실제로 있던 위치에서 히스토리를 가져오므로, 미세 디테일이 더 안정적으로 유지될 수\n있습니다. 템포럴 히스토리가 필요합니다. 업스케일러 없이는 효과가 없습니다." },

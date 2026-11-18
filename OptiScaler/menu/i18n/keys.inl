@@ -1742,7 +1742,7 @@
 "Will use more VRAM, but Uniscaler needs this\nMaybe some other games might need too",
 "Will use more VRAM, but some games might need this",
 "Wipe",
-"With Even spacing and the GPU at its limit: 1.0 keeps the frames evenly spaced\nHigher: the real frame shows sooner, one gap a little longer",
+"With Even spacing: 1.0 keeps the frames evenly spaced\nHigher: the real frame shows sooner, one gap a little longer",
 "With NR without upscaling, OptiFG runs on XeFG or DLSSG only",
 "With Sharper warp: reflections show once instead of twice (wet floors, glass, mirrors)\nChanging it rebuilds OpenFG",
 "With an upscaler the frame NR sees moves by a fraction of a pixel every frame (the\ncamera jitter), which the game's motion vectors leave out. On, the history is\nfetched where the last frame's sample really was: finer detail may hold steadier.\nNeeds Temporal history. No effect without an upscaler.",

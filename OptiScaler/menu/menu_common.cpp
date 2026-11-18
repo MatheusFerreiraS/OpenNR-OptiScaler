@@ -6899,7 +6899,7 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
                 config->OpenFGSpacingRatio = spacingRatio;
 
             ImGui::PopItemWidth();
-            ShowTooltip("With Even spacing and the GPU at its limit: 1.0 keeps the frames evenly spaced\n"
+            ShowTooltip("With Even spacing: 1.0 keeps the frames evenly spaced\n"
                         "Higher: the real frame shows sooner, one gap a little longer");
             ImGui::EndDisabled();
 

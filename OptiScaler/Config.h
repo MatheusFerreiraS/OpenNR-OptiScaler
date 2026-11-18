@@ -1432,7 +1432,7 @@ class Config
     // 4X+ pacer: each generated frame marked done on its own, the first one presented as soon as it is done instead of
     // after the last (the real frame comes (N - 1) x a generated frame's GPU time earlier; same spacing, same image)
     CustomOptional<bool> OpenFGEarlyStart { true };
-    // 4X+ pacer, GPU-bound with OpenFGEvenSpacing: the longest gap per real frame may be this many times the others
+    // 4X+ pacer with OpenFGEvenSpacing: the longest gap per real frame may be this many times the others
     // (1 = even; 1.5 / 2: the real frame shows ~1 / ~2 ms sooner at 6X/58, a small saw). Read every real frame (live)
     CustomOptional<float> OpenFGSpacingRatio { 1.0f };
     // The frame brake's target (OpenFGFrameBrake 1/2): the GPU still busy this long with the previous frame when the

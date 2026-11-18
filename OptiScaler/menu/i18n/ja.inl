@@ -1741,7 +1741,7 @@
 { "Will use more VRAM, but Uniscaler needs this\nMaybe some other games might need too", "VRAM を多く使いますが、Uniscaler には必要\nほかのゲームでも必要な場合があります" },
 { "Will use more VRAM, but some games might need this", "VRAM を多く使いますが、必要なゲームもあります" },
 { "Wipe", "ワイプ" },
-{ "With Even spacing and the GPU at its limit: 1.0 keeps the frames evenly spaced\nHigher: the real frame shows sooner, one gap a little longer", "等間隔表示が有効で GPU が限界のとき：1.0 でフレームを等間隔に保ちます\n高くすると実フレームが早く表示され、1 つの間隔が少し長くなります" },
+{ "With Even spacing: 1.0 keeps the frames evenly spaced\nHigher: the real frame shows sooner, one gap a little longer", "等間隔表示が有効なとき：1.0 でフレームを等間隔に保ちます\n高くすると実フレームが早く表示され、1 つの間隔が少し長くなります" },
 { "With NR without upscaling, OptiFG runs on XeFG or DLSSG only", "アップスケーリングなしの NR では、OptiFG は XeFG か DLSSG でのみ動きます" },
 { "With Sharper warp: reflections show once instead of twice (wet floors, glass, mirrors)\nChanging it rebuilds OpenFG", "シャープなワープ有効時：反射が二重ではなく一度だけ表示されます（濡れた床、ガラス、鏡）\n変更すると OpenFG を再構築します" },
 { "With an upscaler the frame NR sees moves by a fraction of a pixel every frame (the\ncamera jitter), which the game's motion vectors leave out. On, the history is\nfetched where the last frame's sample really was: finer detail may hold steadier.\nNeeds Temporal history. No effect without an upscaler.", "アップスケーラーがあると、NR が見るフレームは毎フレーム 1 ピクセル未満ずつ動きます\n（カメラジッター）。ゲームのモーションベクターには含まれません。オンにすると、\n前のフレームのサンプルが実際にあった位置から履歴を取得するので、細かいディテールが\nより安定することがあります。「テンポラル履歴」が必要です。アップスケーラーなしでは\n効果がありません。" },

@@ -1741,7 +1741,7 @@
 { "Will use more VRAM, but Uniscaler needs this\nMaybe some other games might need too", "会占用更多 VRAM，但 Uniscaler 需要它\n其他一些游戏可能也需要" },
 { "Will use more VRAM, but some games might need this", "会占用更多 VRAM，但有些游戏可能需要它" },
 { "Wipe", "分屏" },
-{ "With Even spacing and the GPU at its limit: 1.0 keeps the frames evenly spaced\nHigher: the real frame shows sooner, one gap a little longer", "开启均匀间隔且 GPU 满载时：1.0 保持各帧等间隔\n更高：真实帧更早显示，其中一个间隔稍长" },
+{ "With Even spacing: 1.0 keeps the frames evenly spaced\nHigher: the real frame shows sooner, one gap a little longer", "开启均匀间隔时：1.0 保持各帧等间隔\n更高：真实帧更早显示，其中一个间隔稍长" },
 { "With NR without upscaling, OptiFG runs on XeFG or DLSSG only", "使用不带超分的 NR 时，OptiFG 只能在 XeFG 或 DLSSG 上运行" },
 { "With Sharper warp: reflections show once instead of twice (wet floors, glass, mirrors)\nChanging it rebuilds OpenFG", "开启更锐利的变形时：反射只显示一次而不是两次（湿地面、玻璃、镜子）\n更改会重建 OpenFG" },
 { "With an upscaler the frame NR sees moves by a fraction of a pixel every frame (the\ncamera jitter), which the game's motion vectors leave out. On, the history is\nfetched where the last frame's sample really was: finer detail may hold steadier.\nNeeds Temporal history. No effect without an upscaler.", "有超分时，NR 看到的画面每帧都会移动不到一个像素（相机抖动），\n而游戏的运动矢量不包含这部分。开启后，历史会从上一帧采样\n真正所在的位置读取：精细细节可能更稳。\n需要“时域历史”。没有超分时无效。" },
