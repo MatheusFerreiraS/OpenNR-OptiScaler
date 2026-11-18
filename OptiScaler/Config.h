@@ -1429,6 +1429,15 @@ class Config
     // 4X+ pacer: a real frame's span shortened only for a backlog of the pacer's own, not for the GPU still generating
     // (GPU-bound: even spacing instead of a saw, the real frame a bit later). Read every real frame (live)
     CustomOptional<bool> OpenFGEvenSpacing { true };
+    // 4X+ pacer: each generated frame marked done on its own, the first one presented as soon as it is done instead of
+    // after the last (the real frame comes (N - 1) x a generated frame's GPU time earlier; same spacing, same image)
+    CustomOptional<bool> OpenFGEarlyStart { true };
+    // 4X+ pacer, GPU-bound with OpenFGEvenSpacing: the longest gap per real frame may be this many times the others
+    // (1 = even; 1.5 / 2: the real frame shows ~1 / ~2 ms sooner at 6X/58, a small saw). Read every real frame (live)
+    CustomOptional<float> OpenFGSpacingRatio { 1.0f };
+    // The frame brake's target (OpenFGFrameBrake 1/2): the GPU still busy this long with the previous frame when the
+    // game's next one comes (ms, 0.5..5)
+    CustomOptional<float> OpenFGBrakeMargin { 2.0f };
     // Sharper generated frames (preset C): where both moved real frames agree, their blend by t without the DLSS-FG
     // weights that mix the unmoved frames back in (runtime candidate_blend 0.25; no extra cost). Off by default: with a
     // low base frame rate and fast motion it leaves trails, and it doubles reflections

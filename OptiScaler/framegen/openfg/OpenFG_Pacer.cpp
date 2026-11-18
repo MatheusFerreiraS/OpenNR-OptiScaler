@@ -1408,6 +1408,15 @@ class Pacer final : public IDXGISwapChain4
                 _stats.squeezeMs += interval - squeezed;
                 interval = squeezed;
             }
+            else if (gpuLate && gens > 0)
+            {
+                // OpenFGSpacingRatio R > 1: the gap before the next real frame's first generated frame may be R steps
+                // (the span (N + 1) / (N + R) of the interval): the real frame shows N x that much sooner, a small saw
+                const double r = SpacingRatio();
+
+                if (r > 1.0)
+                    interval *= (gens + 1) / (gens + r);
+            }
 
             if (waiting >= 3)
             {
@@ -1614,6 +1623,29 @@ class Pacer final : public IDXGISwapChain4
 #endif
     }
 
+    // [FrameGen] OpenFGSpacingRatio: longest / other gaps allowed GPU-bound with EvenSpacing (1 = even), read live
+    static double SpacingRatio()
+    {
+#ifndef OPENFG_PACER_STANDALONE
+        return std::clamp((double) Config::Instance()->OpenFGSpacingRatio.value_or_default(), 1.0, 3.0);
+#else
+        static const double r = getenv("OPENFG_SPACING_RATIO") ? atof(getenv("OPENFG_SPACING_RATIO")) : 1.0;
+        return std::clamp(r, 1.0, 3.0);
+#endif
+    }
+
+    // [FrameGen] OpenFGBrakeMargin: how long the GPU should still be busy with the previous frame when this one's first
+    // work comes (ms), the frame brake's target
+    static double BrakeMargin()
+    {
+#ifndef OPENFG_PACER_STANDALONE
+        return std::clamp((double) Config::Instance()->OpenFGBrakeMargin.value_or_default(), 0.5, 5.0);
+#else
+        static const double m = getenv("OPENFG_BRAKE_MARGIN") ? atof(getenv("OPENFG_BRAKE_MARGIN")) : 2.0;
+        return std::clamp(m, 0.5, 5.0);
+#endif
+    }
+
 #ifdef OPENFG_PACER_STANDALONE
     // OPENFG_PRESENT_TRACE=<file>: each own present's time, and after a real frame's present its delays (pacer tools)
     static FILE* Trace()
@@ -1633,8 +1665,6 @@ class Pacer final : public IDXGISwapChain4
 #endif
     }
 
-    // how long the GPU should still be busy with the previous frame when this one's first work comes (ms)
-    static constexpr double BrakeMargin = 2.0;
 
     void GameMarker(uint32_t type, uint64_t id, bool ours = false)
     {
@@ -1784,6 +1814,7 @@ class Pacer final : public IDXGISwapChain4
         // a frame: steps of a quarter of the excess (6 ms at once) overshot, the GPU waited, and pacer_lat fell to
         // 25-40 real/s in 2 of 6 runs.
         const double cap = std::min(0.5 * interval, 20.0);
+        const double margin = BrakeMargin();
 
         if (q < 0.5)
         {
@@ -1793,13 +1824,13 @@ class Pacer final : public IDXGISwapChain4
             d *= 0.5;
             _brakePauseUntil = done + std::chrono::milliseconds(500);
         }
-        else if (q < BrakeMargin)
+        else if (q < margin)
         {
-            d = std::clamp(d + 0.25 * (q - BrakeMargin), 0.0, cap);
+            d = std::clamp(d + 0.25 * (q - margin), 0.0, cap);
         }
         else if (done >= _brakePauseUntil)
         {
-            const double step = std::min(0.5, 0.25 * (q - BrakeMargin));
+            const double step = std::min(0.5, 0.25 * (q - margin));
 
             // Measured from the render submit start (mode 2) the queue looks long also when the game is CPU-bound and
             // the GPU only has the end of the frame left (upscaler, post, the generation): a sleep there costs real
@@ -2600,9 +2631,9 @@ class Pacer final : public IDXGISwapChain4
                                notBound, samples);
         else
             out += std::format("; why: GPU overloaded, the game's next frame queued before the GPU was done: avg "
-                               "{:.1f} ms at render submit start, {:.1f} ms at Evaluate (target {:.0f} ms); GPU done "
+                               "{:.1f} ms at render submit start, {:.1f} ms at Evaluate (target {:.1f} ms); GPU done "
                                "before the game's next frame in {} of {} frames",
-                               qf, qe, BrakeMargin, notBound, samples);
+                               qf, qe, BrakeMargin(), notBound, samples);
 
         if (s.proofOk + s.proofFail > 0)
             out += std::format("; growth proven GPU-bound {}, refused (the game would have been late anyway) {}",

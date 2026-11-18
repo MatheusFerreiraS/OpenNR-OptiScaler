@@ -14,6 +14,7 @@
 //   to the FFX interpolation, and a failure turns OpenFG off for that setup (FSR FG goes on).
 
 #include <State.h>
+#include "OpenFG_Pacer.h"
 
 #include <d3d12.h>
 #include <vulkan/vulkan.h>
@@ -68,6 +69,12 @@ bool Generate(ID3D12GraphicsCommandList* list, uint32_t slot, ID3D12Resource* ba
 bool GenerateIndexed(ID3D12GraphicsCommandList* list, uint32_t slot, uint32_t index, uint32_t count,
                      ID3D12Resource* backbuffer, D3D12_RESOURCE_STATES backbufferState, ID3D12Resource* output,
                      D3D12_RESOURCE_STATES outputState);
+
+// The pacer's frames of this real frame into frame.outputs (D3D12_RESOURCE_STATE_COMMON). With [FrameGen]
+// OpenFGEarlyStart (and a runtime with OfgRecordGenerateEach) the pacer's mark after each generated frame, so it presents
+// the first one when that one is done on the GPU; else Generate. The caller adds the real frame's copy and the set's mark.
+bool GenerateForPacer(ID3D12GraphicsCommandList* list, uint32_t slot, ID3D12Resource* backbuffer,
+                      D3D12_RESOURCE_STATES backbufferState, const PacerFrame& frame, uint32_t count);
 
 // One line for the menu / log: "running ...", "building ...", "off: <why>"
 std::string Status();

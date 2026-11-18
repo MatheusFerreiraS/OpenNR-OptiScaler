@@ -28,6 +28,7 @@ using PFN_Create = OfgResult (*)(const OfgCreateInfo*, OfgContext**);
 using PFN_Destroy = void (*)(OfgContext*);
 using PFN_Inputs = OfgResult (*)(OfgContext*, void*, uint32_t, const OfgFrameInputs*);
 using PFN_Generate = OfgResult (*)(OfgContext*, void*, uint32_t, const OfgGenerateDesc*, uint32_t*);
+using PFN_Each = OfgResult (*)(OfgContext*, void*, uint32_t, const OfgGenerateDesc*, uint32_t*, OfgAfterFrameFn, void*);
 using PFN_Info = OfgResult (*)(OfgContext*, OfgInfo*);
 using PFN_Indexed = OfgResult (*)(OfgContext*, void*, uint32_t, const OfgTexture*, const OfgTexture*, uint32_t, uint32_t,
                                   uint32_t*);
@@ -54,6 +55,7 @@ PFN_Create s_create = nullptr;
 PFN_Destroy s_destroy = nullptr;
 PFN_Inputs s_inputs = nullptr;
 PFN_Generate s_generate = nullptr;
+PFN_Each s_each = nullptr; // optional (runtimes from 2026-11-18)
 PFN_Info s_info = nullptr;
 PFN_Indexed s_indexed = nullptr;
 PFN_Error s_error = nullptr;
@@ -192,6 +194,7 @@ bool Load()
     s_generate = reinterpret_cast<PFN_Generate>(GetProcAddress(s_module, "OfgRecordGenerate"));
     s_info = reinterpret_cast<PFN_Info>(GetProcAddress(s_module, "OfgGetInfo"));
     s_indexed = reinterpret_cast<PFN_Indexed>(GetProcAddress(s_module, "OfgRecordGenerateIndexed"));
+    s_each = reinterpret_cast<PFN_Each>(GetProcAddress(s_module, "OfgRecordGenerateEach"));
     s_error = reinterpret_cast<PFN_Error>(GetProcAddress(s_module, "OfgGetLastError"));
     s_setOptions = reinterpret_cast<PFN_SetOptions>(GetProcAddress(s_module, "OfgSetOptions"));
     s_download = reinterpret_cast<PFN_Download>(GetProcAddress(s_module, "OfgDebugDownload"));
@@ -640,6 +643,37 @@ bool GenerateIndexed(ID3D12GraphicsCommandList* list, uint32_t slot, uint32_t in
     return Finish(s_indexed(s_ctx, list, slot, &bb, &out, index, std::min<uint32_t>(count, OFG_MAX_GENERATED),
                             &interpolated),
                   count, index == 1);
+}
+
+bool GenerateForPacer(ID3D12GraphicsCommandList* list, uint32_t slot, ID3D12Resource* backbuffer,
+                      D3D12_RESOURCE_STATES backbufferState, const PacerFrame& frame, uint32_t count)
+{
+    std::lock_guard<std::mutex> lock(s_mutex);
+    slot %= OFG_SLOTS;
+
+    if (s_phase != Phase::Ready || s_ctx == nullptr || !s_slotReady[slot] || list == nullptr || backbuffer == nullptr ||
+        count == 0)
+        return false;
+
+    s_slotReady[slot] = false;
+
+    OfgGenerateDesc d {};
+    d.size = sizeof(d);
+    d.backbuffer = { backbuffer, (uint32_t) backbufferState };
+    d.count = std::min<uint32_t>(count, OFG_MAX_GENERATED);
+
+    for (uint32_t i = 0; i < d.count; ++i)
+        d.outputs[i] = { frame.outputs[i], (uint32_t) D3D12_RESOURCE_STATE_COMMON };
+
+    uint32_t interpolated = 0;
+
+    if (s_each == nullptr || d.count < 2 || !Config::Instance()->OpenFGEarlyStart.value_or_default())
+        return Finish(s_generate(s_ctx, list, slot, &d, &interpolated), d.count, true);
+
+    auto after = [](void* user, void* cl, uint32_t k)
+    { PacerMarkOne(static_cast<ID3D12GraphicsCommandList*>(cl), *static_cast<const PacerFrame*>(user), k); };
+
+    return Finish(s_each(s_ctx, list, slot, &d, &interpolated, after, const_cast<PacerFrame*>(&frame)), d.count, true);
 }
 
 bool VkUsed();

@@ -340,9 +340,7 @@ NVSDK_NGX_Result Nvngx_OpenFG::D3D12_EvaluateFeature(ID3D12GraphicsCommandList* 
 
         if (OpenFG::PacerBeginFrame(h->device, backbuffer->GetDesc(), own, frame))
         {
-            D3D12_RESOURCE_STATES states[OpenFG::MaxGenerated];
-            std::fill(std::begin(states), std::end(states), D3D12_RESOURCE_STATE_COMMON); // the pacer's resting state
-            ownMade = OpenFG::Generate(InCmdList, h->slot, backbuffer, BackbufferState, frame.outputs, states, own);
+            ownMade = OpenFG::GenerateForPacer(InCmdList, h->slot, backbuffer, BackbufferState, frame, own);
 
             if (ownMade)
             {

@@ -1112,10 +1112,8 @@ ffxReturnCode_t FSRFG_Dx12::DispatchCallback(ffxDispatchDescFrameGeneration* par
 
             if (OpenFG::PacerBeginFrame(_device, backbuffer->GetDesc(), own, frame))
             {
-                D3D12_RESOURCE_STATES states[OpenFG::MaxGenerated];
-                std::fill(std::begin(states), std::end(states), D3D12_RESOURCE_STATE_COMMON); // the pacer's resting state
-                const bool made = OpenFG::Generate(cmdList, (uint32_t) (params->frameID % BUFFER_COUNT), backbuffer,
-                                                   backbufferState, frame.outputs, states, own);
+                const bool made = OpenFG::GenerateForPacer(cmdList, (uint32_t) (params->frameID % BUFFER_COUNT),
+                                                           backbuffer, backbufferState, frame, own);
 
                 if (made)
                 {
