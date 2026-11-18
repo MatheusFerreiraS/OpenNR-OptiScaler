@@ -321,6 +321,7 @@ struct Job
     uint64_t gensReady = 0;     // game queue point after the generation
     uint32_t token = 0;         // written by the generation list when it is done (0: not marked)
     uint64_t realReady = 0;     // game queue point after the real frame's copy
+    uint32_t genMarks = 0;      // generated frames marked one by one (bit k: frame k, PacerMarkOne)
     uint32_t loose = 0;         // set == LooseSet: Streamline's own present, in _loose[loose]
     Clock::time_point realArrived {}; // Streamline handed the real frame over
     Clock::time_point evaluated {};   // Evaluate handed the frames over (the game's present)
@@ -544,6 +545,7 @@ class Pacer final : public IDXGISwapChain4
         frame.count = count;
         frame.token = ++_token;
         _setToken[s] = frame.token;
+        _setGenMarks[s] = 0;
 
         for (uint32_t k = 0; k < MaxGen; ++k)
             frame.outputs[k] = k < count ? _gens[s][k] : nullptr;
@@ -672,6 +674,32 @@ class Pacer final : public IDXGISwapChain4
         ++_stats.marked;
     }
 
+    // Generated frame k done (same token, its own place in the marks buffer)
+    void MarkOne(ID3D12GraphicsCommandList* list, const PacerFrame& frame, uint32_t k)
+    {
+        if (_marks == nullptr || _tokensMapped == nullptr || k >= MaxGen)
+            return;
+
+        const uint32_t slot = frame.token % TokenSlots;
+        static_cast<volatile uint32_t*>(_tokensMapped)[slot] = frame.token;
+
+        D3D12_RESOURCE_BARRIER b {};
+        b.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
+        b.UAV.pResource = nullptr;
+        list->ResourceBarrier(1, &b);
+        list->CopyBufferRegion(_marks, GenMark(frame.set, k) * 4u, _tokens, slot * 4u, 4);
+
+        std::unique_lock lock(_jobMutex);
+        _setGenMarks[frame.set] |= 1u << k;
+    }
+
+    static uint32_t GenMark(uint32_t set, uint32_t k) { return Sets + set * MaxGen + k; }
+
+    bool MarkDone(uint32_t index, uint32_t token)
+    {
+        return reinterpret_cast<volatile uint32_t*>(_marksMapped)[index] == token;
+    }
+
     // The real frame out of the backbuffer Evaluate got, on Streamline's list before the mark: ready on the GPU with
     // the generated frames. Before (test 22) it was copied at Streamline's real present, half a frame later on the
     // game's queue behind the work the game had queued by then for its next frame; the pacer's thread, one frame at a
@@ -771,6 +799,7 @@ class Pacer final : public IDXGISwapChain4
         job.set = frame.set;
         job.generated = generated;
         job.token = _setToken[frame.set];
+        job.genMarks = _setGenMarks[frame.set];
         job.start = job.evaluated = job.realArrived = _readyTime;
         job.sim = _readySim;
         job.submit = _readySubmit;
@@ -1080,6 +1109,7 @@ class Pacer final : public IDXGISwapChain4
             job.set = _readySet;
             job.generated = _readyGenerated;
             job.token = _setToken[_readySet];
+            job.genMarks = _setGenMarks[_readySet];
             job.start = now;
             job.evaluated = _readyTime;
             job.sim = _readySim;
@@ -1303,14 +1333,18 @@ class Pacer final : public IDXGISwapChain4
             // the generation done on the GPU (CPU wait here: our queue never waits on the GPU): the token the
             // generation list writes at its end, else the game's queue point taken at Streamline's generated present
             const auto markStart = Clock::now();
+            // every generated frame marked on its own (PacerMarkOne): the grid starts when the first one is done
+            const uint32_t allGens = (1u << std::min(job.generated, MaxGen)) - 1u;
+            const bool perGen = job.token != 0 && _marksMapped != nullptr && job.generated > 1 &&
+                                (job.genMarks & allGens) == allGens;
+            const uint32_t firstMark = perGen ? GenMark(job.set, 0) : job.set;
             // done on the GPU already at the pick-up: only then is a late pick-up a backlog of ours (else the GPU is)
-            const bool readyAtPickup =
-                job.token != 0 && _marksMapped != nullptr
-                    ? reinterpret_cast<volatile uint32_t*>(_marksMapped)[job.set] == job.token
-                    : _game.fence->GetCompletedValue() >= job.gensReady;
+            const bool readyAtPickup = job.token != 0 && _marksMapped != nullptr
+                                           ? MarkDone(firstMark, job.token)
+                                           : _game.fence->GetCompletedValue() >= job.gensReady;
             _jobGapMin = 1e9, _jobGapMax = 0.0, _jobGapFirst = -1.0;
             const bool gensDone = job.token != 0 && _marksMapped != nullptr
-                                      ? WaitMark(job.set, job.token, "generated frames not done on the GPU")
+                                      ? WaitMark(firstMark, job.token, "generated frames not done on the GPU")
                                       : WaitGame(job.gensReady, "game queue behind the generated frames");
             _stats.markMs += Ms(Clock::now() - markStart);
             // picked up late: the thread was still on earlier frames
@@ -1434,6 +1468,15 @@ class Pacer final : public IDXGISwapChain4
 
                 const auto target = spot(k - (keepEvery - 1));
                 waitFor(target - lead);
+
+                // its copy reads it: done on the GPU first (a step after the first one: nearly always already)
+                if (perGen && !MarkDone(GenMark(job.set, k), job.token) &&
+                    !WaitMark(GenMark(job.set, k), job.token, "generated frame not done on the GPU", false))
+                {
+                    _stats.dropped += gens - k;
+                    break;
+                }
+
                 CopyAndPresent(_gens[job.set][k], D3D12_RESOURCE_STATE_COMMON, job.sync, job.flags, nullptr, 0, false,
                                std::max(target, Clock::now()));
                 ++_stats.generated;
@@ -1463,6 +1506,10 @@ class Pacer final : public IDXGISwapChain4
 
                 const auto copyStart = Clock::now();
                 if (!WaitGame(realReady, "game queue behind the real frame copy"))
+                    ++_stats.gameLate;
+                // the real frame's copy is on the list after the generated frames, before the set's mark
+                if (perGen && !MarkDone(job.set, job.token) &&
+                    !WaitMark(job.set, job.token, "real frame copy not done on the GPU", false))
                     ++_stats.gameLate;
                 _stats.realCopyMs += Ms(Clock::now() - copyStart);
 
@@ -2013,9 +2060,11 @@ class Pacer final : public IDXGISwapChain4
         return done;
     }
 
-    bool WaitMark(uint32_t set, uint32_t token, const char* what)
+    // `index`: a set's mark, or a generated frame's (GenMark). `learn`: the wait at the pick-up, whose usual length
+    // sets how long the next one sleeps before spinning
+    bool WaitMark(uint32_t index, uint32_t token, const char* what, bool learn = true)
     {
-        auto done = [&] { return reinterpret_cast<volatile uint32_t*>(_marksMapped)[set] == token; };
+        auto done = [&] { return MarkDone(index, token); };
         const auto start = Clock::now();
         bool told = false;
 
@@ -2049,7 +2098,8 @@ class Pacer final : public IDXGISwapChain4
         }
 
         // how long the generation usually takes after the pick-up (slow average, a long one counts little)
-        _markExpect = _markExpect * 0.9 + std::min(Ms(Clock::now() - start), _markExpect + 2.0) * 0.1;
+        if (learn)
+            _markExpect = _markExpect * 0.9 + std::min(Ms(Clock::now() - start), _markExpect + 2.0) * 0.1;
 
         if (told)
             LOG_WARN("OpenFG pacer: {}: done after {:.0f} ms", what, Ms(Clock::now() - start));
@@ -2739,6 +2789,7 @@ class Pacer final : public IDXGISwapChain4
     uint64_t _tsNext = 0, _tsDone = 0, _tsCalibratedAt = 0;
     double _tsLastDone = 0.0, _tsLastCall = 0.0;
     uint32_t _setToken[Sets] {};
+    uint32_t _setGenMarks[Sets] {};
     ID3D12Resource* _loose[Loose] {};
     uint64_t _looseFence[Loose] {};
     uint32_t _nextLoose = 0;
@@ -3038,6 +3089,14 @@ void PacerMarkGenerated(ID3D12GraphicsCommandList* list, const PacerFrame& frame
 
     if (s_pacer != nullptr && list != nullptr)
         s_pacer->Mark(list, frame);
+}
+
+void PacerMarkOne(ID3D12GraphicsCommandList* list, const PacerFrame& frame, uint32_t k)
+{
+    std::shared_lock lock(s_pacerMutex);
+
+    if (s_pacer != nullptr && list != nullptr)
+        s_pacer->MarkOne(list, frame, k);
 }
 
 void PacerCaptureReal(ID3D12GraphicsCommandList* list, const PacerFrame& frame, ID3D12Resource* backbuffer,

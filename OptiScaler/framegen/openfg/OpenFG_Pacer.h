@@ -81,6 +81,11 @@ void PacerMarkGenerated(ID3D12GraphicsCommandList* list, const PacerFrame& frame
 #define OPENFG_PACER_CAPTURES_REAL 1
 void PacerCaptureReal(ID3D12GraphicsCommandList* list, const PacerFrame& frame, ID3D12Resource* backbuffer,
                       D3D12_RESOURCE_STATES state);
+// Right after generated frame k (0-based) on the same list, before PacerMarkGenerated: with every frame of the set
+// marked so, the pacer starts presenting when the first one is done on the GPU instead of the last (the real frame,
+// N steps later on the grid, comes that much earlier: (N - 1) x the generation of a frame)
+#define OPENFG_PACER_GEN_MARKS 1
+void PacerMarkOne(ID3D12GraphicsCommandList* list, const PacerFrame& frame, uint32_t k);
 
 // FG Input Upscaler / FSR FG with FG Output OpenFG: the same pacer goes under the FFX swapchain (FSRFG_Dx12) instead
 // of Streamline's, fed by the FFX frame generation callback: there all N generated frames and the real one go to the
