@@ -1338,6 +1338,7 @@ class Pacer final : public IDXGISwapChain4
             const bool perGen = job.token != 0 && _marksMapped != nullptr && job.generated > 1 &&
                                 (job.genMarks & allGens) == allGens;
             const uint32_t firstMark = perGen ? GenMark(job.set, 0) : job.set;
+            _stats.early += perGen ? 1u : 0u;
             // done on the GPU already at the pick-up: only then is a late pick-up a backlog of ours (else the GPU is)
             const bool readyAtPickup = job.token != 0 && _marksMapped != nullptr
                                            ? MarkDone(firstMark, job.token)
@@ -2716,7 +2717,7 @@ class Pacer final : public IDXGISwapChain4
                      "spans shortened to catch up {:.0f} ms; pacer thread CPU {:.0f} ms/s; own presents occluded {}; "
                      "own presents' spacing per real frame: longest avg {:.2f} ms, shortest avg {:.2f}, before the first "
                      "generated avg {:.2f} (the longest in {} of {}), generated already done at the pick-up {}, even "
-                     "spacing {}",
+                     "spacing {}, longest gap {:.1f}, early start in {} of {} real frames",
                      secs, _stats.presents / secs, _stats.real / secs, _stats.generated, _stats.shownReal,
                      _stats.lostReal, _stats.lateReal, _stats.through, _stats.catchUp,
                      _stats.lateCount ? _stats.lateSum / _stats.lateCount : 0.0, _stats.lateMax, _stats.presentMax,
@@ -2733,7 +2734,7 @@ class Pacer final : public IDXGISwapChain4
                      _stats.gapJobs ? _stats.gapLongSum / _stats.gapJobs : 0.0,
                      _stats.gapJobs ? _stats.gapShortSum / _stats.gapJobs : 0.0,
                      _stats.gapJobs ? _stats.gapFirstSum / _stats.gapJobs : 0.0, _stats.gapFirstLongest, _stats.gapJobs,
-                     _stats.readyFirst, EvenSpacing() != 0);
+                     _stats.readyFirst, EvenSpacing() != 0, SpacingRatio(), _stats.early, _stats.readyCount);
 
         // the game's frame against the GPU (latency markers): how far it runs ahead, what the frame brake takes off
         if (_stats.qeCount + _stats.freeBefore + _stats.inexact > 0)
@@ -2924,6 +2925,7 @@ class Pacer final : public IDXGISwapChain4
         uint32_t copyLagCount = 0, copyLagOver1 = 0, gapCount = 0, occluded = 0;
         // the game's frame (markers) against the GPU: frame timing report and frame brake
         double s2eSum = 0.0, f2eSum = 0.0, s2rSum = 0.0, s2rMax = 0.0, qeSum = 0.0, qeMax = 0.0, qfSum = 0.0, qfMax = 0.0, brakeMs = 0.0;
+        uint32_t early = 0;
         uint32_t s2eCount = 0, f2eCount = 0, s2rCount = 0, qeCount = 0, qfCount = 0, freeBefore = 0, inexact = 0, brakeCount = 0,
                  brakeAtPresent = 0;
         double brakeMax = 0.0;
