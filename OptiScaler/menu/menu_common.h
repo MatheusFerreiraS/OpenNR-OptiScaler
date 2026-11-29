@@ -251,6 +251,7 @@ class MenuCommon
     static void RenderActiveUpscalerSettings(RenderMenuContext& ctx);
     static void RenderUpscalerPicker(RenderMenuContext& ctx);
     static void RenderOpenRrModeCombo(RenderMenuContext& ctx);
+    static void RenderOpenSrPresetCombo(RenderMenuContext& ctx);
     static void RenderFrameGenerationSelection(RenderMenuContext& ctx);
     static void RenderFrameGenerationRuntimeSettings(RenderMenuContext& ctx);
     static void RenderFGModeSlider(RenderMenuContext& ctx, const char* label, int maxInterpolationCount,
