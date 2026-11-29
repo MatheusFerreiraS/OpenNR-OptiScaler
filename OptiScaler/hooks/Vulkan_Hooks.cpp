@@ -344,6 +344,11 @@ static IFGFeature_Vk* CreateFGFeature()
     if (state.currentVkFG != nullptr || !supportedInput)
         return state.currentVkFG;
 
+    // OpenFG on the final image presents in a D3D12 window of its own; the game's swapchain stays the game's
+    if (state.openFgActive && Config::Instance()->OpenFGVulkanFinalImage.value_or_default() &&
+        Config::Instance()->DlssNrPresent.value_or_default())
+        return nullptr;
+
     if (state.activeFgOutput == FGOutput::FSRFG)
     {
         // Driver provided ML FG works without amd_fidelityfx_vk.dll

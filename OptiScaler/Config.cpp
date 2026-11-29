@@ -187,6 +187,7 @@ bool Config::Reload(std::filesystem::path iniPath)
             OpenFGReflectionGuard.set_from_config(readBool("FrameGen", "OpenFGReflectionGuard"));
             OpenFGFinalImage.set_from_config(readBool("FrameGen", "OpenFGFinalImage"));
             OpenFGVulkan.set_from_config(readBool("FrameGen", "OpenFGVulkan"));
+            OpenFGVulkanFinalImage.set_from_config(readBool("FrameGen", "OpenFGVulkanFinalImage"));
             ExternalFrameGeneration.set_from_config(readBool("FrameGen", "External"));
             FGDebugView.set_from_config(readBool("FrameGen", "DebugView"));
 
@@ -1449,6 +1450,8 @@ bool Config::SaveIni()
         ini.SetValue("FrameGen", "OpenFGFinalImage",
                      GetBoolValue(Instance()->OpenFGFinalImage.value_for_config()).c_str());
         ini.SetValue("FrameGen", "OpenFGVulkan", GetBoolValue(Instance()->OpenFGVulkan.value_for_config()).c_str());
+        ini.SetValue("FrameGen", "OpenFGVulkanFinalImage",
+                     GetBoolValue(Instance()->OpenFGVulkanFinalImage.value_for_config()).c_str());
         ini.SetValue("FrameGen", "External",
                      GetBoolValue(Instance()->ExternalFrameGeneration.value_for_config()).c_str());
         ini.SetValue("FrameGen", "DebugView", GetBoolValue(Instance()->FGDebugView.value_for_config()).c_str());

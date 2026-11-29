@@ -92,9 +92,10 @@ void PacerMarkOne(ID3D12GraphicsCommandList* list, const PacerFrame& frame, uint
 // pacer at once (PacerBeginFrame .. PacerEndFrame), the FFX swapchain is told 0 generated frames and its present of
 // the real frame is dropped. FSRFG_Dx12 holds this scope while the FFX swapchain context is created (it creates the
 // real swapchain on that thread, through OptiScaler's factory hook). Installed with [FrameGen] OpenFGMultiplier >= 3.
+// anyMultiplier: the Vulkan final image's D3D12 window (no FFX swapchain), the pacer presents 2X too.
 struct FfxSwapchainScope
 {
-    FfxSwapchainScope();
+    explicit FfxSwapchainScope(bool anyMultiplier = false);
     ~FfxSwapchainScope();
 };
 bool FfxCreating();
