@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT
+/* SPDX-License-Identifier: GPL-3.0-or-later
  * OpenFG runtime: frame generation (DLSS-FG reimplementation, preset C / FG Lite or preset A) recorded into the host's
  * D3D12 command lists (or Vulkan). RX 9000 (RDNA4), and RX 7000 / RDNA 3.5 (gfx11) with the net-gfx11 kernels.
  * docs/FASE8-RUNTIME.md, docs/FASE9-*.md.
@@ -39,6 +39,7 @@ extern "C" {
 #endif
 
 #define OFG_ABI_VERSION 2u
+#define OFG_RUNTIME_VERSION "0.1.0"
 #define OFG_SLOTS 4u
 #define OFG_MAX_GENERATED 5u   /* up to 6X */
 

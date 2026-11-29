@@ -1,6 +1,6 @@
 #pragma once
 
-// OpenFG (OpenFgRuntime.dll, MIT, our DLSS-FG reimplementation) as a frame generator, two ways:
+// OpenFG (OpenFgRuntime.dll, GPL-3.0-or-later, our DLSS-FG reimplementation) as a frame generator, two ways:
 // - FGOutput=OpenFG with a game DLSS-FG input: Nvngx_OpenFG serves the game's Streamline DLSS-FG calls (the game's
 //   own switch and multiplier, Streamline's pacing, up to 6X).
 // - FGOutput=OpenFG with any other input: FSRFG_Dx12 runs (the FFX swapchain presents and paces, one generated frame

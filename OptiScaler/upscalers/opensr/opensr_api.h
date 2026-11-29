@@ -1,7 +1,7 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: GPL-3.0-or-later
 // OpenSR runtime C API (docs/FASE4-K-RUNTIME.md, docs/FASE8-KLM-RUNTIME.md). Implemented: presets K, L, M, D3D12 backend
 // (OpenSrRuntime.dll).
-// Shape copied from the OpenRR API (OpenNR-Denoiser runtime/include/opennr_rr_api.h, ours, MIT, commit 3d36ea5):
+// Shape copied from the OpenRR API (OpenNR-Denoiser runtime/include/opennr_rr_api.h, ours, commit 3d36ea5):
 // one export returning a table of functions, versioned structs with a size field, D3D12 recording into the game's
 // command list, Vulkan into the game's command buffer. Differences: SR inputs (colour, depth, motion, exposure) and
 // one Evaluate per frame (the pre pass, the network and the post pass all go into the same list; no separate queue).
@@ -51,6 +51,14 @@ enum OsrCreateFlags {
                                           // L and M always compute their own exposure (the DLL does the same)
 };
 
+// Create options (OsrCreateInfo.options). A host built before the field passes the shorter struct; the runtime then
+// reads OSR_RRL_FAST / OSR_RRL_FILTER from the process environment, as it always did.
+enum OsrCreateOptions {
+    OSR_OPTION_GIVEN = 1u << 0,         // the bits below are the host's choice (else the environment decides)
+    OSR_OPTION_FAST = 1u << 1,          // L / M fast profile (OSR_RRL_FAST=1)
+    OSR_OPTION_FILTER_FAST = 1u << 2,   // L / M history filter: the earlier bilinear guess (OSR_RRL_FILTER=0)
+};
+
 enum OsrFrameFlags {
     OSR_FRAME_RESET = 1u << 0,            // drop the history (camera cut)
 };
@@ -96,6 +104,7 @@ typedef struct OsrCreateInfo {
     const wchar_t* cache_dir;      // built weights and pipeline cache; null: %LOCALAPPDATA%\OpenNR\sr
     const wchar_t* data_dir;       // folder holding shaders\; null: <runtime DLL folder>\opensr
     const wchar_t* log_path;       // null: <runtime DLL folder>\opensr.log
+    uint32_t options;              // OsrCreateOptions (read only when size covers it)
 } OsrCreateInfo;
 
 typedef struct OsrFrame {

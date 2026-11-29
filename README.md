@@ -19,8 +19,10 @@ Ko-fi: <https://ko-fi.com/T6T213OVFE>
 | NR, danielblnc 0.8.0 (NeuralHub host) | RX 7000, RX 9000 |
 | NR, lmxxf 0.45 | RX 9070 and RX 9060 series |
 | NR, mochizuki 0.0.8.2 (Vulkan) | RX 9000; RX 7000, RDNA3 APUs and RX 6000 (INT8) on experimental networks |
-| Ray Reconstruction, OpenRR 0.1.6 | RX 9000 (RX 7000 and RDNA 3.5 experimental), D3D12 and Vulkan games |
+| Ray Reconstruction, OpenRR 0.1.7 | RX 9000 (RX 7000 and RDNA 3.5 experimental), D3D12 and Vulkan games |
 | Ray Reconstruction, FSR-RR (AMD Ray Regeneration) | RX 9000 |
+| Super Resolution, OpenSR 0.1.0 (DLSS SR presets K, L, M) | RX 9000 (RX 7000 and RDNA 3.5 experimental), D3D12 games |
+| Frame generation, OpenFG 0.1.0 (DLSS-FG presets C and A) | RX 9000 (RX 7000 and RDNA 3.5 experimental), D3D12 games |
 
 ## Install
 
@@ -48,7 +50,12 @@ or downloaded by the installer.
   also brings its DLSS-SR, DLSS-RR and DLSS-FG to AMD), [lmxxf's HIP port](https://github.com/lmxxf/dlss5-on-amd-9070xt-porting)
   and [mochizuki0323's Vulkan port](https://gitlab.com/mochizuki0323/DLSSNR-AMD).
 - **NR before upscaling, or on the final image** in games without an upscaler (D3D9, D3D11, D3D12, Vulkan, OpenGL).
-- **OpenRR**: our own DLSS Ray Reconstruction runtime (MIT), built from the game's `nvngx_dlssd.dll` 310.9.1. When it
+- **OpenSR**: our own DLSS Super Resolution runtime (GPL-3.0-or-later), presets K, L and M built from the game's
+  `nvngx_dlss.dll` 310.5 or newer (310.2 and 310.3 carry K alone). Off by default; settings in `[OpenSR]`.
+- **OpenFG**: our own DLSS Frame Generation runtime (GPL-3.0-or-later), built from the game's `nvngx_dlssg.dll`, up to
+  6X (`FGOutput=openfg`). Settings beside `FGOutput` in `[FrameGen]`; D3D11 through the D3D12 bridge, Vulkan and
+  final image are experimental and off by default.
+- **OpenRR**: our own DLSS Ray Reconstruction runtime (0.1.7, MIT), built from the game's `nvngx_dlssd.dll` 310.9.1. When it
   can't run, Ray Reconstruction falls back to FSR-RR. In D3D12 games mochizuki runs on its denoised image by default. `Mode` picks New (default, cheaper kernels, about 8% faster at a small measured loss of precision) or Legacy. Settings in
   `[OpenNR-RR]`.
 - **Foveated NR** (experimental, off by default, `Foveation`): the network runs at full density in the centre and lower
@@ -78,7 +85,7 @@ solution, a pre-build step runs from it.
 - `tools\build-person-worker.cmd` builds the person protection worker.
 - `tools\PACKAGE_RELEASE.ps1` makes the release zip.
 
-OpenRR is built from its own repository. CI checks formatting with clang-format 20 under `OptiScaler/`.
+OpenRR, OpenSR and OpenFG are built from their own repositories. CI checks formatting with clang-format 20 under `OptiScaler/`.
 
 ## Credits
 
