@@ -22,6 +22,8 @@ namespace
 HWND game = nullptr;
 std::atomic<bool> stopRender { false }, recreate { false }, renderFailed { false };
 std::atomic<int> frames { 0 };
+// "immediate": the game presents without vsync, as Detroit: Become Human was set up
+bool immediate = false;
 int failures = 0;
 
 void Print(const char* format, auto... values)
@@ -232,7 +234,7 @@ struct Renderer
         info.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
         info.preTransform = caps.currentTransform;
         info.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
-        info.presentMode = VK_PRESENT_MODE_FIFO_KHR;
+        info.presentMode = immediate ? VK_PRESENT_MODE_IMMEDIATE_KHR : VK_PRESENT_MODE_FIFO_KHR;
         info.clipped = VK_TRUE;
         info.oldSwapchain = chain;
         VkSwapchainKHR created = VK_NULL_HANDLE;
@@ -380,8 +382,10 @@ void Phase(const char* name, int seconds, bool live = true)
 }
 } // namespace
 
-int wmain()
+int wmain(int argc, wchar_t** argv)
 {
+    for (int i = 1; i < argc; ++i)
+        immediate |= wcscmp(argv[i], L"immediate") == 0;
     HANDLE ready = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     std::thread gui(Gui, ready);
     WaitForSingleObject(ready, INFINITE);
