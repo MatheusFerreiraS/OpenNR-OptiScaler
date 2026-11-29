@@ -40,6 +40,15 @@ void Step(const char* name, bool ok)
     failures += ok ? 0 : 1;
 }
 
+// Windows hands the foreground only to the process of the last input: a bare Alt tap makes it this one. OpenFG,
+// as XeFG, stops while the game window is in the background.
+void Focus()
+{
+    keybd_event(VK_MENU, 0, 0, 0);
+    keybd_event(VK_MENU, 0, KEYEVENTF_KEYUP, 0);
+    SetForegroundWindow(game);
+}
+
 LRESULT CALLBACK GameProc(HWND window, UINT message, WPARAM wparam, LPARAM lparam)
 {
     if (message == WM_APP)
@@ -66,7 +75,7 @@ void Gui(HANDLE ready)
     game = CreateWindowW(type.lpszClassName, L"Opti Vulkan OpenFG smoke", WS_OVERLAPPEDWINDOW, 40, 40,
                          rect.right - rect.left, rect.bottom - rect.top, nullptr, nullptr, type.hInstance, nullptr);
     ShowWindow(game, SW_SHOW);
-    SetForegroundWindow(game);
+    Focus();
     SetEvent(ready);
     MSG message;
     while (GetMessageW(&message, nullptr, 0, 0) > 0)
@@ -409,10 +418,7 @@ int wmain()
     ShowWindow(game, SW_MINIMIZE);
     Phase("minimized", 4, false);
     ShowWindow(game, SW_RESTORE);
-    // Windows hands the foreground only to the process of the last input: a bare Alt tap makes it this one
-    keybd_event(VK_MENU, 0, 0, 0);
-    keybd_event(VK_MENU, 0, KEYEVENTF_KEYUP, 0);
-    SetForegroundWindow(game);
+    Focus();
     Phase("restored", 10);
 
     stopRender = true;
