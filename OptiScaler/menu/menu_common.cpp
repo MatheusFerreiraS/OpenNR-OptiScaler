@@ -6603,11 +6603,12 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
         const std::string xefgOnly = "With NR without upscaling, OptiFG runs on XeFG or DLSSG only";
         outputOptions[fsrfgOutputIndex].set_disabled(true, xefgOnly);
         // OpenFG takes the same guides on D3D12 and on the D3D11 -> D3D12 bridge with [FrameGen] OpenFGFinalImage
-        // (experimental)
+        // (experimental), and on Vulkan in the D3D12 child window with OpenFGVulkanFinalImage
         const bool openFgFinalImage =
             config->OpenFGFinalImage.value_or_default() &&
             ((state.swapchainApi == API::DX12 && state.swapchainInteropApi == SwapchainInteropApi::None) ||
-             state.swapchainInteropApi == SwapchainInteropApi::Dx11wDx12);
+             state.swapchainInteropApi == SwapchainInteropApi::Dx11wDx12 ||
+             (state.swapchainApi == API::Vulkan && config->OpenFGVulkanFinalImage.value_or_default()));
         outputOptions[openfgOutputIndex].set_disabled(!openFgFinalImage, xefgOnly);
 
         const auto output = config->FGOutput.value_or_default();
