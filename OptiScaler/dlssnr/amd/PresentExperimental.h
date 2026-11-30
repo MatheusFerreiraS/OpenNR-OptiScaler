@@ -301,10 +301,11 @@ struct Context
     }
     bool FlowReady()
     {
-        if (flowCreated)
-            return true;
+        // A context made before a later step failed stays unused.
         if (flowFailed)
             return false;
+        if (flowCreated)
+            return true;
         try
         {
             flowScratch.resize(ffxGetScratchMemorySizeDX12(FFX_OPTICALFLOW_CONTEXT_COUNT));
@@ -325,7 +326,7 @@ struct Context
                 Texture(DXGI_FORMAT_R16G16_SINT, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, v.width, v.height);
             flowScd = Texture(DXGI_FORMAT_R32_UINT, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, s.width,
                               std::max(s.height, 1u));
-            flowHeld = Texture(DXGI_FORMAT_R16G16_FLOAT, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+            flowHeld = Texture(DXGI_FORMAT_R32_UINT, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
             D3D12_HEAP_PROPERTIES hp {};
             hp.Type = D3D12_HEAP_TYPE_READBACK;
             D3D12_RESOURCE_DESC readback {};
@@ -365,9 +366,11 @@ struct Context
                 device->CreateRootSignature(0, sig->GetBufferPointer(), sig->GetBufferSize(), IID_PPV_ARGS(&flowRoot)));
             // On a frame Optical Flow calls a scene change its vectors are zero (a flash in the game is one): the
             // motion made last is given again, else frame generation cross-fades two positions of every edge.
+            // held is packed half2 in R32_UINT: the d3dcompiler_47 some games ship (Rise of the Tomb Raider) refuses
+            // a typed UAV load of anything else.
             const char* shader = R"(Texture2D<int2> src:register(t0); Texture2D<float> depth:register(t1);
                 RWTexture2D<float2> dst:register(u0); Texture2D<uint> scd:register(t2);
-                RWTexture2D<float2> held:register(u1); cbuffer C:register(b0){uint w,h,useDepth,hold;}
+                RWTexture2D<uint> held:register(u1); cbuffer C:register(b0){uint w,h,useDepth,hold;}
                 [numthreads(8,8,1)] void main(uint3 p:SV_DispatchThreadID){
                 if(p.x>=w||p.y>=h)return; float2 q=(float2(p.xy)+0.5)/8.0-0.5;
                 int2 a=int2(floor(q)); float2 t=frac(q); uint sw,sh; src.GetDimensions(sw,sh);
@@ -379,11 +382,15 @@ struct Context
                 float zb=depth.Load(int3(z,0)); float r=abs(zp-zb)/max(max(zp,zb),1e-6)/0.1;
                 k*=1.0/(1.0+r*r)+1e-3;}
                 v+=k*float2(src.Load(int3(b,0)));sum+=k;}
-                float2 m=hold!=0&&(scd.Load(int3(1,0,0))&1)!=0?held[p.xy]:v/max(sum,1e-9);
-                dst[p.xy]=m;held[p.xy]=m;})";
+                uint hv=held[p.xy];
+                float2 m=hold!=0&&(scd.Load(int3(1,0,0))&1)!=0?f16tof32(uint2(hv,hv>>16)):v/max(sum,1e-9);
+                dst[p.xy]=m;held[p.xy]=f32tof16(m.x)|(f32tof16(m.y)<<16);})";
             ComPtr<ID3DBlob> b, e;
-            Check(D3DCompile(shader, strlen(shader), "Optical Flow densify", nullptr, nullptr, "main", "cs_5_0", 0, 0,
-                             &b, &e));
+            const auto compiled = D3DCompile(shader, strlen(shader), "Optical Flow densify", nullptr, nullptr, "main",
+                                             "cs_5_0", 0, 0, &b, &e);
+            if (FAILED(compiled) && e)
+                LOG_WARN("NR without upscaling: {}", (const char*) e->GetBufferPointer());
+            Check(compiled);
             D3D12_COMPUTE_PIPELINE_STATE_DESC pd {};
             pd.pRootSignature = flowRoot.Get();
             pd.CS = { b->GetBufferPointer(), b->GetBufferSize() };
@@ -392,6 +399,7 @@ struct Context
         }
         catch (...)
         {
+            LOG_WARN("NR without upscaling: FidelityFX Optical Flow unavailable, frame generation gets no guides");
             flowFailed = true;
             return false;
         }
@@ -494,7 +502,7 @@ struct Context
         FlowView(3, depth.Get(), DXGI_FORMAT_R32_FLOAT, false);
         FlowView(4, motion.Get(), DXGI_FORMAT_R16G16_FLOAT, true);
         FlowView(5, flowScd.Get(), DXGI_FORMAT_R32_UINT, false);
-        FlowView(6, flowHeld.Get(), DXGI_FORMAT_R16G16_FLOAT, true);
+        FlowView(6, flowHeld.Get(), DXGI_FORMAT_R32_UINT, true);
         FlowView(7, flowScd.Get(), DXGI_FORMAT_R32_UINT, true);
         D3D12_UNORDERED_ACCESS_VIEW_DESC scdView {};
         scdView.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
