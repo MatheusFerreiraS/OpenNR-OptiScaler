@@ -8,7 +8,7 @@
 // present count, the RivaTuner Statistics Server shared memory when RTSS runs, and the screen (Desktop Duplication
 // counts what the compositor shows).
 //
-//   dx11_final_image_smoke.exe fg|nr|keys|focus|fgoff|resize|recreate|overlap|menu|pace|artefacts|bars
+//   dx11_final_image_smoke.exe fg|nr|keys|focus|fgoff|resize|recreate|overlap|multi|menu|pace|artefacts|bars
 //   [seconds per phase] [log level] [Section/Key=Value ...] [sync=1] [bgra=1] [tearing=1] [full=1] [blt=1] [srgb=1]
 //   [r10=1] [d12debug=1]
 #define NOMINMAX
@@ -901,7 +901,7 @@ int wmain(int argc, wchar_t** argv)
                 d12debug = _wtoi(argv[i] + 9) != 0;
         const bool fg = mode == L"fg" || mode == L"focus" || mode == L"fgoff" || mode == L"resize" || mode == L"menu" ||
                         mode == L"pace" || mode == L"recreate" || mode == L"artefacts" || mode == L"bars" ||
-                        mode == L"overlap";
+                        mode == L"overlap" || mode == L"multi";
         fs::remove(dir / "OptiScaler.log");
         fs::remove(dir / "amd_presr.log");
         WriteIni(fg, argc > 3 ? argv[3] : (mode == L"pace" ? L"1" : nullptr),
@@ -1254,6 +1254,24 @@ int wmain(int argc, wchar_t** argv)
             expect(Count(log, "DEVICE_HUNG") == 0 && Count(log, "887A0005") == 0 && Count(log, "Device removed") == 0 &&
                        Count(log, "restart required") == 0 && Count(log, "GPU timeout") == 0,
                    "no device removal or NR stop");
+            std::printf("%s: %d failure(s)\n", failures ? "FAIL" : "PASS", failures);
+            return failures ? 1 : 0;
+        }
+        if (mode == L"multi")
+        {
+            // [FrameGen] OpenFGMultiplier changed live as the menu does; the OpenFG pacer's reports in OptiScaler.log
+            // show what it presents per real frame. The game at about 60 fps, so 6X fits.
+            game.cpuMs = 14;
+            for (int n : { 2, 4, 6, 4, 2 })
+            {
+                opti.Set<int>(L"OpenFGMultiplier", n);
+                std::printf("  multiplier %d at tick %llu\n", n, GetTickCount64());
+                char name[32];
+                std::snprintf(name, sizeof(name), "%dX", n);
+                Run(name, phase);
+            }
+            const auto log = ReadShared(dir / "OptiScaler.log");
+            expect(Count(log, "887A0005") == 0 && Count(log, "device was removed") == 0, "no device removal");
             std::printf("%s: %d failure(s)\n", failures ? "FAIL" : "PASS", failures);
             return failures ? 1 : 0;
         }

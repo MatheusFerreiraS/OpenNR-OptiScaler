@@ -7,7 +7,7 @@
 //                              [--still] [--no-probe]
 //                              [--set <Section/Key=Value>] [--expect-2x] [--perf] [--gpu-load <iterations>]
 //                              [--borderless] [--waitable <max latency>] [--vsync] [--wheel] [--dinput] [--reflex]
-//                              [--hitch]
+//                              [--hitch] [--multipliers]
 //
 // The parent writes OptiScaler.ini from OptiScaler.template.ini, takes the GPU lock, runs itself as a
 // child with a timeout and asserts on the child's results and on OptiScaler.log. The child renders a
@@ -36,7 +36,8 @@
 // from sending the window any mouse message.
 // --reflex drives Reflex through nvapi (sleep and latency markers with the game's own frame numbers), as Red Dead
 // Redemption does through Streamline. --hitch gives the game six frames of 110 ms in the middle of play and expects
-// frame generation to go on after them.
+// frame generation to go on after them. --multipliers changes [FrameGen] OpenFGMultiplier live (2X, 4X, 6X, 4X, 2X)
+// through OptiScaler's PDB, as the menu does; the OpenFG pacer's reports in OptiScaler.log show what it presents.
 #define NOMINMAX
 #define _CRT_SECURE_NO_WARNINGS
 #include <windows.h>
@@ -226,7 +227,59 @@ struct Options
     bool dinput = false; // the mouse read through DirectInput in exclusive mode
     bool reflex = false; // Reflex sleep and latency markers through nvapi, with the game's own frame numbers
     bool hitch = false;  // a few very long frames while frame generation runs, then whether it still generates
+    bool multipliers = false; // OpenFGMultiplier changed live through the PDB
 };
+
+// An int setting of OptiScaler's Config written as the menu writes it (CustomOptional: the value, then the flag), found
+// through OptiScaler.pdb beside dxgi.dll.
+static bool SetConfigInt(const wchar_t* field, int value)
+{
+    const HANDLE process = GetCurrentProcess();
+    static DWORD64 base = 0;
+    HMODULE module = GetModuleHandleW((Here() / L"dxgi.dll").c_str());
+    if (!module)
+        return false;
+    if (!base)
+    {
+        SymSetOptions(SYMOPT_UNDNAME | SYMOPT_DEFERRED_LOADS);
+        SymInitializeW(process, Here().c_str(), FALSE);
+        wchar_t path[MAX_PATH];
+        GetModuleFileNameW(module, path, MAX_PATH);
+        base = SymLoadModuleExW(process, nullptr, path, nullptr, (DWORD64) module, 0, nullptr, 0);
+    }
+    std::vector<BYTE> storage(sizeof(SYMBOL_INFOW) + MAX_SYM_NAME * sizeof(wchar_t));
+    auto symbol = (SYMBOL_INFOW*) storage.data();
+    symbol->SizeOfStruct = sizeof(SYMBOL_INFOW);
+    symbol->MaxNameLen = MAX_SYM_NAME;
+    SYMBOL_INFOW type {};
+    type.SizeOfStruct = sizeof(type);
+    if (!base || !SymFromNameW(process, L"Config::_config", symbol) ||
+        !SymGetTypeFromNameW(process, base, L"Config", &type))
+        return false;
+    BYTE* config = *(BYTE**) symbol->Address;
+    DWORD count = 0;
+    SymGetTypeInfo(process, base, type.TypeIndex, TI_GET_CHILDRENCOUNT, &count);
+    std::vector<BYTE> list(sizeof(TI_FINDCHILDREN_PARAMS) + count * sizeof(ULONG));
+    auto children = (TI_FINDCHILDREN_PARAMS*) list.data();
+    children->Count = count;
+    SymGetTypeInfo(process, base, type.TypeIndex, TI_FINDCHILDREN, children);
+    for (DWORD i = 0; i < count && config; ++i)
+    {
+        WCHAR* name = nullptr;
+        if (!SymGetTypeInfo(process, base, children->ChildId[i], TI_GET_SYMNAME, &name))
+            continue;
+        const bool match = wcscmp(name, field) == 0;
+        LocalFree(name);
+        DWORD offset = 0;
+        if (match && SymGetTypeInfo(process, base, children->ChildId[i], TI_GET_OFFSET, &offset))
+        {
+            std::memcpy(config + offset, &value, sizeof(value));
+            config[offset + sizeof(value)] = 1;
+            return true;
+        }
+    }
+    return false;
+}
 
 // The frame in progress and when it began, for the stall sampler.
 static std::atomic<ULONGLONG> frameStarted = 0;
@@ -1192,6 +1245,7 @@ static int Child(const Options& options)
         FgActive = -11, // the XeFG "Active" box on the Frame Gen page
         Wheel = -12,    // the mouse wheel over the open menu
         Hitch = -13,    // six game frames of 110 ms each, as a game that loads in the middle of play
+        Multiplier = -100, // Multiplier - N: OpenFGMultiplier N
     };
     struct Step
     {
@@ -1214,6 +1268,12 @@ static int Child(const Options& options)
                   { "nr-fg-again", VK_NUMPAD5, 3, 5 } };
     else if (options.nrOffStart)
         steps = { { "guides-only", None, 0, 4 }, { "nr-late-on", VK_NUMPAD5, 4, 4 } };
+    else if (options.multipliers)
+        steps = { { "2x", None, 0, 6 },
+                  { "4x", Multiplier - 4, 0, 6 },
+                  { "6x", Multiplier - 6, 0, 6 },
+                  { "4x-again", Multiplier - 4, 0, 6 },
+                  { "2x-again", Multiplier - 2, 0, 6 } };
     if (options.lifecycle)
     {
         steps.insert(steps.end(), {
@@ -1233,7 +1293,7 @@ static int Child(const Options& options)
         if (options.scenario == "nr")
             steps.insert(steps.end(), { { "warp", Warp, 3, 3 }, { "hardware", Hardware, 4, 4 } });
     }
-    else if (!options.nrOffStart && !options.perf && !options.wheel && !options.hitch)
+    else if (!options.nrOffStart && !options.perf && !options.wheel && !options.hitch && !options.multipliers)
         steps = {
             { "steady", None, 0, 4 },           { "menu-open", VK_INSERT, 1, 4 },
             { "menu-closed", VK_INSERT, 1, 3 }, { "fg-off", VK_END, 1.5, 3 },
@@ -1277,6 +1337,11 @@ static int Child(const Options& options)
         }
         else if (step.key == Warp || step.key == Hardware)
             app.RecreateDevice(step.key == Warp);
+        else if (step.key <= Multiplier - 2)
+        {
+            const bool set = SetConfigInt(L"OpenFGMultiplier", Multiplier - step.key);
+            Out("multiplier %d set=%d tick=%llu", Multiplier - step.key, set ? 1 : 0, GetTickCount64());
+        }
         auto begin = Clock::now();
         while (Seconds(begin) < step.delay)
         {
@@ -1908,6 +1973,8 @@ int wmain(int argc, wchar_t** argv)
             options.reflex = true;
         else if (arg == L"--hitch")
             options.hitch = true;
+        else if (arg == L"--multipliers")
+            options.multipliers = true;
         else if (arg == L"--vsync")
             options.vsync = true;
         else if (arg == L"--gpu-load" && i + 1 < argc)
@@ -1956,6 +2023,7 @@ int wmain(int argc, wchar_t** argv)
     args += options.borderless ? L" --borderless" : L"";
     args += options.reflex ? L" --reflex" : L"";
     args += options.hitch ? L" --hitch" : L"";
+    args += options.multipliers ? L" --multipliers" : L"";
     args += options.vsync ? L" --vsync" : L"";
     args += options.gpuLoad ? L" --gpu-load " + std::to_wstring(options.gpuLoad) : L"";
     args += options.waitable ? L" --waitable " + std::to_wstring(options.waitable) : L"";
