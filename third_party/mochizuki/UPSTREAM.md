@@ -702,7 +702,7 @@ Local patches:
     name, grid, push constants as pushed and bindings (`capture.txt`, `buf<k>.bin`), so `tools\rx7000-diag3\kreplay`
     can run that one dispatch again. Without `MZ_KCAP` nothing is created or recorded.
 21. The sequence check and the RDNA3 barrier choice (RX 7000 kit 4): `nr_runtime.cpp` `Impl::SeqDiag`,
-    `Impl::sync_barrier`, `windows/src/core/seq_scrub.comp` (embedded by `toolsuild-mochizuki-runtime.cmd`), and in
+    `Impl::sync_barrier`, `windows/src/core/seq_scrub.comp` (embedded by `tools\build-mochizuki-runtime.cmd`), and in
     the host `MZ_ONE_QUEUE=1` (no second queue for the builds). With `MZ_SEQ=<dir>` the buffers the network writes are
     copied before dispatch `MZ_SEQ_FROM` (1) of recording `MZ_SEQ_FRAME` (3), what each dispatch ran (pipeline, set,
     push, grid) is kept, and at the next recording, the device idle, every dispatch i up to the one before the post
