@@ -1289,7 +1289,14 @@ Stage::Stage(const HostDevice& host, const StageConfig& cfg) : impl_(std::make_u
     m.device = host.device; m.physical = host.physical; m.cfg = cfg;
     m.settings = cfg.settings;
     vkGetPhysicalDeviceMemoryProperties(host.physical, &m.mem);
-    m.pipeline_robustness = host.pipeline_robustness && !(std::getenv("NR_RENODX_ROBUST") && std::atoi(std::getenv("NR_RENODX_ROBUST")));
+    // As nrvk.hpp's Context::adopt here: by the driver's feature (the host's own device), not upstream's
+    // HostDevice::pipeline_robustness.
+    {
+        VkPhysicalDevicePipelineRobustnessFeaturesEXT prf{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_ROBUSTNESS_FEATURES_EXT};
+        VkPhysicalDeviceFeatures2 f2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &prf};
+        vkGetPhysicalDeviceFeatures2(host.physical, &f2);
+        m.pipeline_robustness = prf.pipelineRobustness && !(std::getenv("NR_RENODX_ROBUST") && std::atoi(std::getenv("NR_RENODX_ROBUST")));
+    }
     if (cfg.present) {
         // present_path.hpp: the colour space decides, units are absolute (PQ's 10000 nits, scRGB's 80).
         m.hdr = cfg.present == 2 ? 2 : cfg.present == 3 ? 1 : 0;
@@ -1459,6 +1466,7 @@ void Stage::set(const Settings& s) {
 uint8_t Stage::hdr_mode() const { return impl_->hdr; }
 bool Stage::exports_first() const { return impl_->first_ok; }
 bool Stage::first_written() const { return impl_->first_done; }
+Stage::NetworkMotion Stage::network_motion() const { return impl_->network_motion; }
 Stage::Facts Stage::facts() const {
     Facts f = impl_->facts;
     if (impl_->probe_mapped && f.hdr_mode && !f.absolute) {
@@ -2170,7 +2178,7 @@ uint32_t Stage::record_impl(VkCommandBuffer cmd, const StageFrame& fr, const Net
             if (il_depth_mode && fr.depth.image && (fr.depth.usage & VK_IMAGE_USAGE_SAMPLED_BIT)) {
                 VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
                 vi.image = fr.depth.image; vi.viewType = VK_IMAGE_VIEW_TYPE_2D; vi.format = fr.depth.format;
-                vi.subresourceRange = {depth_aspects == VK_IMAGE_ASPECT_COLOR_BIT ? VK_IMAGE_ASPECT_COLOR_BIT : VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1};
+                vi.subresourceRange = {VkImageAspectFlags(depth_aspects == VK_IMAGE_ASPECT_COLOR_BIT ? VK_IMAGE_ASPECT_COLOR_BIT : VK_IMAGE_ASPECT_DEPTH_BIT), 0, 1, 0, 1};
                 if (vkCreateImageView(m.device, &vi, nullptr, &depth_view) == VK_SUCCESS) {
                     if (!borrow) borrow = &m.borrow_slot();
                     borrow->depth = depth_view;
