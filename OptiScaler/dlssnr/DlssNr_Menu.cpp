@@ -1517,7 +1517,7 @@ void RenderMenu(Config* config, float menuResScale)
                                        "\nlooks wrong. Save Settings and start the game again to apply it."
                                  : "Runs the network as machine code made in advance by ACO, the Linux driver's compiler,"
                                    "\ninstead of compiling it with AMD's Windows one: about a fifth faster, the same picture."
-                                   "\nCC_SMALL_FP8_EXPERIMENTAL and CC_SILVER_AARDWOLD_OPTIMIZED need it. Tested by its"
+                                   "\nCC_SMALL_FP8_OPTIMIZED and CC_SILVER_AARDWOLD_OPTIMIZED need it. Tested by its"
                                    "\nauthor on AMD Software 26.9.2 only; if the game crashes or the picture is wrong, turn"
                                    "\nit off. Save Settings and start the game again to apply it.");
                 if (rx6000)
@@ -1564,7 +1564,10 @@ void RenderMenu(Config* config, float menuResScale)
                                     info.model_w, info.model_h, info.frame_w, info.frame_h, info.max_passes);
                     if (info.struct_size >= offsetof(MochizukiNrInfo, experimental) + sizeof info.experimental &&
                         info.experimental)
-                        ImGui::TextUnformatted("Running the FP8 experimental network");
+                        ImGui::Text("Running CC_SMALL_FP8_OPTIMIZED, Optimized layers: %s",
+                                    MenuLocale::Text(info.experimental >= 4   ? "Ultra Performance"
+                                                     : info.experimental == 3 ? "Performance"
+                                                                              : "Quality"));
                     if (info.struct_size >= offsetof(MochizukiNrInfo, optimized) + sizeof info.optimized &&
                         info.optimized)
                         ImGui::Text("Running the optimized network, Optimized layers: %s",
