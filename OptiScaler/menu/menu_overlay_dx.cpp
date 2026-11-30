@@ -1105,7 +1105,9 @@ void MenuOverlayDx::FinalImageFrameGen(IDXGISwapChain* fgSwapChain)
     fg->SetCameraValues(0.1f, 1000.0f, 1.5707963f, float(guides.width) / float(guides.height));
     fg->SetMVScale(1.0f, 1.0f);
     fg->SetJitter(0.0f, 0.0f);
-    fg->SetReset(guides.reset);
+    // OpenFG keeps its history over the optical flow's scene cuts: a reset there cross-faded the next generated frames
+    // (a copy of each edge at half strength), and the cut is seen a frame late. A flash in the game is such a cut.
+    fg->SetReset(guides.reset && !openFg);
     fg->SetInterpolationRect(guides.width, guides.height);
 
     Dx12Resource resource {};
