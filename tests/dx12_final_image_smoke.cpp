@@ -54,6 +54,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <cstring>
 #include <cstdio>
 #include <filesystem>
@@ -233,6 +234,10 @@ struct Options
     bool staticCamera = false; // no camera pan, the disc still moves
     float pan = 1;             // scene speed: 1 = the camera pans 2 pixels a frame
     bool texture = false;      // fine grain on the checkerboard, which moves with it
+    float zoom = 0;            // the scene grows by this share a frame, about the centre
+    UINT cut = 0;              // a scene cut every this many frames
+    bool flash = false;        // the cuts change the colours only, the camera goes on
+    bool capture = false;      // one steady phase that sets the event OptiSmokeCapture as it starts (ddcap records)
 };
 
 // An int setting of OptiScaler's Config written as the menu writes it (CustomOptional: the value, then the flag), found
@@ -545,7 +550,7 @@ struct App
     {
         D3D12_ROOT_PARAMETER param {};
         param.ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
-        param.Constants.Num32BitValues = 5;
+        param.Constants.Num32BitValues = 7;
         param.ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
         D3D12_ROOT_SIGNATURE_DESC rootDesc {};
         rootDesc.NumParameters = 1;
@@ -558,11 +563,12 @@ struct App
                                  "float2 p=float2((id<<1)&2,id&2);return float4(p*float2(2,-2)+float2(-1,1),0,1);}";
         // A camera pan over a checkerboard, a disc that moves on its own and a static HUD bar.
         // n iterations per pixel make the frame as heavy as asked; they change it by well under one level.
-        static const char ps[] = "cbuffer C:register(b0){float t;float w;float h;float n;float k;};"
+        static const char ps[] = "cbuffer C:register(b0){float t;float w;float h;float n;float k;float z;float s;};"
                                  "float4 main(float4 p:SV_Position):SV_Target{"
-                                 "float2 q=p.xy+(n<0?0:1)*float2(t*120.0,t*40.0);"
+                                 "float2 c0=float2(w,h)*0.5;"
+                                 "float2 q=c0+(p.xy-c0)*exp(-z)+(n<0?0:1)*float2(t*120.0,t*40.0);"
                                  "float a=0;for(int i=0;i<int(abs(n));i++)a+=sin(q.x*0.001+q.y*0.002+i*0.37);"
-                                 "float c=((int(floor(q.x/64.0))+int(floor(q.y/64.0)))&1)?0.8:0.2;"
+                                 "float c=((int(floor(q.x/64.0))+int(floor(q.y/64.0)))&1)?(s>0?0.95:0.8):(s>0?0.45:0.2);"
                                  "float3 col=float3(c,c*0.9+0.1*p.x/w,c*0.8+0.2*p.y/h);"
                                  "col+=k*(frac(sin(dot(floor(q/3.0),float2(12.9898,78.233)))*43758.5)-0.5);"
                                  "float2 m=float2(w*(0.5+0.3*sin(t)),h*(0.5+0.25*cos(t*0.7)));"
@@ -641,14 +647,23 @@ struct App
     void Draw(D3D12_CPU_DESCRIPTOR_HANDLE rtv)
     {
         // a negative load: the camera stands still, the disc still moves
-        const float constants[5] = { options.still ? 1.0f : float(frame) / 60.0f * options.pan, float(width), float(height),
+        // a scene cut: the camera jumps and the colours change; a flash changes the colours only
+        const UINT64 cuts = options.cut ? frame / options.cut : 0;
+        const float jump = options.flash ? 0.0f : 2.5f * float(cuts);
+        const float constants[7] = { options.still ? 1.0f : float(frame) / 60.0f * options.pan + jump,
+                                     float(width), float(height),
                                      options.staticCamera ? -float(options.gpuLoad) - 0.5f : float(options.gpuLoad),
-                                     options.texture ? 0.3f : 0.0f };
+                                     options.texture ? 0.3f : 0.0f,
+                                     // in for 60 frames, out for 60
+                                     options.still ? 0.0f
+                                                   : std::log1p(options.zoom) *
+                                                         float(60 - std::abs(int(frame % 120) - 60)),
+                                     float(cuts & 1) };
         D3D12_VIEWPORT viewport { 0, 0, float(width), float(height), 0, 1 };
         D3D12_RECT scissor { 0, 0, LONG(width), LONG(height) };
         list->SetGraphicsRootSignature(root.Get());
         list->SetPipelineState(pipeline.Get());
-        list->SetGraphicsRoot32BitConstants(0, 5, constants, 0);
+        list->SetGraphicsRoot32BitConstants(0, 7, constants, 0);
         list->RSSetViewports(1, &viewport);
         list->RSSetScissorRects(1, &scissor);
         list->OMSetRenderTargets(1, &rtv, FALSE, nullptr);
@@ -1211,7 +1226,8 @@ static int Child(const Options& options)
     auto start = Clock::now();
     auto lastProbe = start;
     bool warm = false;
-    while (Seconds(start) < (options.nrOffStart || options.badRuntime || options.hdr10 ? 6 : 60) && !warm)
+    while (Seconds(start) < (options.nrOffStart || options.badRuntime || options.hdr10 || options.capture ? 6 : 60) &&
+           !warm)
     {
         if (!Pump())
             break;
@@ -1276,6 +1292,8 @@ static int Child(const Options& options)
                   { "nr-fg-again", VK_NUMPAD5, 3, 5 } };
     else if (options.nrOffStart)
         steps = { { "guides-only", None, 0, 4 }, { "nr-late-on", VK_NUMPAD5, 4, 4 } };
+    else if (options.capture)
+        steps = { { "capture", None, 3, 5 } };
     else if (options.multipliers)
         steps = { { "2x", None, 0, 6 },
                   { "4x", Multiplier - 4, 0, 6 },
@@ -1301,7 +1319,8 @@ static int Child(const Options& options)
         if (options.scenario == "nr")
             steps.insert(steps.end(), { { "warp", Warp, 3, 3 }, { "hardware", Hardware, 4, 4 } });
     }
-    else if (!options.nrOffStart && !options.perf && !options.wheel && !options.hitch && !options.multipliers)
+    else if (!options.nrOffStart && !options.perf && !options.wheel && !options.hitch && !options.multipliers &&
+             !options.capture)
         steps = {
             { "steady", None, 0, 4 },           { "menu-open", VK_INSERT, 1, 4 },
             { "menu-closed", VK_INSERT, 1, 3 }, { "fg-off", VK_END, 1.5, 3 },
@@ -1386,6 +1405,16 @@ static int Child(const Options& options)
                             YieldProcessor();
                     }
                 });
+        // In front of everything while recorded: the recorder takes only frames where this window is what shows.
+        if (options.capture)
+            SetWindowPos(app.window, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
+        if (options.capture)
+            if (HANDLE event = OpenEventW(EVENT_MODIFY_STATE, FALSE, L"OptiSmokeCapture"))
+            {
+                SetEvent(event);
+                CloseHandle(event);
+                Out("capture started frame=%llu", app.frame);
+            }
         begin = Clock::now();
         std::vector<App::ProbeResult> probes;
         double nextProbe = step.seconds / 8, worst = 0;
@@ -1989,6 +2018,14 @@ int wmain(int argc, wchar_t** argv)
             options.texture = true;
         else if (arg == L"--pan" && i + 1 < argc)
             options.pan = std::wcstof(argv[++i], nullptr);
+        else if (arg == L"--zoom" && i + 1 < argc)
+            options.zoom = std::wcstof(argv[++i], nullptr);
+        else if (arg == L"--cut" && i + 1 < argc)
+            options.cut = std::wcstoul(argv[++i], nullptr, 10);
+        else if (arg == L"--flash")
+            options.flash = true;
+        else if (arg == L"--capture")
+            options.capture = options.noProbe = true;
         else if (arg == L"--vsync")
             options.vsync = true;
         else if (arg == L"--gpu-load" && i + 1 < argc)
@@ -2041,6 +2078,10 @@ int wmain(int argc, wchar_t** argv)
     args += options.staticCamera ? L" --static-camera" : L"";
     args += options.pan != 1 ? L" --pan " + std::to_wstring(options.pan) : L"";
     args += options.texture ? L" --texture" : L"";
+    args += options.zoom != 0 ? L" --zoom " + std::to_wstring(options.zoom) : L"";
+    args += options.capture ? L" --capture" : L"";
+    args += options.cut ? L" --cut " + std::to_wstring(options.cut) : L"";
+    args += options.flash ? L" --flash" : L"";
     args += options.vsync ? L" --vsync" : L"";
     args += options.gpuLoad ? L" --gpu-load " + std::to_wstring(options.gpuLoad) : L"";
     args += options.waitable ? L" --waitable " + std::to_wstring(options.waitable) : L"";
