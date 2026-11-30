@@ -174,6 +174,9 @@ FSRFG_Vk::FSRFG_Vk() : IFGFeature_Vk(), IFGFeature()
     }
 }
 
+// OpenFG generates on this swapchain instead of the FFX interpolation ([FrameGen] OpenFGVulkan)
+const char* FSRFG_Vk::Name() { return OpenFG::VkEnabled(_device) ? "OpenFG" : "FSR-FG"; }
+
 void FSRFG_Vk::OnDeviceCreated(VkDevice device)
 {
     IFGFeature_Vk::OnDeviceCreated(device);

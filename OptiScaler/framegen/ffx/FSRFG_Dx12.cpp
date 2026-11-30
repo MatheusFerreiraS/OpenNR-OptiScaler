@@ -316,7 +316,8 @@ feature_version FSRFG_Dx12::Version()
 
 HWND FSRFG_Dx12::Hwnd() { return _hwnd; }
 
-const char* FSRFG_Dx12::Name() { return "FSR-FG"; }
+// OpenFG generates on this swapchain instead of the FFX interpolation: the FPS counter and the menu say so
+const char* FSRFG_Dx12::Name() { return OpenFG::Active() ? "OpenFG" : "FSR-FG"; }
 
 static void fgLogCallback(uint32_t type, const wchar_t* message)
 {

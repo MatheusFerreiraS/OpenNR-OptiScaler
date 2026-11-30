@@ -77,7 +77,7 @@ class FSRFG_Vk : public virtual IFGFeature_Vk
     void OnDeviceCreated(VkDevice device) override;
 
     // IFGFeature
-    const char* Name() override final { return "FSR-FG"; }
+    const char* Name() override final;
     feature_version Version() override final { return _version; }
 
     bool Present() override final;
