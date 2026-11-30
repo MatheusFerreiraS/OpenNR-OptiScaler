@@ -679,6 +679,20 @@ bool Config::Reload(std::filesystem::path iniPath)
             MochizukiAco.set_from_config(readBool("DlssNr", "MochizukiAco"));
             MochizukiRdna2Int8.set_from_config(readBool("DlssNr", "MochizukiRdna2Int8"));
             MochizukiInt4.set_from_config(readBool("DlssNr", "MochizukiInt4"));
+            const auto layersWord = [](const std::string& v) -> std::optional<uint32_t>
+            {
+                if (v == "0" || v == "quality")
+                    return 0u;
+                if (v == "1" || v == "balanced")
+                    return 1u;
+                if (v == "2" || v == "performance")
+                    return 2u;
+                if (v == "3" || v == "ultra" || v == "ultra performance" || v == "ultraperformance")
+                    return 3u;
+                return std::nullopt;
+            };
+            MochizukiSmallOptimizedLayers.set_from_config(
+                readString("DlssNr", "MochizukiSmallOptimizedLayers", true).and_then(layersWord));
             MochizukiOptimizedLayers.set_from_config(readString("DlssNr", "MochizukiOptimizedLayers", true)
                                                          .and_then(
                                                              [](const std::string& v) -> std::optional<uint32_t>
@@ -715,6 +729,7 @@ bool Config::Reload(std::filesystem::path iniPath)
             MochizukiLayerMode.set_from_config(readUInt("DlssNr", "MochizukiLayerMode"));
             MochizukiNoiseEveryFrame.set_from_config(readBool("DlssNr", "MochizukiNoiseEveryFrame"));
             MochizukiStyleGrade.set_from_config(readBool("DlssNr", "MochizukiStyleGrade"));
+            MochizukiStyleGradeAcceleration.set_from_config(readBool("DlssNr", "MochizukiStyleGradeAcceleration"));
             MochizukiHistoryPrecision.set_from_config(readUInt("DlssNr", "MochizukiHistoryPrecision"));
             MochizukiPreprocessInverse.set_from_config(readBool("DlssNr", "MochizukiPreprocessInverse"));
 #define MZR_F(name, def, lo, hi, group, label, member, help) name.set_from_config(readFloat("DlssNr", #name));
@@ -2048,6 +2063,8 @@ bool Config::SaveIni()
                      GetBoolValue(Instance()->MochizukiOriginalModel.value_for_config()).c_str());
         ini.SetValue("DlssNr", "MochizukiExperimental",
                      GetBoolValue(Instance()->MochizukiExperimental.value_for_config()).c_str());
+        ini.SetValue("DlssNr", "MochizukiSmallOptimizedLayers",
+                     GetIntValue(Instance()->MochizukiSmallOptimizedLayers.value_for_config()).c_str());
         ini.SetValue("DlssNr", "MochizukiPlacement",
                      Instance()->MochizukiPlacement.value_for_config().value_or("auto").c_str());
         ini.SetValue("DlssNr", "MochizukiCascadeDetail",
@@ -2084,6 +2101,8 @@ bool Config::SaveIni()
                      GetBoolValue(Instance()->MochizukiNoiseEveryFrame.value_for_config()).c_str());
         ini.SetValue("DlssNr", "MochizukiStyleGrade",
                      GetBoolValue(Instance()->MochizukiStyleGrade.value_for_config()).c_str());
+        ini.SetValue("DlssNr", "MochizukiStyleGradeAcceleration",
+                     GetBoolValue(Instance()->MochizukiStyleGradeAcceleration.value_for_config()).c_str());
         ini.SetValue("DlssNr", "MochizukiHistoryPrecision",
                      GetIntValue(Instance()->MochizukiHistoryPrecision.value_for_config()).c_str());
         ini.SetValue("DlssNr", "MochizukiPreprocessInverse",
