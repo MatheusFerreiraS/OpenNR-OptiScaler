@@ -49,7 +49,8 @@ static bool full = false;    // full=1: a borderless window over the whole prima
 static bool blt = false;     // blt=1: one back buffer and the bit-block transfer model, as older D3D11 games
 static bool srgb = false;    // srgb=1: an R8G8B8A8_UNORM_SRGB back buffer, resized with that format again, as Unity does
 static bool r10 = false;     // r10=1: an R10G10B10A2 back buffer in the default sRGB colour space, as Unreal games have
-static bool d12debug = false; // d12debug=1: the D3D12 debug layer for the bridge's device (its messages go to a debugger)
+static bool d12debug = false;
+static float panScale = 1, grain = 0; // pan=<scale> (0: camera still, the discs move), grain=<k>: fine grain that moves with the checker // d12debug=1: the D3D12 debug layer for the bridge's device (its messages go to a debugger)
 
 static void check(HRESULT hr, const char* what)
 {
@@ -509,6 +510,8 @@ Out ps(float4 position : SV_Position)
     float checker = fmod(abs(cell.x + cell.y), 2);
     float3 colour = lerp(float3(0.20, 0.35, 0.55), float3(0.85, 0.75, 0.55), checker);
     colour *= 0.75 + 0.25 * sin(uv.x * 3.1 + uv.y * 1.7);
+    float2 g = floor((position.xy + pan) / 3);
+    colour += pad.x * (frac(sin(dot(g, float2(12.9898, 78.233))) * 43758.5) - 0.5);
     float depth = 0.9 - 0.1 * checker;
     [loop] for (int i = 0; i < 6; ++i)
     {
@@ -656,10 +659,10 @@ struct Game
             Resize();
         }
         time += clock / 60.0;
-        panX += speed;
+        panX += speed * panScale;
         // tilt: the view also swings up and down, like a mouse look.
-        panY += speed * 0.35f + tilt * (float) std::sin(time * 3.0);
-        const float data[8] = { panX, panY, (float) time, gpuLoad, (float) width, (float) height, 0, 0 };
+        panY += (speed * 0.35f + tilt * (float) std::sin(time * 3.0)) * panScale;
+        const float data[8] = { panX, panY, (float) time, gpuLoad, (float) width, (float) height, grain, 0 };
         context->UpdateSubresource(constants.Get(), 0, nullptr, data, 0, 0);
         D3D11_VIEWPORT viewport { 0, 0, (float) width, (float) height, 0, 1 };
         context->RSSetViewports(1, &viewport);
@@ -899,6 +902,10 @@ int wmain(int argc, wchar_t** argv)
                 r10 = _wtoi(argv[i] + 4) != 0;
             else if (wcsncmp(argv[i], L"d12debug=", 9) == 0)
                 d12debug = _wtoi(argv[i] + 9) != 0;
+            else if (wcsncmp(argv[i], L"pan=", 4) == 0)
+                panScale = (float) _wtof(argv[i] + 4);
+            else if (wcsncmp(argv[i], L"grain=", 6) == 0)
+                grain = (float) _wtof(argv[i] + 6);
         const bool fg = mode == L"fg" || mode == L"focus" || mode == L"fgoff" || mode == L"resize" || mode == L"menu" ||
                         mode == L"pace" || mode == L"recreate" || mode == L"artefacts" || mode == L"bars" ||
                         mode == L"overlap" || mode == L"multi";
