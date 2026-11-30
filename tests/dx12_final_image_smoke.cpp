@@ -7,7 +7,7 @@
 //                              [--still] [--no-probe]
 //                              [--set <Section/Key=Value>] [--expect-2x] [--perf] [--gpu-load <iterations>]
 //                              [--borderless] [--waitable <max latency>] [--vsync] [--wheel] [--dinput] [--reflex]
-//                              [--hitch] [--multipliers]
+//                              [--hitch] [--multipliers] [--static-camera] [--pan <speed>] [--texture]
 //
 // The parent writes OptiScaler.ini from OptiScaler.template.ini, takes the GPU lock, runs itself as a
 // child with a timeout and asserts on the child's results and on OptiScaler.log. The child renders a
@@ -38,6 +38,8 @@
 // Redemption does through Streamline. --hitch gives the game six frames of 110 ms in the middle of play and expects
 // frame generation to go on after them. --multipliers changes [FrameGen] OpenFGMultiplier live (2X, 4X, 6X, 4X, 2X)
 // through OptiScaler's PDB, as the menu does; the OpenFG pacer's reports in OptiScaler.log show what it presents.
+// --static-camera stops the camera pan; the disc keeps moving. --pan scales the scene's speed (1: 2 pixels a frame);
+// --texture puts a fine grain on the checkerboard (an untextured cell gives optical flow nothing to follow).
 #define NOMINMAX
 #define _CRT_SECURE_NO_WARNINGS
 #include <windows.h>
@@ -228,6 +230,9 @@ struct Options
     bool reflex = false; // Reflex sleep and latency markers through nvapi, with the game's own frame numbers
     bool hitch = false;  // a few very long frames while frame generation runs, then whether it still generates
     bool multipliers = false; // OpenFGMultiplier changed live through the PDB
+    bool staticCamera = false; // no camera pan, the disc still moves
+    float pan = 1;             // scene speed: 1 = the camera pans 2 pixels a frame
+    bool texture = false;      // fine grain on the checkerboard, which moves with it
 };
 
 // An int setting of OptiScaler's Config written as the menu writes it (CustomOptional: the value, then the flag), found
@@ -540,7 +545,7 @@ struct App
     {
         D3D12_ROOT_PARAMETER param {};
         param.ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
-        param.Constants.Num32BitValues = 4;
+        param.Constants.Num32BitValues = 5;
         param.ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
         D3D12_ROOT_SIGNATURE_DESC rootDesc {};
         rootDesc.NumParameters = 1;
@@ -553,12 +558,13 @@ struct App
                                  "float2 p=float2((id<<1)&2,id&2);return float4(p*float2(2,-2)+float2(-1,1),0,1);}";
         // A camera pan over a checkerboard, a disc that moves on its own and a static HUD bar.
         // n iterations per pixel make the frame as heavy as asked; they change it by well under one level.
-        static const char ps[] = "cbuffer C:register(b0){float t;float w;float h;float n;};"
+        static const char ps[] = "cbuffer C:register(b0){float t;float w;float h;float n;float k;};"
                                  "float4 main(float4 p:SV_Position):SV_Target{"
-                                 "float2 q=p.xy+float2(t*120.0,t*40.0);"
-                                 "float a=0;for(int i=0;i<int(n);i++)a+=sin(q.x*0.001+q.y*0.002+i*0.37);"
+                                 "float2 q=p.xy+(n<0?0:1)*float2(t*120.0,t*40.0);"
+                                 "float a=0;for(int i=0;i<int(abs(n));i++)a+=sin(q.x*0.001+q.y*0.002+i*0.37);"
                                  "float c=((int(floor(q.x/64.0))+int(floor(q.y/64.0)))&1)?0.8:0.2;"
                                  "float3 col=float3(c,c*0.9+0.1*p.x/w,c*0.8+0.2*p.y/h);"
+                                 "col+=k*(frac(sin(dot(floor(q/3.0),float2(12.9898,78.233)))*43758.5)-0.5);"
                                  "float2 m=float2(w*(0.5+0.3*sin(t)),h*(0.5+0.25*cos(t*0.7)));"
                                  "if(length(p.xy-m)<h*0.12)col=float3(0.9,0.3,0.2);"
                                  "if(p.y>h-40.0)col=float3(0.1,0.1,0.12);"
@@ -634,13 +640,15 @@ struct App
 
     void Draw(D3D12_CPU_DESCRIPTOR_HANDLE rtv)
     {
-        const float constants[4] = { options.still ? 1.0f : float(frame) / 60.0f, float(width), float(height),
-                                     float(options.gpuLoad) };
+        // a negative load: the camera stands still, the disc still moves
+        const float constants[5] = { options.still ? 1.0f : float(frame) / 60.0f * options.pan, float(width), float(height),
+                                     options.staticCamera ? -float(options.gpuLoad) - 0.5f : float(options.gpuLoad),
+                                     options.texture ? 0.3f : 0.0f };
         D3D12_VIEWPORT viewport { 0, 0, float(width), float(height), 0, 1 };
         D3D12_RECT scissor { 0, 0, LONG(width), LONG(height) };
         list->SetGraphicsRootSignature(root.Get());
         list->SetPipelineState(pipeline.Get());
-        list->SetGraphicsRoot32BitConstants(0, 4, constants, 0);
+        list->SetGraphicsRoot32BitConstants(0, 5, constants, 0);
         list->RSSetViewports(1, &viewport);
         list->RSSetScissorRects(1, &scissor);
         list->OMSetRenderTargets(1, &rtv, FALSE, nullptr);
@@ -1975,6 +1983,12 @@ int wmain(int argc, wchar_t** argv)
             options.hitch = true;
         else if (arg == L"--multipliers")
             options.multipliers = true;
+        else if (arg == L"--static-camera")
+            options.staticCamera = true;
+        else if (arg == L"--texture")
+            options.texture = true;
+        else if (arg == L"--pan" && i + 1 < argc)
+            options.pan = std::wcstof(argv[++i], nullptr);
         else if (arg == L"--vsync")
             options.vsync = true;
         else if (arg == L"--gpu-load" && i + 1 < argc)
@@ -2024,6 +2038,9 @@ int wmain(int argc, wchar_t** argv)
     args += options.reflex ? L" --reflex" : L"";
     args += options.hitch ? L" --hitch" : L"";
     args += options.multipliers ? L" --multipliers" : L"";
+    args += options.staticCamera ? L" --static-camera" : L"";
+    args += options.pan != 1 ? L" --pan " + std::to_wstring(options.pan) : L"";
+    args += options.texture ? L" --texture" : L"";
     args += options.vsync ? L" --vsync" : L"";
     args += options.gpuLoad ? L" --gpu-load " + std::to_wstring(options.gpuLoad) : L"";
     args += options.waitable ? L" --waitable " + std::to_wstring(options.waitable) : L"";
