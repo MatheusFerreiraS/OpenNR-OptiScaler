@@ -38,6 +38,7 @@ constexpr double CopyLeadMs = 4.0;    // the copy's head start on its Present, a
 
 thread_local bool t_presenting = false;
 thread_local bool t_ffxCreating = false; // FSRFG_Dx12 is creating the FFX swapchain on this thread
+thread_local bool t_anyMultiplier = false;
 std::atomic<bool> s_installed { false };
 std::atomic<bool> s_fed { false }; // the installed pacer is fed by the FFX frame generation callback
 std::atomic<uint32_t> s_gameFrames { 0 };
@@ -2954,7 +2955,7 @@ bool Wanted()
     if (t_ffxCreating)
         return state.openFgActive && state.activeFgOutput == FGOutput::FSRFG &&
                config->OpenFGOwnPacing.value_or_default() &&
-               (config->OpenFGMultiplier.value_or_default() >= 3 ||
+               (t_anyMultiplier || config->OpenFGMultiplier.value_or_default() >= 3 ||
                 (config->OpenFGFinalImage.value_or_default() && config->DlssNrPresent.value_or_default()));
 
     return state.activeFgNvngx == FGNvngxReplacement::OpenFG && config->OpenFGOwnPacing.value_or_default() &&
@@ -3121,8 +3122,12 @@ bool PacerPresentsOn(IUnknown* queue)
     return s_pacer != nullptr && s_pacer->PresentsOn(q);
 }
 
-FfxSwapchainScope::FfxSwapchainScope() { t_ffxCreating = true; }
-FfxSwapchainScope::~FfxSwapchainScope() { t_ffxCreating = false; }
+FfxSwapchainScope::FfxSwapchainScope(bool anyMultiplier)
+{
+    t_ffxCreating = true;
+    t_anyMultiplier = anyMultiplier;
+}
+FfxSwapchainScope::~FfxSwapchainScope() { t_ffxCreating = t_anyMultiplier = false; }
 bool FfxCreating() { return t_ffxCreating; }
 bool PacerFed() { return s_installed.load() && s_fed.load(); }
 

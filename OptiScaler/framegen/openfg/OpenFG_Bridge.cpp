@@ -745,7 +745,8 @@ std::string Status()
     if (VkUsed())
         return VkStatus();
 
-    if (State::Instance().swapchainApi == API::Vulkan && !Config::Instance()->OpenFGVulkan.value_or_default())
+    if (State::Instance().swapchainApi == API::Vulkan && !Config::Instance()->OpenFGVulkan.value_or_default() &&
+        !Config::Instance()->OpenFGVulkanFinalImage.value_or_default())
         return "Vulkan, off ([FrameGen] OpenFGVulkan=false): FSR FG makes the frames";
 
     std::lock_guard<std::mutex> lock(s_mutex);

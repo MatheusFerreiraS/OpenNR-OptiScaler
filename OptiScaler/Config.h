@@ -1464,6 +1464,9 @@ class Config
     // OpenFG on the FSR FG swapchain of a Vulkan game (the game's device gets the runtime's features; OpenFGMultiplier
     // 3..6 at its creation: OpenFG_VkMulti presents the extra frames between FFX's presents); off = FSR FG
     CustomOptional<bool> OpenFGVulkan { false };
+    // OpenFG with final-image NR in a Vulkan game (OpenFGFinalImage too): a D3D12 child window over the game's, its
+    // frames presented and paced by the OpenFG pacer (2X..6X with OpenFGMultiplier)
+    CustomOptional<bool> OpenFGVulkanFinalImage { false };
     CustomOptional<bool> FGUseMutexForSwapchain { true };
     CustomOptional<bool> FGMakeMVCopy { true };
     CustomOptional<bool> FGMakeDepthCopy { true };
