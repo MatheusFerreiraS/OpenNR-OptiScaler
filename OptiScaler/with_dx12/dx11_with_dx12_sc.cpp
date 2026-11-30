@@ -597,10 +597,17 @@ HRESULT STDMETHODCALLTYPE Dx11wDx12SC::Present(UINT SyncInterval, UINT Flags)
                 resource.type = FG_ResourceType::Depth;
                 resource.resource = guides.depth.Get();
                 const bool depthTagged = _fg->SetResource(&resource);
+                static bool reported = false;
                 if (!motionTagged || !depthTagged)
                 {
                     LOG_WARN("Final-image NR: XeFG rejected motion or depth guides");
                     _fg->Deactivate();
+                }
+                else if (!reported)
+                {
+                    reported = true;
+                    LOG_INFO("Final-image NR: frame generation takes optical-flow motion and depth at {}x{} (D3D11 bridge)",
+                             guides.width, guides.height);
                 }
             }
         }
