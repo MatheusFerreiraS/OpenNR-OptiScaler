@@ -103,9 +103,11 @@ struct Context
     ComPtr<ID3D12DescriptorHeap> rtvHeap;
     FfxOpticalflowContext flowContext {};
     std::vector<unsigned char> flowScratch;
-    ComPtr<ID3D12Resource> flowInput, flowSparse, flowScd;
+    // flowHeld: the last motion made, given again on a frame Optical Flow calls a scene change (it zeroes its vectors
+    // then). flowScdClear: CPU copy of flowScd's UAV, for its clear before each dispatch.
+    ComPtr<ID3D12Resource> flowInput, flowSparse, flowScd, flowHeld;
     ComPtr<ID3D12Resource> flowScdReadback;
-    ComPtr<ID3D12DescriptorHeap> flowHeap;
+    ComPtr<ID3D12DescriptorHeap> flowHeap, flowScdClear;
     ComPtr<ID3D12RootSignature> flowRoot;
     ComPtr<ID3D12PipelineState> flowDensify;
     bool flowCreated = false, flowFailed = false;
@@ -215,6 +217,7 @@ struct Context
         flowInput.Reset();
         flowSparse.Reset();
         flowScd.Reset();
+        flowHeld.Reset();
         flowScdReadback.Reset();
         input.Reset();
         output.Reset();
@@ -317,6 +320,7 @@ struct Context
                 Texture(DXGI_FORMAT_R16G16_SINT, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, v.width, v.height);
             flowScd = Texture(DXGI_FORMAT_R32_UINT, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, s.width,
                               std::max(s.height, 1u));
+            flowHeld = Texture(DXGI_FORMAT_R16G16_FLOAT, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
             D3D12_HEAP_PROPERTIES hp {};
             hp.Type = D3D12_HEAP_TYPE_READBACK;
             D3D12_RESOURCE_DESC readback {};
@@ -330,17 +334,23 @@ struct Context
                                                   nullptr, IID_PPV_ARGS(&flowScdReadback)));
             D3D12_DESCRIPTOR_HEAP_DESC hd {};
             hd.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
-            hd.NumDescriptors = 5;
+            hd.NumDescriptors = 8;
             hd.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
             Check(device->CreateDescriptorHeap(&hd, IID_PPV_ARGS(&flowHeap)));
-            D3D12_DESCRIPTOR_RANGE ranges[2] {};
+            hd.NumDescriptors = 1;
+            hd.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_NONE;
+            Check(device->CreateDescriptorHeap(&hd, IID_PPV_ARGS(&flowScdClear)));
+            // Densify's table, from slot 2: t0 vectors, t1 depth, u0 motion, t2 scene change, u1 held motion
+            D3D12_DESCRIPTOR_RANGE ranges[4] {};
             ranges[0] = { D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 2, 0, 0, 0 };
             ranges[1] = { D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 1, 0, 0, 2 };
+            ranges[2] = { D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 2, 0, 3 };
+            ranges[3] = { D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 1, 1, 0, 4 };
             D3D12_ROOT_PARAMETER params[2] {};
             params[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
-            params[0].DescriptorTable = { 2, ranges };
+            params[0].DescriptorTable = { 4, ranges };
             params[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
-            params[1].Constants = { 0, 0, 3 };
+            params[1].Constants = { 0, 0, 4 };
             D3D12_ROOT_SIGNATURE_DESC signature {};
             signature.NumParameters = 2;
             signature.pParameters = params;
@@ -348,8 +358,11 @@ struct Context
             Check(D3D12SerializeRootSignature(&signature, D3D_ROOT_SIGNATURE_VERSION_1, &sig, nullptr));
             Check(
                 device->CreateRootSignature(0, sig->GetBufferPointer(), sig->GetBufferSize(), IID_PPV_ARGS(&flowRoot)));
+            // On a frame Optical Flow calls a scene change its vectors are zero (a flash in the game is one): the
+            // motion made last is given again, else frame generation cross-fades two positions of every edge.
             const char* shader = R"(Texture2D<int2> src:register(t0); Texture2D<float> depth:register(t1);
-                RWTexture2D<float2> dst:register(u0); cbuffer C:register(b0){uint w,h,useDepth;}
+                RWTexture2D<float2> dst:register(u0); Texture2D<uint> scd:register(t2);
+                RWTexture2D<float2> held:register(u1); cbuffer C:register(b0){uint w,h,useDepth,hold;}
                 [numthreads(8,8,1)] void main(uint3 p:SV_DispatchThreadID){
                 if(p.x>=w||p.y>=h)return; float2 q=(float2(p.xy)+0.5)/8.0-0.5;
                 int2 a=int2(floor(q)); float2 t=frac(q); uint sw,sh; src.GetDimensions(sw,sh);
@@ -361,7 +374,8 @@ struct Context
                 float zb=depth.Load(int3(z,0)); float r=abs(zp-zb)/max(max(zp,zb),1e-6)/0.1;
                 k*=1.0/(1.0+r*r)+1e-3;}
                 v+=k*float2(src.Load(int3(b,0)));sum+=k;}
-                dst[p.xy]=v/max(sum,1e-9);})";
+                float2 m=hold!=0&&(scd.Load(int3(1,0,0))&1)!=0?held[p.xy]:v/max(sum,1e-9);
+                dst[p.xy]=m;held[p.xy]=m;})";
             ComPtr<ID3DBlob> b, e;
             Check(D3DCompile(shader, strlen(shader), "Optical Flow densify", nullptr, nullptr, "main", "cs_5_0", 0, 0,
                              &b, &e));
@@ -409,8 +423,25 @@ struct Context
         FlowView(2, flowSparse.Get(), DXGI_FORMAT_R16G16_SINT, false);
         FlowView(3, depth.Get(), DXGI_FORMAT_R32_FLOAT, false);
         FlowView(4, motion.Get(), DXGI_FORMAT_R16G16_FLOAT, true);
+        FlowView(5, flowScd.Get(), DXGI_FORMAT_R32_UINT, false);
+        FlowView(6, flowHeld.Get(), DXGI_FORMAT_R16G16_FLOAT, true);
+        FlowView(7, flowScd.Get(), DXGI_FORMAT_R32_UINT, true);
+        D3D12_UNORDERED_ACCESS_VIEW_DESC scdView {};
+        scdView.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
+        scdView.Format = DXGI_FORMAT_R32_UINT;
+        device->CreateUnorderedAccessView(flowScd.Get(), nullptr, &scdView,
+                                          flowScdClear->GetCPUDescriptorHandleForHeapStart());
         ID3D12DescriptorHeap* heaps[] = { flowHeap.Get() };
         cmd->SetDescriptorHeaps(1, heaps);
+        // Optical Flow zeroes its vectors for four frames after a scene change it detects, from history bits it keeps
+        // in flowScd. Without them only the frame it detects one on has none (and densify gives the held motion there).
+        // The score it writes, read by ReadSceneCut, is this frame's own.
+        Transition(cmd.Get(), flowScd.Get(), D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        const UINT zero[4] = {};
+        cmd->ClearUnorderedAccessViewUint({ table.ptr + UINT64(7) * inc },
+                                          flowScdClear->GetCPUDescriptorHandleForHeapStart(), flowScd.Get(), zero, 0,
+                                          nullptr);
+        Transition(cmd.Get(), flowScd.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COMMON);
         cmd->SetComputeRootSignature(root.Get());
         const UINT size[] = { width, height };
         cmd->SetComputeRoot32BitConstants(1, 2, size, 0);
@@ -447,15 +478,22 @@ struct Context
             cmd->SetDescriptorHeaps(1, heaps);
             cmd->SetComputeRootSignature(flowRoot.Get());
             cmd->SetPipelineState(flowDensify.Get());
-            const UINT constants[] = { width, height, realDepth ? 1u : 0u };
-            cmd->SetComputeRoot32BitConstants(1, 3, constants, 0);
+            // hold: the held motion exists from the second valid frame on
+            const UINT constants[] = { width, height, realDepth ? 1u : 0u, flowFrames > 7 ? 1u : 0u };
+            cmd->SetComputeRoot32BitConstants(1, 4, constants, 0);
             table.ptr += UINT64(2) * inc;
             cmd->SetComputeRootDescriptorTable(0, table);
             Transition(cmd.Get(), motion.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
                        D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+            Transition(cmd.Get(), flowHeld.Get(), D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+            Transition(cmd.Get(), flowScd.Get(), D3D12_RESOURCE_STATE_COMMON,
+                       D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
             cmd->Dispatch((width + 7) / 8, (height + 7) / 8, 1);
             Transition(cmd.Get(), motion.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
                        D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+            Transition(cmd.Get(), flowHeld.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COMMON);
+            Transition(cmd.Get(), flowScd.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+                       D3D12_RESOURCE_STATE_COMMON);
         }
         Transition(cmd.Get(), flowSparse.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
                    D3D12_RESOURCE_STATE_COMMON);
