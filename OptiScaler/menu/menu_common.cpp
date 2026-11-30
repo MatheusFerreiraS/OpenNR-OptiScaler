@@ -6590,7 +6590,8 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
     // OpenFG output requirements: D3D12, or D3D11 on the D3D11 -> D3D12 bridge, through the FSR FG output, or Vulkan with
     // [FrameGen] OpenFGVulkan (experimental)
     auto constexpr openfgOutputIndex = (uint32_t) FGOutput::OpenFG;
-    const bool openFgVulkan = state.swapchainApi == API::Vulkan && config->OpenFGVulkan.value_or_default();
+    const bool openFgVulkan = state.swapchainApi == API::Vulkan && (config->OpenFGVulkan.value_or_default() ||
+                                                                    config->OpenFGVulkanFinalImage.value_or_default());
     const bool openFgDx11 =
         state.swapchainApi == API::DX11 || state.swapchainInteropApi == SwapchainInteropApi::Dx11wDx12;
     outputOptions[openfgOutputIndex].set_disabled(
