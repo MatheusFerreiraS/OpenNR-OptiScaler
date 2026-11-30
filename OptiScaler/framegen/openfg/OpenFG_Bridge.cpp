@@ -315,10 +315,16 @@ void StartBuild(ID3D12Device* device, uint32_t width, uint32_t height, DXGI_FORM
     const uint64_t id = ++s_buildId;
     device->AddRef();
 
-    LOG_INFO("OpenFG: building for {}x{} format {}, preset {} with {} (sharp warp {}, reflection guard {}, UI recompose {}, HDR in PQ {}, HDR10 {})",
+    // The final image's guides have no camera to find (flat synthetic depth, optical-flow motion): the fit is identity at
+    // best, and on a still view with a few things moving it came out as a zoom now and then, a second copy of the
+    // picture over the generated frame
+    const bool estimate = Config::Instance()->OpenFGEstimateCamera.value_or_default() &&
+                          !(Config::Instance()->OpenFGFinalImage.value_or_default() &&
+                            Config::Instance()->DlssNrPresent.value_or_default());
+    LOG_INFO("OpenFG: building for {}x{} format {}, preset {} with {} (sharp warp {}, reflection guard {}, UI recompose {}, HDR in PQ {}, HDR10 {}, camera fit {})",
              width, height, (UINT) format, PresetName(s_preset), wstring_to_string(dlssg), s_sharp,
              s_guard, s_uiRecompose,
-             Config::Instance()->OpenFGHdrPQ.value_or_default(), s_hdr10);
+             Config::Instance()->OpenFGHdrPQ.value_or_default(), s_hdr10, estimate);
 
     // The shaders beside OptiScaler, not beside the loaded runtime: the RE Engine (with REFramework) loads the game
     // folder's DLLs from copies in _storage_, where the openfg folder is not copied
@@ -332,7 +338,7 @@ void StartBuild(ID3D12Device* device, uint32_t width, uint32_t height, DXGI_FORM
     }
 
     std::thread(
-        [device, width, height, format, dlssg, id, shaderDir, preset = s_preset, guard = s_guard, hdr10 = s_hdr10, sharp = s_sharp, uiRecompose = s_uiRecompose]()
+        [device, width, height, format, dlssg, id, shaderDir, preset = s_preset, guard = s_guard, hdr10 = s_hdr10, sharp = s_sharp, uiRecompose = s_uiRecompose, estimate]()
         {
             OfgCreateInfo ci {};
             ci.size = sizeof(ci);
@@ -348,7 +354,7 @@ void StartBuild(ID3D12Device* device, uint32_t width, uint32_t height, DXGI_FORM
             ci.hdr_space = Config::Instance()->OpenFGHdrPQ.value_or_default() ? 1 : 0;
             ci.ui_recompose = uiRecompose;
             ci.color_space = hdr10 ? 1 : 0;
-            ci.estimate_camera = Config::Instance()->OpenFGEstimateCamera.value_or_default() ? 1 : 0;
+            ci.estimate_camera = estimate ? 1 : 0;
             ci.hdr_paper_white = Config::Instance()->OpenFGHdrPaperWhite.value_or_default();
             ci.cubic_warp = Config::Instance()->OpenFGCubicWarp.value_or_default() ? 1 : 0;
             ci.candidate_gate = guard ? 0.02f : 0.f;
