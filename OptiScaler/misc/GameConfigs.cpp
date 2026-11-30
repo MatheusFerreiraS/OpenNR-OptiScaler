@@ -807,6 +807,13 @@ const std::vector<GameConfig> gameConfigs = {
         .quirks = { SkipD3D11FeatureLevelElevation },
     },
 
+    // Grand Theft Auto V Legacy
+    // Given a feature level 11_1 device for its 11_0 request, it stops at ERR_GFX_D3D_NOFEATURELEVEL_1
+    {
+        .exes = { "gta5.exe" },
+        .quirks = { SkipD3D11FeatureLevelElevation },
+    },
+
     // Batman: Arkham Knight
     // Given a feature level 11_1 device for its 11_0 request, it stops at "This version of DirectX is not supported"
     {
