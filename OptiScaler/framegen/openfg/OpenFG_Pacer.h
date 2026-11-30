@@ -41,6 +41,9 @@ IDXGISwapChain1* WrapWithPacer(IDXGISwapChain1* inner, IUnknown* gameQueue, IUnk
 // A pacer is installed (Evaluate may hand frames to it)
 bool PacerInstalled();
 
+// `queue` is the pacer's own present queue, the one the real swapchain was made on
+bool PacerPresentsOn(IUnknown* queue);
+
 // The game asked Streamline's DLSS-FG for `frames` generated frames per real one: what goes to Streamline instead
 // (1 while the pacer takes over, else `frames`). 0 = FG off.
 uint32_t PacerForwardFrames(uint32_t frames);

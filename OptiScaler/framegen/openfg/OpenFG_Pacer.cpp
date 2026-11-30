@@ -337,6 +337,8 @@ Pacer* s_pacer = nullptr;
 class Pacer final : public IDXGISwapChain4
 {
   public:
+    bool PresentsOn(const ID3D12CommandQueue* queue) const { return _present.queue == queue; }
+
     Pacer(IDXGISwapChain1* inner, ID3D12CommandQueue* gameQueue, ID3D12CommandQueue* presentQueue, bool fed)
         : _inner(inner), _fed(fed)
     {
@@ -3105,6 +3107,18 @@ double PacerRealInterval()
 {
     std::shared_lock lock(s_pacerMutex);
     return s_pacer != nullptr ? s_pacer->RealInterval() : 0.0;
+}
+
+bool PacerPresentsOn(IUnknown* queue)
+{
+    ID3D12CommandQueue* q = nullptr;
+
+    if (queue == nullptr || queue->QueryInterface(IID_PPV_ARGS(&q)) != S_OK)
+        return false;
+
+    q->Release();
+    std::shared_lock lock(s_pacerMutex);
+    return s_pacer != nullptr && s_pacer->PresentsOn(q);
 }
 
 FfxSwapchainScope::FfxSwapchainScope() { t_ffxCreating = true; }
