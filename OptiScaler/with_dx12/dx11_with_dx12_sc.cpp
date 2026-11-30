@@ -17,6 +17,9 @@
 #include <dlssnr/backend/Selector.h>
 #include <misc/IdentifyGpu.h>
 
+#include <algorithm>
+#include <mutex>
+
 #include <d3d11.h>
 #include <d3d11_4.h>
 #include <d3d12.h>
@@ -25,6 +28,11 @@
 #pragma intrinsic(_ReturnAddress)
 
 static int scCount = 0;
+
+// Bridge wrappers alive, by the D3D12 swapchain they present to. A game that makes a second swapchain on the same window
+// before releasing the first (Watch Dogs) gets FG's swapchain back (FGPreserveSwapChain): both wrappers share it.
+static std::mutex liveMutex;
+static std::vector<std::pair<void*, IDXGISwapChain4*>> live;
 
 namespace
 {
@@ -237,13 +245,19 @@ Dx11wDx12SC::Dx11wDx12SC(IDXGISwapChain* real, IDXGISwapChain4* fgSC, ID3D11Devi
 
     _RefreshCachedSwapchainDesc();
 
+    {
+        std::lock_guard lock(liveMutex);
+        live.emplace_back(this, _fgSwapChain);
+    }
+
     LOG_INFO("Dx11wDx12SC {} created, real: {:X}, fg: {:X}, dx11: {:X}, dx12: {:X}, queue: {:X}", _id, (UINT64) _real,
              (UINT64) _fgSwapChain, (UINT64) _dx11Device, (UINT64) _dx12Device, (UINT64) _dx12CommandQueue);
 }
 
 Dx11wDx12SC::~Dx11wDx12SC()
 {
-    MenuOverlayDx::CleanupRenderTarget(true, _handle);
+    if (!_keepMenu)
+        MenuOverlayDx::CleanupRenderTarget(true, _handle);
     _ReleaseInteropObjects();
 
     SafeRelease(_real4);
@@ -340,6 +354,30 @@ ULONG STDMETHODCALLTYPE Dx11wDx12SC::Release()
 
     if (ret == 0)
     {
+        bool shared = false;
+        {
+            std::lock_guard lock(liveMutex);
+            std::erase_if(live, [this](const auto& w) { return w.first == this; });
+            shared = std::any_of(live.begin(), live.end(), [this](const auto& w) { return w.second == _fgSwapChain; });
+        }
+
+        // Another wrapper still presents to this D3D12 swapchain: FG, the menu and NR stay with it. Releasing FG's
+        // swapchain here destroyed the FFX swapchain under the newer wrapper: no more generated frames, and the D3D12
+        // device was removed (DXGI_ERROR_ACCESS_DENIED) once the menu drew.
+        if (shared)
+        {
+            LOG_INFO("Dx11wDx12SC {} released; its D3D12 swapchain stays with the newer one", _id);
+            if (State::Instance().currentSwapchain == this)
+                State::Instance().currentSwapchain = nullptr;
+            if (State::Instance().currentWrappedSwapchain == this)
+                State::Instance().currentWrappedSwapchain = nullptr;
+            if (State::Instance().currentRealSwapchain == _real)
+                State::Instance().currentRealSwapchain = nullptr;
+            _keepMenu = true;
+            delete this;
+            return ret;
+        }
+
         if (State::Instance().currentSwapchain == this)
             State::Instance().currentSwapchain = nullptr;
 
