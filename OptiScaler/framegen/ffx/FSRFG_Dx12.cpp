@@ -1095,7 +1095,7 @@ ffxReturnCode_t FSRFG_Dx12::DispatchCallback(ffxDispatchDescFrameGeneration* par
 
     callbackLock.unlock();
 
-    // OpenFG with its pacer under this swapchain (OpenFGMultiplier 3X+ at its creation, then 2X..6X live): all the
+    // OpenFG with its pacer under this swapchain (OpenFGMultiplier 3X+ or the final image at its creation, then 2X..6X live): all the
     // generated frames and the real one go to the pacer here, it presents them; the FFX swapchain is told 0 generated
     // frames and presents only the real one, which the pacer drops. A frame not handed over (pacer busy, OpenFG not
     // ready, FG paused) goes as the FFX swapchain's own present, in order

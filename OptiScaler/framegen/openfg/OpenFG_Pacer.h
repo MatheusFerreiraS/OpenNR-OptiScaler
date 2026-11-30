@@ -91,7 +91,8 @@ void PacerMarkOne(ID3D12GraphicsCommandList* list, const PacerFrame& frame, uint
 // of Streamline's, fed by the FFX frame generation callback: there all N generated frames and the real one go to the
 // pacer at once (PacerBeginFrame .. PacerEndFrame), the FFX swapchain is told 0 generated frames and its present of
 // the real frame is dropped. FSRFG_Dx12 holds this scope while the FFX swapchain context is created (it creates the
-// real swapchain on that thread, through OptiScaler's factory hook). Installed with [FrameGen] OpenFGMultiplier >= 3.
+// real swapchain on that thread, through OptiScaler's factory hook). Installed with [FrameGen] OpenFGMultiplier >= 3, and
+// always on the final image (OpenFGFinalImage with PresentWithoutUpscaler).
 struct FfxSwapchainScope
 {
     FfxSwapchainScope();

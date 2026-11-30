@@ -2947,10 +2947,13 @@ bool Wanted()
     const auto& state = State::Instance();
     auto* config = Config::Instance();
 
-    // the FFX swapchain's real swapchain (FG Input Upscaler / FSR FG, FG Output OpenFG): 3X and up asked
+    // the FFX swapchain's real swapchain (FG Input Upscaler / FSR FG, FG Output OpenFG): 3X and up asked, or the final
+    // image at any multiplier (2X paced as well, and the multiplier changes live)
     if (t_ffxCreating)
         return state.openFgActive && state.activeFgOutput == FGOutput::FSRFG &&
-               config->OpenFGOwnPacing.value_or_default() && config->OpenFGMultiplier.value_or_default() >= 3;
+               config->OpenFGOwnPacing.value_or_default() &&
+               (config->OpenFGMultiplier.value_or_default() >= 3 ||
+                (config->OpenFGFinalImage.value_or_default() && config->DlssNrPresent.value_or_default()));
 
     return state.activeFgNvngx == FGNvngxReplacement::OpenFG && config->OpenFGOwnPacing.value_or_default() &&
            config->OpenFGMaxGenerated.value_or_default() >= 3;
