@@ -402,14 +402,105 @@ void StartBuild(ID3D12Device* device, uint32_t width, uint32_t height, DXGI_FORM
         .detach();
 }
 
+// Diagnostics: with a folder "openfg-dump" beside OptiScaler, a file "go" put there records the next DumpFrames real
+// frames, each into openfg-dump\run<n>\f<k>: the runtime's copies of the inputs, both colour sets, the last generated
+// frame and a few chain buffers (raw, OpenFG/tools/fg_dump.py and opt-loop tools read them), and from the final image
+// path its own guides (DumpFolder below). The runtime's buffers are read at the next frame's inputs after the GPU had
+// time to finish the dumped frame. Nothing runs while the folder is missing: one existence check every 30 frames.
+constexpr uint32_t DumpFrames = 8;
+std::mutex s_dumpMutex;
+std::filesystem::path s_dumpRun, s_dumpPending;
+uint32_t s_dumpLeft = 0, s_dumpIndex = 0, s_dumpPoll = 0;
+
+// Caller holds s_mutex
+void DumpPending()
+{
+    std::filesystem::path dir;
+    {
+        std::lock_guard<std::mutex> lock(s_dumpMutex);
+        dir.swap(s_dumpPending);
+    }
+
+    if (dir.empty() || !s_download || s_ctx == nullptr)
+        return;
+
+    Sleep(100);
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
+    std::vector<char> buf(256u << 20);
+    std::string written;
+
+    for (const char* name : { "in_depth", "in_mv", "in_ui", "bb_raw", "out_raw", "gout8", "M", "r_20", "p2c", "c.0e",
+                              "p.0e", "c.0f", "p.0f", "c.11", "p.11", "c.14", "c.15", "c.21", "p.21", "c.07", "r_16",
+                              "r_17", "k25", "k26", "r_1f" })
+    {
+        uint64_t size = buf.size();
+
+        if (s_download(s_ctx, name, buf.data(), &size) != OFG_OK)
+            continue;
+
+        std::ofstream(dir / (std::string(name) + ".bin"), std::ios::binary).write(buf.data(), (std::streamsize) size);
+        written += std::string(" ") + name;
+    }
+
+    std::ofstream(dir / "meta.txt") << std::format("{} {} {} {}\n", s_width, s_height, (int) s_format, s_preset);
+    LOG_INFO("OpenFG: dump in {}:{}", wstring_to_string(dir.wstring()), written);
+}
+
+// After each real frame (s_mutex held)
+void DumpTick()
+{
+    std::lock_guard<std::mutex> lock(s_dumpMutex);
+
+    if (s_dumpLeft > 0)
+    {
+        s_dumpPending = s_dumpRun / std::format("f{}", s_dumpIndex++);
+
+        if (--s_dumpLeft == 0)
+            LOG_INFO("OpenFG: dump of {} frames done in {}", DumpFrames, wstring_to_string(s_dumpRun.wstring()));
+
+        return;
+    }
+
+    if (++s_dumpPoll % 30 != 0)
+        return;
+
+    std::error_code ec;
+    const auto dir = Util::DllPath().parent_path() / L"openfg-dump";
+
+    if (!std::filesystem::exists(dir / L"go", ec))
+        return;
+
+    std::filesystem::remove(dir / L"go", ec);
+
+    for (uint32_t n = 1;; ++n)
+    {
+        s_dumpRun = dir / std::format("run{}", n);
+
+        if (!std::filesystem::exists(s_dumpRun, ec))
+            break;
+    }
+
+    s_dumpLeft = DumpFrames;
+    s_dumpIndex = 0;
+    LOG_INFO("OpenFG: dump of the next {} real frames into {}", DumpFrames, wstring_to_string(s_dumpRun.wstring()));
+}
+
 } // namespace
 
 bool Active() { return State::Instance().openFgActive; }
+
+std::filesystem::path DumpFolder()
+{
+    std::lock_guard<std::mutex> lock(s_dumpMutex);
+    return s_dumpLeft > 0 ? s_dumpRun / std::format("f{}", s_dumpIndex) : std::filesystem::path {};
+}
 
 bool RecordInputs(ID3D12Device* device, ID3D12GraphicsCommandList* list, uint32_t slot, uint32_t width, uint32_t height,
                   DXGI_FORMAT format, const FrameInputs& in)
 {
     std::lock_guard<std::mutex> lock(s_mutex);
+    DumpPending();
     slot %= OFG_SLOTS;
     s_slotReady[slot] = false;
     format = RuntimeFormat(format);
@@ -493,43 +584,6 @@ bool RecordInputs(ID3D12Device* device, ID3D12GraphicsCommandList* list, uint32_
     return false;
 }
 
-// Diagnostics: with a folder "openfg-dump" beside OptiScaler, the runtime's copies of the inputs and a few chain
-// buffers of one frame (~300 frames in) go there as raw files (OpenFG/tools/fg_dump.py reads them). They come from the
-// last frame the GPU finished. Caller holds s_mutex.
-void DumpOnce()
-{
-    static uint32_t frames = 0;
-    static bool done = false;
-
-    if (done || !s_download || ++frames < 300)
-        return;
-
-    done = true;
-    std::error_code ec;
-    const auto dir = Util::DllPath().parent_path() / L"openfg-dump";
-
-    if (!std::filesystem::is_directory(dir, ec))
-        return;
-
-    std::vector<char> buf(256u << 20);
-    std::string written;
-
-    for (const char* name : { "in_depth", "in_mv", "in_ui", "bb_raw", "M", "c.0e", "c.11", "c.15", "r_20", "p2c", "r_16",
-                              "r_17", "c.07", "k25", "r_1f" })
-    {
-        uint64_t size = buf.size();
-
-        if (s_download(s_ctx, name, buf.data(), &size) != OFG_OK)
-            continue;
-
-        std::ofstream(dir / (std::string(name) + ".bin"), std::ios::binary).write(buf.data(), (std::streamsize) size);
-        written += std::string(" ") + name;
-    }
-
-    std::ofstream(dir / "meta.txt") << std::format("{} {} {} {}\n", s_width, s_height, (int) s_format, s_preset);
-    LOG_INFO("OpenFG: dump in {}:{}", wstring_to_string(dir.wstring()), written);
-}
-
 // After a runtime record call (s_mutex held): timing on real frames, a failure turns the runtime off
 bool Finish(OfgResult result, uint32_t count, bool realFrame)
 {
@@ -542,7 +596,7 @@ bool Finish(OfgResult result, uint32_t count, bool realFrame)
             return true;
 
         OfgInfo info { sizeof(info) };
-        DumpOnce();
+        DumpTick();
 
         if (s_info(s_ctx, &info) == OFG_OK && info.gpu_ms_real > 0.0f)
         {

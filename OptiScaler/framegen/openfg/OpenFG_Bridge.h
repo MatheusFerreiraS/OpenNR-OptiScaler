@@ -20,6 +20,7 @@
 #include <vulkan/vulkan.h>
 
 #include <cstdint>
+#include <filesystem>
 #include <string>
 
 namespace OpenFG
@@ -49,6 +50,10 @@ constexpr uint32_t MaxGenerated = 5;
 
 // OpenFG generates this session (either way)
 bool Active();
+
+// While an "openfg-dump\go" recording runs: the folder of the real frame being made now (empty otherwise), for the
+// final image path to put its own guides beside the runtime's buffers
+std::filesystem::path DumpFolder();
 
 // FGOutput=OpenFG with this input runs under the game's DLSS-FG (Streamline) as its provider
 inline bool OnGameDlssg(FGInput input) { return input == FGInput::DLSSG || input == FGInput::NvngxFG; }

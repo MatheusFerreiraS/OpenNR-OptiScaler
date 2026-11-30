@@ -7,6 +7,7 @@
 #include "Foveation.h"
 #include "ResidualStabilizer.h"
 #include "StallWatch.h"
+#include <framegen/openfg/OpenFG_Bridge.h>
 #include <Config.h>
 #include <State.h>
 #include <Logger.h>
@@ -16,6 +17,10 @@
 #include <d3d11_4.h>
 #include <dxgi1_4.h>
 #include <cstring>
+#include <tuple>
+#include <filesystem>
+#include <format>
+#include <fstream>
 #include <algorithm>
 #include <cmath>
 #include <mutex>
@@ -411,6 +416,71 @@ struct Context
             v.Texture2D.MipLevels = 1;
             device->CreateShaderResourceView(resource, &v, handle);
         }
+    }
+    // openfg-dump (OpenFG::DumpFolder): this frame's image, guides and Optical Flow buffers as raw rows beside OpenFG's
+    // name, readback, "name width height format rowpitch"
+    std::vector<std::tuple<const char*, ComPtr<ID3D12Resource>, std::string>> dumpReadbacks;
+    void DumpRecord(ID3D12Resource* back, D3D12_RESOURCE_STATES backState)
+    {
+        dumpReadbacks.clear();
+        const std::pair<const char*, ID3D12Resource*> items[] = {
+            { "fi_input", input.Get() },      { "fi_back", back },           { "fi_motion", motion.Get() },
+            { "fi_depth", depth.Get() },      { "fi_flow_sparse", flowSparse.Get() },
+            { "fi_flow_input", flowInput.Get() }, { "fi_flow_scd", flowScd.Get() }, { "fi_flow_held", flowHeld.Get() }
+        };
+        for (auto [name, r] : items)
+        {
+            if (!r)
+                continue;
+            auto desc = r->GetDesc();
+            D3D12_PLACED_SUBRESOURCE_FOOTPRINT fp {};
+            UINT64 total = 0;
+            device->GetCopyableFootprints(&desc, 0, 1, 0, &fp, nullptr, nullptr, &total);
+            D3D12_HEAP_PROPERTIES hp { D3D12_HEAP_TYPE_READBACK };
+            D3D12_RESOURCE_DESC bd {};
+            bd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+            bd.Width = total;
+            bd.Height = bd.DepthOrArraySize = bd.MipLevels = 1;
+            bd.SampleDesc.Count = 1;
+            bd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+            ComPtr<ID3D12Resource> rb;
+            if (FAILED(device->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &bd, D3D12_RESOURCE_STATE_COPY_DEST,
+                                                       nullptr, IID_PPV_ARGS(&rb))))
+                continue;
+            const auto state = r == back ? backState : D3D12_RESOURCE_STATE_COMMON;
+            Transition(cmd.Get(), r, state, D3D12_RESOURCE_STATE_COPY_SOURCE);
+            D3D12_TEXTURE_COPY_LOCATION src {}, dst {};
+            src.pResource = r;
+            src.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+            dst.pResource = rb.Get();
+            dst.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+            dst.PlacedFootprint = fp;
+            cmd->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
+            Transition(cmd.Get(), r, D3D12_RESOURCE_STATE_COPY_SOURCE, state);
+            dumpReadbacks.emplace_back(name, rb, std::format("{} {} {} {} {}\n", name, desc.Width, desc.Height,
+                                                             (int) desc.Format, fp.Footprint.RowPitch));
+        }
+    }
+    void DumpWrite(const std::filesystem::path& dir)
+    {
+        if (dumpReadbacks.empty() || !WaitForFrame())
+            return;
+        std::error_code ec;
+        std::filesystem::create_directories(dir, ec);
+        std::ofstream meta(dir / "fi_meta.txt");
+        for (auto& [name, rb, line] : dumpReadbacks)
+        {
+            void* p = nullptr;
+            meta << line;
+            if (FAILED(rb->Map(0, nullptr, &p)))
+                continue;
+            std::ofstream(dir / (std::string(name) + ".bin"), std::ios::binary)
+                .write((const char*) p, (std::streamsize) rb->GetDesc().Width);
+            rb->Unmap(0, nullptr);
+        }
+        meta << std::format("flowFrames {} flowValid {} reset {}\n", flowFrames, lastFlowValid, lastReset);
+        dumpReadbacks.clear();
+        LOG_INFO("NR without upscaling: guides dumped in {}", wstring_to_string(dir.wstring()));
     }
     bool RecordFlow(bool realDepth)
     {
@@ -809,6 +879,9 @@ struct Context
             if (auto ms = neuralTimer->ReadGpuTime(queue.Get()); ms.has_value() && ms.value() > .1)
                 DlssNr::AmdBridge::ReportNeuralMs(static_cast<float>(ms.value()));
         }
+        const auto dumpDir = OpenFG::DumpFolder();
+        if (!dumpDir.empty())
+            DumpRecord(back, backState);
         Check(cmd->Close());
         ID3D12CommandList* lists[] = { cmd.Get() };
         Check(queue->Signal(started.Get(), ++startSerial));
@@ -827,6 +900,8 @@ struct Context
             backend->Submitted(queue.Get(), 1, lists);
         }
         Check(queue->Signal(fence.Get(), ++serial));
+        if (!dumpDir.empty())
+            DumpWrite(dumpDir);
         if (!pipelined)
             ReleaseBackBuffer();
         if (!stopped)
