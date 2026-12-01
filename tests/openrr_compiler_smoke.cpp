@@ -34,6 +34,7 @@
 #pragma comment(lib, "d3d12.lib")
 #pragma comment(lib, "dxgi.lib")
 #pragma comment(lib, "dbghelp.lib")
+#pragma comment(lib, "user32.lib")
 
 static void check(HRESULT hr, const char* w)
 {
@@ -155,6 +156,20 @@ int main(int argc, char** argv)
         D3D12_COMMAND_QUEUE_DESC qd { D3D12_COMMAND_LIST_TYPE_DIRECT };
         ID3D12CommandQueue* q = nullptr;
         check(dev->CreateCommandQueue(&qd, IID_PPV_ARGS(&q)), "queue");
+        // a swapchain first, as a game has: OptiScaler makes the command lists split proxies (what OpenRR records
+        // into) only once one exists
+        WNDCLASSW wc {};
+        wc.lpfnWndProc = DefWindowProcW;
+        wc.hInstance = GetModuleHandleW(nullptr);
+        wc.lpszClassName = L"openrr_compiler_smoke";
+        RegisterClassW(&wc);
+        HWND wnd = CreateWindowW(wc.lpszClassName, L"openrr_compiler_smoke", WS_OVERLAPPEDWINDOW, 0, 0, 320, 180, nullptr,
+                                 nullptr, wc.hInstance, nullptr);
+        DXGI_SWAP_CHAIN_DESC1 sd {};
+        sd.Width = 320, sd.Height = 180, sd.Format = DXGI_FORMAT_R8G8B8A8_UNORM, sd.SampleDesc = { 1, 0 };
+        sd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT, sd.BufferCount = 2, sd.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
+        IDXGISwapChain1* sc = nullptr;
+        check(f->CreateSwapChainForHwnd(q, wnd, &sd, nullptr, nullptr, &sc), "swapchain");
         ID3D12CommandAllocator* ca = nullptr;
         check(dev->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&ca)), "alloc");
         ID3D12GraphicsCommandList* cl = nullptr;
@@ -281,7 +296,13 @@ int main(int argc, char** argv)
                 char n[32];
                 snprintf(n, sizeof n, "/%04u.raw", frame % nf);
                 for (const auto& g : guides)
-                    upload(g, read_file(scene + "/" + g.dir + n));
+                {
+                    // a static guide (the exposure) has only its first frame
+                    const std::string file = scene + "/" + g.dir + n;
+                    upload(g, read_file(GetFileAttributesA(file.c_str()) != INVALID_FILE_ATTRIBUTES
+                                            ? file
+                                            : scene + "/" + g.dir + "/0000.raw"));
+                }
                 for (const auto& g : guides)
                     p->Set(g.key, g.t);
                 p->Set(NVSDK_NGX_Parameter_Output, out);
@@ -308,6 +329,7 @@ int main(int argc, char** argv)
                 std::swap(b.Transition.StateBefore, b.Transition.StateAfter);
                 cl->ResourceBarrier(1, &b);
                 submit();
+                sc->Present(0, 0);
 
                 OnrRrInfo in {};
                 const bool have = info(in);

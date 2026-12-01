@@ -683,7 +683,8 @@ uint32_t CompilerChoice()
                : 0;
 }
 
-void SetCompiler(uint32_t compiler, unsigned int handleId)
+// not inlined: tests\openrr_compiler_smoke.cpp calls it through the PDB, as the menu does
+__declspec(noinline) void SetCompiler(uint32_t compiler, unsigned int handleId)
 {
     Config::Instance()->OpenNrRrCompiler = compiler == 1 ? "aco" : "llpc";
     LOG_INFO("OpenRR: compiler {} asked for, recreating the feature", compiler == 1 ? "aco" : "llpc");
