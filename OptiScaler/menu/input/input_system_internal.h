@@ -1,6 +1,7 @@
 #pragma once
 
 #include "input_system.h"
+#include "native_mouse_silence.h"
 
 #include <Windows.h>
 
@@ -144,6 +145,7 @@ struct InputState
     bool PolledInputUsedThisFrame = false;
     bool PolledMouseUsedThisFrame = false;
     bool PolledKeyboardUsedThisFrame = false;
+    NativeMouseSilence::Tracker NativeMouseSilence {};
 
     InputAcquisitionMode AcquisitionMode = InputAcquisitionMode::None;
 
@@ -627,6 +629,7 @@ bool ShouldBlockWindowsHookCallbackLocked(WindowsHookSlot& slot, int code, WPARA
 int WindowsHookMouseMessageToButton(int hookType, WPARAM wParam, LPARAM lParam);
 HOOKPROC GetWindowsHookProxyProc(std::size_t slotIndex);
 LRESULT CALLBACK InvokeWindowsHookProxy(std::size_t slotIndex, int code, WPARAM wParam, LPARAM lParam);
+void TrackNativeMouseSilenceLocked();
 void UpdateExternalMouseHookLocked();
 bool RemoveExternalMouseHookLocked();
 void EnsureExternalRawInputSinkLocked();

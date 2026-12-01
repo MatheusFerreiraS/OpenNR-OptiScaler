@@ -995,6 +995,7 @@ void ResetStateAfterShutdown()
     _state.PolledInputUsedThisFrame = false;
     _state.PolledMouseUsedThisFrame = false;
     _state.PolledKeyboardUsedThisFrame = false;
+    _state.NativeMouseSilence = {};
     _state.AcquisitionMode = InputAcquisitionMode::None;
     _state.ExternalVirtualMouseActive = false;
     _state.ExternalVirtualMouseUsedThisFrame = false;
@@ -1441,6 +1442,7 @@ void EndFrame(bool menuVisible)
 
     ApplyMenuVisibilityChangeLocked(menuVisible);
     LogInputHealthSnapshotLocked("EndFrame");
+    TrackNativeMouseSilenceLocked();
     ClearTransientState();
 }
 
