@@ -112,8 +112,11 @@ struct VkFrameInputs
     bool reset = false;
 };
 
-// [FrameGen] OpenFGVulkan with OpenFG as the FG output (FSR FG swapchain): the game's device gets the runtime's additions
+// [FrameGen] OpenFGVulkan or OpenFGVulkanNative with OpenFG as the FG output (FSR FG swapchain): the game's device gets
+// the runtime's additions
 bool VkWanted();
+// [FrameGen] OpenFGVulkanNative: the FSR FG swapchain without an upscaler, fed at the present (OpenFG_VkNative)
+bool VkNative();
 // At the game's vkCreateDevice: true = create it with *out, then FinishVkDevice (always); false = left as it was
 bool PrepareVkDevice(VkPhysicalDevice physicalDevice, uint32_t instanceApiVersion, const VkDeviceCreateInfo* in,
                      VkDeviceCreateInfo* out, void** setup);

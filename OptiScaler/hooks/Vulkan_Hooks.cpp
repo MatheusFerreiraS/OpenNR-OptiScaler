@@ -32,6 +32,7 @@
 #include <upscalers/opennr_rr/OpenNrRrFeature_Vk.h>
 #include <framegen/openfg/OpenFG_Bridge.h>
 #include <framegen/openfg/OpenFG_VkMulti.h>
+#include <framegen/openfg/OpenFG_VkNative.h>
 
 #include <detours/detours.h>
 #include <misc/IdentifyGpu.h>
@@ -344,9 +345,10 @@ static IFGFeature_Vk* CreateFGFeature()
     if (state.currentVkFG != nullptr || !supportedInput)
         return state.currentVkFG;
 
-    // OpenFG on the final image presents in a D3D12 window of its own; the game's swapchain stays the game's
+    // OpenFG on the final image presents in a D3D12 window of its own; the game's swapchain stays the game's. The
+    // native route ([FrameGen] OpenFGVulkanNative) takes it instead.
     if (state.openFgActive && Config::Instance()->OpenFGVulkanFinalImage.value_or_default() &&
-        Config::Instance()->DlssNrPresent.value_or_default())
+        Config::Instance()->DlssNrPresent.value_or_default() && !OpenFG::VkNative())
         return nullptr;
 
     if (state.activeFgOutput == FGOutput::FSRFG)
@@ -1027,6 +1029,10 @@ static VkResult hkvkQueuePresentKHR(VkQueue queue, const VkPresentInfoKHR* pPres
 
     VkPresentInfoKHR localPresentInfo {};
     memcpy(&localPresentInfo, pPresentInfo, sizeof(VkPresentInfoKHR));
+
+    // the guides are made from the game's image, before final-image NR changes it
+    if (!dxgiBacked)
+        OpenFG::VkNativeFeed(queue, localPresentInfo);
 
     if (!AmdVkPresent::Process(queue, localPresentInfo))
         return VK_ERROR_DEVICE_LOST;

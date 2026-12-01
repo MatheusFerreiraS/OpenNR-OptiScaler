@@ -331,6 +331,7 @@ copy NUL "$(SolutionDir)x64\Release\a\!! EXTRACT ALL FILES TO GAME FOLDER !!" /Y
     <ClInclude Include="framegen\openfg\OpenFG_StallWatch.h" />
     <ClInclude Include="framegen\openfg\OpenFG_VkMulti.h" />
     <ClInclude Include="framegen\openfg\OpenFG_VkGuides.h" />
+    <ClInclude Include="framegen\openfg\OpenFG_VkNative.h" />
     <ClInclude Include="framegen\nvngx\Nvngx_OpenFG.h" />
     <ClInclude Include="framegen\openfg\openfg_api.h" />
     <ClInclude Include="upscalers\opennr_rr\OpenNrRrOutputNr.h" />
@@ -687,6 +688,7 @@ copy NUL "$(SolutionDir)x64\Release\a\!! EXTRACT ALL FILES TO GAME FOLDER !!" /Y
     <ClCompile Include="framegen\openfg\OpenFG_Pacer.cpp" />
     <ClCompile Include="framegen\openfg\OpenFG_StallWatch.cpp" />
     <ClCompile Include="framegen\openfg\OpenFG_VkMulti.cpp" />
+    <ClCompile Include="framegen\openfg\OpenFG_VkNative.cpp" />
     <ClCompile Include="framegen\nvngx\Nvngx_OpenFG.cpp" />
     <ClCompile Include="upscalers\opensr\OpenSrFeature_Dx12.cpp" />
     <ClCompile Include="upscalers\opennr_rr\OpenNrRrFeature_Vk.cpp" />

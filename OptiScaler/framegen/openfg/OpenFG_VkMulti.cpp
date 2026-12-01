@@ -373,7 +373,8 @@ void Report()
 
 bool VkMultiWanted()
 {
-    return VkWanted() && Config::Instance()->OpenFGMultiplier.value_or_default() >= 3;
+    // the native route keeps the queue at 2X too: its multiplier is changed live from any start
+    return VkWanted() && (Config::Instance()->OpenFGMultiplier.value_or_default() >= 3 || VkNative());
 }
 
 void VkMultiDevice(VkPhysicalDevice physicalDevice, VkDevice device, VkQueue queue, uint32_t family,

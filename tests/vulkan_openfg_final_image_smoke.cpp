@@ -8,14 +8,22 @@
 #include <chrono>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
+#include <sstream>
+#include <string>
 #include <thread>
 #include <vector>
+
+#include <dbghelp.h>
 
 // OpenFG on the Vulkan final image ([FrameGen] OpenFGVulkanFinalImage). Run in a folder holding OptiScaler.dll,
 // OptiScaler.ini, an NR runtime, OpenFgRuntime.dll with openfg\ and nvngx_dlssg.dll. A Vulkan window presents a
 // sliding block from a thread that never pumps messages; the run goes through steady frames, a resize, a swapchain
 // made again at the same size, minimize and restore, and checks that OpenFG's child window shows. The frame counts
 // per real frame are in OptiScaler.log (the pacer's "presents/s" lines). No input is sent. Exit code: failed steps.
+// "native" ([FrameGen] OpenFGVulkanNative): no child window; OpenFG generates on the FSR FG swapchain that took the
+// game's, the pacing lines of OpenFG_VkMulti are checked (x=<N>: the INI's multiplier) and "live" changes the multiplier
+// through OptiScaler.pdb (6X, 2X, 3X, 4X, 5X, back). "validate": the Khronos validation layer, its errors fail the run.
 
 namespace
 {
@@ -24,7 +32,10 @@ std::atomic<bool> stopRender { false }, recreate { false }, renderFailed { false
 std::atomic<int> frames { 0 };
 // "immediate": the game presents without vsync, as Detroit: Become Human was set up
 bool immediate = false;
+bool native = false, live = false, validate = false;
+int multiplier = 2;
 int failures = 0;
+std::atomic<int> validationErrors { 0 }, validationWarnings { 0 };
 
 void Print(const char* format, auto... values)
 {
@@ -121,14 +132,41 @@ struct Renderer
 
     bool Init()
     {
-        const char* extensions[] { VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_WIN32_SURFACE_EXTENSION_NAME };
+        const char* extensions[] { VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_WIN32_SURFACE_EXTENSION_NAME,
+                                   VK_EXT_DEBUG_UTILS_EXTENSION_NAME };
+        const char* layer = "VK_LAYER_KHRONOS_validation";
         VkApplicationInfo app { VK_STRUCTURE_TYPE_APPLICATION_INFO };
         app.apiVersion = VK_API_VERSION_1_1;
         VkInstanceCreateInfo instanceInfo { VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO };
         instanceInfo.pApplicationInfo = &app;
-        instanceInfo.enabledExtensionCount = 2;
+        instanceInfo.enabledExtensionCount = validate ? 3 : 2;
         instanceInfo.ppEnabledExtensionNames = extensions;
+        instanceInfo.enabledLayerCount = validate ? 1 : 0;
+        instanceInfo.ppEnabledLayerNames = &layer;
         VK_CHECK(vkCreateInstance(&instanceInfo, nullptr, &instance));
+        if (validate)
+        {
+            VkDebugUtilsMessengerCreateInfoEXT info { VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT };
+            info.messageSeverity =
+                VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT;
+            info.messageType = VK_DEBUG_UTILS_MESSAGE_TYPE_GENERAL_BIT_EXT |
+                               VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT |
+                               VK_DEBUG_UTILS_MESSAGE_TYPE_PERFORMANCE_BIT_EXT;
+            info.pfnUserCallback = [](VkDebugUtilsMessageSeverityFlagBitsEXT severity, VkDebugUtilsMessageTypeFlagsEXT,
+                                      const VkDebugUtilsMessengerCallbackDataEXT* data, void*) -> VkBool32
+            {
+                const bool error = severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT;
+                const int n = error ? ++validationErrors : ++validationWarnings;
+                if (n <= 25)
+                    Print("validation %s: %.700s", error ? "ERROR" : "warning", data->pMessage ? data->pMessage : "");
+                return VK_FALSE;
+            };
+            auto create = (PFN_vkCreateDebugUtilsMessengerEXT) vkGetInstanceProcAddr(
+                instance, "vkCreateDebugUtilsMessengerEXT");
+            VkDebugUtilsMessengerEXT messenger = VK_NULL_HANDLE;
+            if (!create || create(instance, &info, nullptr, &messenger) != VK_SUCCESS)
+                return false;
+        }
         VkWin32SurfaceCreateInfoKHR surfaceInfo { VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR };
         surfaceInfo.hinstance = GetModuleHandleW(nullptr);
         surfaceInfo.hwnd = game;
@@ -370,22 +408,142 @@ bool ChildShown()
     return child && IsWindowVisible(child);
 }
 
-// Runs `seconds`, then reports the real frame rate of the phase and whether OpenFG's window is up.
-void Phase(const char* name, int seconds, bool live = true)
+std::string ReadLog()
+{
+    std::ifstream file("OptiScaler.log", std::ios::binary);
+    std::stringstream text;
+    text << file.rdbuf();
+    return text.str();
+}
+
+// OpenFG_VkMulti's lines: "OpenFG Vulkan pacing: <N>X now, <r> real, <g> generated presented (expected <e>: ...),
+// <o> of ours (<f> failed), catch-up <c>, skipped <s>, ..."
+struct Pacing
+{
+    int x = 0;
+    unsigned long long reals = 0, generated = 0, expected = 0, ours = 0, failed = 0, catchUps = 0, skipped = 0;
+};
+
+std::vector<Pacing> PacingLines()
+{
+    const std::string log = ReadLog();
+    std::vector<Pacing> lines;
+    const char* tag = "OpenFG Vulkan pacing: ";
+    for (size_t at = log.find(tag); at != std::string::npos; at = log.find(tag, at + 1))
+    {
+        Pacing p;
+        if (sscanf_s(log.c_str() + at + strlen(tag),
+                     "%dX now, %llu real, %llu generated presented (expected %llu: frames per real as made), %llu of "
+                     "ours (%llu failed), catch-up %llu, skipped %llu",
+                     &p.x, &p.reals, &p.generated, &p.expected, &p.ours, &p.failed, &p.catchUps, &p.skipped) == 8)
+            lines.push_back(p);
+    }
+    return lines;
+}
+
+// The native route's pacing windows from `from` on (the first may mix the phase before): every frame made was
+// presented, none of ours failed, the last one at `x` with x - 1 generated per real
+bool PacingOk(size_t from, int x)
+{
+    const auto lines = PacingLines();
+    bool ok = lines.size() > from;
+    for (size_t i = from; i < lines.size(); ++i)
+    {
+        const auto& p = lines[i];
+        Print("  pacing %dX: %llu real, %llu generated (expected %llu), %llu ours (%llu failed), catch-up %llu, skipped "
+              "%llu, %.0f presents/s",
+              p.x, p.reals, p.generated, p.expected, p.ours, p.failed, p.catchUps, p.skipped,
+              double(p.reals + p.generated) / 5.0);
+        ok &= (p.generated > p.expected ? p.generated - p.expected : p.expected - p.generated) <= 6 && p.failed == 0;
+    }
+    if (lines.size() > from)
+    {
+        const auto& last = lines.back();
+        ok &= last.x == x && last.reals > 0 && double(last.generated) >= 0.9 * (x - 1) * double(last.reals);
+    }
+    return ok;
+}
+
+// OptiScaler's settings through its PDB (as tests\vulkan_openfg_smoke.cpp): CustomOptional<int> = optional<int>
+bool SetMultiplier(int value)
+{
+    static int* field = nullptr;
+    if (!field)
+    {
+        const HANDLE process = GetCurrentProcess();
+        const HMODULE opti = GetModuleHandleW(L"OptiScaler.dll");
+        SymSetOptions(SYMOPT_UNDNAME | SYMOPT_DEFERRED_LOADS);
+        wchar_t path[MAX_PATH];
+        GetModuleFileNameW(opti, path, MAX_PATH);
+        if (!SymInitializeW(process, nullptr, FALSE))
+            return false;
+        const DWORD64 base = SymLoadModuleExW(process, nullptr, path, nullptr, (DWORD64) opti, 0, nullptr, 0);
+        std::vector<BYTE> storage(sizeof(SYMBOL_INFOW) + MAX_SYM_NAME * sizeof(wchar_t));
+        auto symbol = (SYMBOL_INFOW*) storage.data();
+        symbol->SizeOfStruct = sizeof(SYMBOL_INFOW);
+        symbol->MaxNameLen = MAX_SYM_NAME;
+        SYMBOL_INFOW type {};
+        type.SizeOfStruct = sizeof(type);
+        if (!base || !SymFromNameW(process, L"Config::_config", symbol) ||
+            !SymGetTypeFromNameW(process, base, L"Config", &type))
+            return false;
+        BYTE* config = *(BYTE**) symbol->Address;
+        DWORD count = 0;
+        SymGetTypeInfo(process, base, type.TypeIndex, TI_GET_CHILDRENCOUNT, &count);
+        std::vector<BYTE> list(sizeof(TI_FINDCHILDREN_PARAMS) + count * sizeof(ULONG));
+        auto children = (TI_FINDCHILDREN_PARAMS*) list.data();
+        children->Count = count;
+        SymGetTypeInfo(process, base, type.TypeIndex, TI_FINDCHILDREN, children);
+        for (DWORD i = 0; i < count && config && !field; ++i)
+        {
+            WCHAR* name = nullptr;
+            DWORD offset = 0;
+            if (!SymGetTypeInfo(process, base, children->ChildId[i], TI_GET_SYMNAME, &name))
+                continue;
+            if (wcscmp(name, L"OpenFGMultiplier") == 0 &&
+                SymGetTypeInfo(process, base, children->ChildId[i], TI_GET_OFFSET, &offset))
+                field = (int*) (config + offset);
+            LocalFree(name);
+        }
+        if (!field)
+            return false;
+    }
+    *field = value;
+    ((BYTE*) field)[sizeof(int)] = 1;
+    return true;
+}
+
+// Runs `seconds`, then reports the real frame rate of the phase and whether OpenFG's window is up (native: that there
+// is none, and the pacing of the phase when `paced`).
+void Phase(const char* name, int seconds, bool live = true, bool paced = true)
 {
     const int before = frames;
+    const size_t lines = PacingLines().size();
     const auto start = std::chrono::steady_clock::now();
     std::this_thread::sleep_for(std::chrono::seconds(seconds));
     const double elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
     Print("phase %s: %.1f real frames/s", name, (frames - before) / elapsed);
-    Step(name, !renderFailed && (!live || (frames > before && ChildShown())));
+    if (!native)
+    {
+        Step(name, !renderFailed && (!live || (frames > before && ChildShown())));
+        return;
+    }
+    Step(name, !renderFailed && !ChildShown() && (!live || frames > before) &&
+                   (!live || !paced || PacingOk(lines + 1, multiplier)));
 }
 } // namespace
 
 int wmain(int argc, wchar_t** argv)
 {
     for (int i = 1; i < argc; ++i)
+    {
         immediate |= wcscmp(argv[i], L"immediate") == 0;
+        native |= wcscmp(argv[i], L"native") == 0;
+        live |= wcscmp(argv[i], L"live") == 0;
+        validate |= wcscmp(argv[i], L"validate") == 0;
+        if (wcsncmp(argv[i], L"x=", 2) == 0)
+            multiplier = std::clamp(_wtoi(argv[i] + 2), 2, 6);
+    }
     HANDLE ready = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     std::thread gui(Gui, ready);
     WaitForSingleObject(ready, INFINITE);
@@ -413,22 +571,50 @@ int wmain(int argc, wchar_t** argv)
                 }
         });
 
-    Phase("warm-up (OpenFG builds)", 20);
-    Phase("steady", 10);
+    Phase("warm-up (OpenFG builds)", 20, true, false);
+    Phase("steady", 11);
+    if (live)
+    {
+        Step("OpenFGMultiplier reached through OptiScaler.pdb", SetMultiplier(multiplier));
+        const int start = multiplier;
+        for (int x : { 6, 2, 3, 4, 5, start })
+        {
+            SetMultiplier(multiplier = x);
+            Phase((std::to_string(x) + "X live").c_str(), 11);
+        }
+    }
     SetWindowPos(game, nullptr, 0, 0, 1616, 939, SWP_NOMOVE | SWP_NOZORDER);
-    Phase("resize 1600x900", 10);
+    Phase("resize 1600x900", 16);
     recreate = true;
-    Phase("same-size swapchain", 8);
+    Phase("same-size swapchain", 11);
     ShowWindow(game, SW_MINIMIZE);
     Phase("minimized", 4, false);
     ShowWindow(game, SW_RESTORE);
     Focus();
-    Phase("restored", 10);
+    Phase("restored", 16);
 
     stopRender = true;
     render.join();
     renderer.Destroy();
     Step("clean shutdown", !renderFailed);
+    if (native)
+    {
+        const std::string log = ReadLog();
+        Step("the game's device made with OpenFG's additions", log.find("OpenFG Vulkan: device") != std::string::npos);
+        Step("guides on the game's swapchain",
+             log.find("OpenFG Vulkan native: guides on the game's swapchain") != std::string::npos);
+        Step("OpenFG running and timed", log.find("OpenFG Vulkan: running") != std::string::npos &&
+                                             log.find("OpenFG Vulkan timing") != std::string::npos);
+        Step("no OpenFG failure", log.find("OpenFG Vulkan: generation failed") == std::string::npos &&
+                                      log.find("OpenFG Vulkan: inputs failed") == std::string::npos &&
+                                      log.find("OpenFG Vulkan: not running") == std::string::npos &&
+                                      log.find("OpenFG Vulkan native: recording") == std::string::npos);
+    }
+    if (validate)
+    {
+        Print("validation: %d errors, %d warnings", validationErrors.load(), validationWarnings.load());
+        Step("no validation errors", validationErrors == 0);
+    }
     PostMessageW(game, WM_APP, 0, 0);
     gui.join();
     Print("done, %d failed", failures);

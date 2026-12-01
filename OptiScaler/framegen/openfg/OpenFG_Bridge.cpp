@@ -746,7 +746,8 @@ std::string Status()
         return VkStatus();
 
     if (State::Instance().swapchainApi == API::Vulkan && !Config::Instance()->OpenFGVulkan.value_or_default() &&
-        !Config::Instance()->OpenFGVulkanFinalImage.value_or_default())
+        !Config::Instance()->OpenFGVulkanFinalImage.value_or_default() &&
+        !Config::Instance()->OpenFGVulkanNative.value_or_default())
         return "Vulkan, off ([FrameGen] OpenFGVulkan=false): FSR FG makes the frames";
 
     std::lock_guard<std::mutex> lock(s_mutex);
@@ -982,9 +983,12 @@ std::string VkStatus()
 bool VkWanted()
 {
     auto& state = State::Instance();
-    return Config::Instance()->OpenFGVulkan.value_or_default() && state.openFgActive &&
-           state.activeFgOutput == FGOutput::FSRFG;
+    return (Config::Instance()->OpenFGVulkan.value_or_default() ||
+            Config::Instance()->OpenFGVulkanNative.value_or_default()) &&
+           state.openFgActive && state.activeFgOutput == FGOutput::FSRFG;
 }
+
+bool VkNative() { return Config::Instance()->OpenFGVulkanNative.value_or_default() && VkWanted(); }
 
 bool PrepareVkDevice(VkPhysicalDevice physicalDevice, uint32_t instanceApiVersion, const VkDeviceCreateInfo* in,
                      VkDeviceCreateInfo* out, void** setup)

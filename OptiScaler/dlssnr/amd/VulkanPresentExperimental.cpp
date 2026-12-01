@@ -560,7 +560,8 @@ bool OpenFgWanted()
 {
     const auto& state = State::Instance();
     const auto* config = Config::Instance();
-    return config->OpenFGVulkanFinalImage.value_or_default() && state.openFgActive &&
+    return config->OpenFGVulkanFinalImage.value_or_default() && !config->OpenFGVulkanNative.value_or_default() &&
+           state.openFgActive &&
            state.activeFgOutput == FGOutput::FSRFG && state.activeFgInput == FGInput::Upscaler &&
            config->OpenFGEnabled.value_or_default();
 }

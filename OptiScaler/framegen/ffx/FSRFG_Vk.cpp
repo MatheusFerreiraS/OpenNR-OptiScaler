@@ -6,6 +6,7 @@
 #include <fsr4/FSR4DriverProviderVk.h>
 #include <framegen/openfg/OpenFG_Bridge.h>
 #include <framegen/openfg/OpenFG_VkMulti.h>
+#include <framegen/openfg/OpenFG_VkNative.h>
 
 #include <magic_enum.hpp>
 
@@ -186,6 +187,8 @@ void FSRFG_Vk::OnDeviceCreated(VkDevice device)
         const auto& queue = _extraQueues[OpenFGCopyQueue];
         OpenFG::VkMultiDevice(_physicalDevice, device, queue.queue, queue.family, _gameQueueFamily);
     }
+
+    OpenFG::VkNativeDevice(_physicalDevice, device, _gameQueue, _gameQueueFamily);
 }
 
 FSRFG_Vk::~FSRFG_Vk() { Shutdown(); }
@@ -392,6 +395,8 @@ void FSRFG_Vk::ReleaseSwapchainContext()
     OwnedLockGuard lock(Mutex, 1);
 
     DestroyFGContext();
+    // its views are of FFX's images
+    OpenFG::VkNativeRelease(false);
 
     if (_swapChainContext != nullptr)
     {
@@ -423,6 +428,7 @@ bool FSRFG_Vk::Shutdown()
 {
     ReleaseSwapchainContext();
     OpenFG::VkMultiRelease(true);
+    OpenFG::VkNativeRelease(true);
     DestroyCommandBuffers();
 
     for (auto& copy : _hudlessCopies)
