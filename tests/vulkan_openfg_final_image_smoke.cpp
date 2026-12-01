@@ -28,6 +28,11 @@
 // "allqueues": the device asks for every queue of every family, as Detroit: Become Human; a second thread submits on all
 // of the graphics family's but the first. "failswap": FSR FG's swapchain is refused (OPENFG_TEST_SWAPCHAIN_FAIL), the
 // native route must give way to the D3D12 child window (run it without "native", the INI's native key on).
+// "cap<N>": the game holds itself to N real frames a second, as Detroit: Become Human does at 60. "toggle" (native):
+// OpenFG switched off and on again through OptiScaler.pdb, as the menu's checkbox does; with it off the game must run as
+// without FG, and as before once it is on again. "counter" (native, INI with ShowFps): the frame rates the performance
+// overlay shows (MenuCommon::shownFps / shownBaseFps) against the real frames measured here and the presents of the
+// pacing lines. "menu" (with toggle): OptiScaler's menu open during the switching (MenuCommon::_isVisible).
 
 namespace
 {
@@ -36,7 +41,9 @@ std::atomic<bool> stopRender { false }, recreate { false }, renderFailed { false
 std::atomic<int> frames { 0 };
 // "immediate": the game presents without vsync, as Detroit: Become Human was set up
 bool immediate = false;
-bool native = false, live = false, validate = false, allQueues = false, failSwap = false;
+bool native = false, live = false, validate = false, allQueues = false, failSwap = false, toggle = false,
+     counter = false, menu = false;
+int cap = 0;
 std::atomic<int> sideSubmits { 0 };
 int multiplier = 2;
 int failures = 0;
@@ -158,6 +165,33 @@ struct Renderer
         if (!ok)
             Print("render: a submit on the other graphics queues failed");
         return ok;
+    }
+
+    // cap<N>: frame starts on a 1/N s grid; a frame later than a whole step starts the grid again
+    void Hold()
+    {
+        using clock = std::chrono::steady_clock;
+        static clock::time_point next = clock::now();
+        static HANDLE timer =
+            CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+        const auto step = std::chrono::nanoseconds(1'000'000'000 / cap);
+        auto now = clock::now();
+        if (now > next + step)
+            next = now;
+        while ((now = clock::now()) < next)
+        {
+            const auto left = std::chrono::duration_cast<std::chrono::microseconds>(next - now).count();
+            if (left > 1500 && timer)
+            {
+                LARGE_INTEGER due {};
+                due.QuadPart = -(LONGLONG) (left - 1000) * 10;
+                SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE);
+                WaitForSingleObject(timer, 100);
+            }
+            else
+                YieldProcessor();
+        }
+        next += step;
     }
 
     bool Init()
@@ -378,6 +412,8 @@ struct Renderer
             caps.currentExtent.height != extent.height)
             return Recreate();
         VK_CHECK(vkWaitForFences(device, 1, &fence, VK_TRUE, 5'000'000'000ull));
+        if (cap > 0)
+            Hold();
         const uint32_t slot = acquireSlot++ % acquired.size();
         uint32_t index = 0;
         auto result = vkAcquireNextImageKHR(device, chain, 5'000'000'000ull, acquired[slot], VK_NULL_HANDLE, &index);
@@ -529,75 +565,140 @@ bool PacingOk(size_t from, int x)
     return ok;
 }
 
-// OptiScaler's settings through its PDB (as tests\vulkan_openfg_smoke.cpp): CustomOptional<int> = optional<int>
-bool SetMultiplier(int value)
+// OptiScaler through its PDB (as tests\vulkan_openfg_smoke.cpp): a global's address by name
+void* Symbol(const wchar_t* name)
 {
-    static int* field = nullptr;
-    if (!field)
+    static DWORD64 base = 0;
+    const HANDLE process = GetCurrentProcess();
+    if (!base)
     {
-        const HANDLE process = GetCurrentProcess();
         const HMODULE opti = GetModuleHandleW(L"OptiScaler.dll");
         SymSetOptions(SYMOPT_UNDNAME | SYMOPT_DEFERRED_LOADS);
         wchar_t path[MAX_PATH];
         GetModuleFileNameW(opti, path, MAX_PATH);
         if (!SymInitializeW(process, nullptr, FALSE))
-            return false;
-        const DWORD64 base = SymLoadModuleExW(process, nullptr, path, nullptr, (DWORD64) opti, 0, nullptr, 0);
-        std::vector<BYTE> storage(sizeof(SYMBOL_INFOW) + MAX_SYM_NAME * sizeof(wchar_t));
-        auto symbol = (SYMBOL_INFOW*) storage.data();
-        symbol->SizeOfStruct = sizeof(SYMBOL_INFOW);
-        symbol->MaxNameLen = MAX_SYM_NAME;
-        SYMBOL_INFOW type {};
-        type.SizeOfStruct = sizeof(type);
-        if (!base || !SymFromNameW(process, L"Config::_config", symbol) ||
-            !SymGetTypeFromNameW(process, base, L"Config", &type))
-            return false;
-        BYTE* config = *(BYTE**) symbol->Address;
-        DWORD count = 0;
-        SymGetTypeInfo(process, base, type.TypeIndex, TI_GET_CHILDRENCOUNT, &count);
-        std::vector<BYTE> list(sizeof(TI_FINDCHILDREN_PARAMS) + count * sizeof(ULONG));
-        auto children = (TI_FINDCHILDREN_PARAMS*) list.data();
-        children->Count = count;
-        SymGetTypeInfo(process, base, type.TypeIndex, TI_FINDCHILDREN, children);
-        for (DWORD i = 0; i < count && config && !field; ++i)
-        {
-            WCHAR* name = nullptr;
-            DWORD offset = 0;
-            if (!SymGetTypeInfo(process, base, children->ChildId[i], TI_GET_SYMNAME, &name))
-                continue;
-            if (wcscmp(name, L"OpenFGMultiplier") == 0 &&
-                SymGetTypeInfo(process, base, children->ChildId[i], TI_GET_OFFSET, &offset))
-                field = (int*) (config + offset);
-            LocalFree(name);
-        }
-        if (!field)
-            return false;
+            return nullptr;
+        base = SymLoadModuleExW(process, nullptr, path, nullptr, (DWORD64) opti, 0, nullptr, 0);
     }
-    *field = value;
-    ((BYTE*) field)[sizeof(int)] = 1;
-    return true;
+    std::vector<BYTE> storage(sizeof(SYMBOL_INFOW) + MAX_SYM_NAME * sizeof(wchar_t));
+    auto symbol = (SYMBOL_INFOW*) storage.data();
+    symbol->SizeOfStruct = sizeof(SYMBOL_INFOW);
+    symbol->MaxNameLen = MAX_SYM_NAME;
+    return base && SymFromNameW(process, name, symbol) ? (void*) symbol->Address : nullptr;
+}
+
+// A Config setting (CustomOptional<T> = optional<T>: the value, then its flag)
+template <class T> bool SetConfig(const wchar_t* setting, T value)
+{
+    const HANDLE process = GetCurrentProcess();
+    auto global = (BYTE**) Symbol(L"Config::_config");
+    SYMBOL_INFOW type {};
+    type.SizeOfStruct = sizeof(type);
+    if (!global || !*global ||
+        !SymGetTypeFromNameW(process, (DWORD64) GetModuleHandleW(L"OptiScaler.dll"), L"Config", &type))
+        return false;
+    DWORD count = 0;
+    SymGetTypeInfo(process, type.ModBase, type.TypeIndex, TI_GET_CHILDRENCOUNT, &count);
+    std::vector<BYTE> list(sizeof(TI_FINDCHILDREN_PARAMS) + count * sizeof(ULONG));
+    auto children = (TI_FINDCHILDREN_PARAMS*) list.data();
+    children->Count = count;
+    SymGetTypeInfo(process, type.ModBase, type.TypeIndex, TI_FINDCHILDREN, children);
+    for (DWORD i = 0; i < count; ++i)
+    {
+        WCHAR* name = nullptr;
+        DWORD offset = 0;
+        if (!SymGetTypeInfo(process, type.ModBase, children->ChildId[i], TI_GET_SYMNAME, &name))
+            continue;
+        const bool found = wcscmp(name, setting) == 0 &&
+                           SymGetTypeInfo(process, type.ModBase, children->ChildId[i], TI_GET_OFFSET, &offset);
+        LocalFree(name);
+        if (found)
+        {
+            BYTE* field = *global + offset;
+            *(T*) field = value;
+            field[sizeof(T)] = 1;
+            return true;
+        }
+    }
+    return false;
+}
+
+bool SetMultiplier(int value) { return SetConfig(L"OpenFGMultiplier", value); }
+
+// The performance overlay's numbers (counter)
+struct Shown
+{
+    double fps = 0, base = 0;
+    int samples = 0;
+};
+
+Shown ReadShown()
+{
+    static auto fps = (const float*) Symbol(L"MenuCommon::shownFps");
+    static auto base = (const float*) Symbol(L"MenuCommon::shownBaseFps");
+    if (fps && base && *fps > 0)
+        return { *fps, *base, 1 };
+    return {};
 }
 
 // Runs `seconds`, then reports the real frame rate of the phase and whether OpenFG's window is up (native: that there
-// is none, and the pacing of the phase when `paced`).
-void Phase(const char* name, int seconds, bool live = true, bool paced = true)
+// is none, and the pacing of the phase when `paced`; the overlay's numbers when `counted`). Returns the real frames per
+// second.
+double Phase(const char* name, int seconds, bool live = true, bool paced = true, bool counted = true)
 {
     const int before = frames;
     const size_t lines = PacingLines().size();
     const auto start = std::chrono::steady_clock::now();
-    std::this_thread::sleep_for(std::chrono::seconds(seconds));
+    Shown shown;
+    // the real frames of the half second before each sample: the overlay's window (a stall elsewhere in the phase
+    // does not count against it)
+    double sampledReals = 0;
+    std::pair<std::chrono::steady_clock::time_point, int> last[2] = { { start, frames }, { start, frames } };
+    while (std::chrono::steady_clock::now() - start < std::chrono::seconds(seconds))
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(250));
+        const std::pair now { std::chrono::steady_clock::now(), frames.load() };
+        const auto overlay = ReadShown();
+        if (overlay.samples && now.first - start > std::chrono::seconds(2))
+        {
+            shown = { shown.fps + overlay.fps, shown.base + overlay.base, shown.samples + 1 };
+            sampledReals += (now.second - last[0].second) /
+                            std::chrono::duration<double>(now.first - last[0].first).count();
+        }
+        last[0] = last[1];
+        last[1] = now;
+    }
     const double elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
-    Print("phase %s: %.1f real frames/s", name, (frames - before) / elapsed);
+    const double reals = (frames - before) / elapsed;
+    Print("phase %s: %.1f real frames/s", name, reals);
     if (!native)
     {
         Step(name, !renderFailed && (!live || (frames > before && ChildShown())));
-        return;
+        return reals;
     }
     const bool child = ChildShown(), pacing = !live || !paced || PacingOk(lines + 1, multiplier);
     if (renderFailed || child || !pacing || (live && frames <= before))
         Print("  %s: render failed %d, child window %d, pacing ok %d, frames %d", name, (int) renderFailed.load(),
               (int) child, (int) pacing, frames - before);
     Step(name, !renderFailed && !child && (!live || frames > before) && pacing);
+    if (counter && live && counted)
+    {
+        // presents per real frame: the phase's pacing lines with FG on, one with it off
+        const auto all = PacingLines();
+        double presents = 0, presented = 0;
+        for (size_t i = lines + 1; paced && i < all.size(); ++i)
+            presents += double(all[i].reals + all[i].generated), presented += double(all[i].reals);
+        const double perReal = presented > 0 ? presents / presented : 1.0;
+        const double fps = shown.samples ? shown.fps / shown.samples : 0;
+        const double base = shown.samples ? shown.base / shown.samples : 0;
+        const double real = shown.samples ? sampledReals / shown.samples : 0;
+        Print("  counter %s: shows %.1f total / %.1f real, measured %.1f total / %.1f real (%d samples)", name, fps,
+              base, real * perReal, real, shown.samples);
+        auto close = [](double a, double b) { return b > 0 && a > 0.92 * b && a < 1.08 * b; };
+        Step((std::string("counter ") + name).c_str(),
+             shown.samples > 0 && close(fps, real * perReal) && close(base, real));
+    }
+    return reals;
 }
 } // namespace
 
@@ -671,6 +772,11 @@ int wmain(int argc, wchar_t** argv)
         validate |= wcscmp(argv[i], L"validate") == 0;
         allQueues |= wcscmp(argv[i], L"allqueues") == 0;
         failSwap |= wcscmp(argv[i], L"failswap") == 0;
+        toggle |= wcscmp(argv[i], L"toggle") == 0;
+        counter |= wcscmp(argv[i], L"counter") == 0;
+        menu |= wcscmp(argv[i], L"menu") == 0;
+        if (wcsncmp(argv[i], L"cap", 3) == 0 && iswdigit(argv[i][3]))
+            cap = _wtoi(argv[i] + 3);
         if (argv[i][0] == L'x' && iswdigit(argv[i][1]))
             multiplier = std::clamp(_wtoi(argv[i] + 1), 2, 6);
     }
@@ -711,8 +817,30 @@ int wmain(int argc, wchar_t** argv)
                 }
         });
 
-    Phase("warm-up (OpenFG builds)", 20, true, false);
-    Phase("steady", 11);
+    Phase("warm-up (OpenFG builds)", 20, true, false, false);
+    const double steady = Phase("steady", 11);
+    if (toggle)
+    {
+        // "menu": OptiScaler's menu stays open meanwhile, as when it is switched there
+        const auto menuShown = menu ? (bool*) Symbol(L"MenuCommon::_isVisible") : nullptr;
+        if (menu)
+            Step("menu opened through OptiScaler.pdb", menuShown != nullptr);
+        if (menuShown)
+            *menuShown = true;
+        const double reference = menuShown ? Phase("FG on, menu open", 11) : steady;
+        // as in Detroit: off a while, then on; off and on again a few seconds apart
+        for (int seconds : { 11, 4 })
+        {
+            Step("OpenFGEnabled reached through OptiScaler.pdb", SetConfig(L"OpenFGEnabled", false));
+            const double off = Phase(("FG off " + std::to_string(seconds) + " s").c_str(), seconds, true, false);
+            // without FG the game runs at its own rate, at least the one it had with FG on
+            Step("FG off runs as without FG", off > 0.9 * reference);
+            SetConfig(L"OpenFGEnabled", true);
+            Step("FG on again as before", Phase("FG on again", 11) > 0.9 * reference);
+        }
+        if (menuShown)
+            *menuShown = false;
+    }
     if (live)
     {
         Step("OpenFGMultiplier reached through OptiScaler.pdb", SetMultiplier(multiplier));
