@@ -533,8 +533,38 @@ void Phase(const char* name, int seconds, bool live = true, bool paced = true)
 }
 } // namespace
 
+// Access violations (first chance, up to 3): where, and a minidump beside the log
+LONG CALLBACK Crashed(EXCEPTION_POINTERS* info)
+{
+    static std::atomic<int> dumps { 0 };
+    if (info->ExceptionRecord->ExceptionCode != EXCEPTION_ACCESS_VIOLATION || dumps >= 3)
+        return EXCEPTION_CONTINUE_SEARCH;
+    const int n = ++dumps;
+    HMODULE module = nullptr;
+    wchar_t name[MAX_PATH] = L"?";
+    const auto address = info->ExceptionRecord->ExceptionAddress;
+    if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                           (LPCWSTR) address, &module))
+        GetModuleFileNameW(module, name, MAX_PATH);
+    Print("access violation %d at %ls+0x%llx (thread %lu)", n, name,
+          (unsigned long long) ((BYTE*) address - (BYTE*) module), GetCurrentThreadId());
+    wchar_t file[64];
+    swprintf_s(file, L"smoke-crash-%d.dmp", n);
+    const HANDLE out = CreateFileW(file, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
+    if (out != INVALID_HANDLE_VALUE)
+    {
+        MINIDUMP_EXCEPTION_INFORMATION exception { GetCurrentThreadId(), info, FALSE };
+        MiniDumpWriteDump(GetCurrentProcess(), GetCurrentProcessId(), out,
+                          MINIDUMP_TYPE(MiniDumpWithThreadInfo | MiniDumpWithIndirectlyReferencedMemory), &exception,
+                          nullptr, nullptr);
+        CloseHandle(out);
+    }
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
 int wmain(int argc, wchar_t** argv)
 {
+    AddVectoredExceptionHandler(1, Crashed);
     for (int i = 1; i < argc; ++i)
     {
         immediate |= wcscmp(argv[i], L"immediate") == 0;
