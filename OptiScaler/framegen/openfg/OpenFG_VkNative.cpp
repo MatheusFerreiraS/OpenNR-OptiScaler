@@ -260,7 +260,8 @@ void VkNativeDevice(VkPhysicalDevice physicalDevice, VkDevice device, VkQueue ga
     s_physical = physicalDevice;
     s_device = device;
     s_queue = gameQueue;
-    LOG_INFO("OpenFG Vulkan native: guides on the game's queue (family {})", gameFamily);
+    LOG_INFO("OpenFG Vulkan native: guides on the game's queue (family {}), command buffer {:p}", gameFamily,
+             (void*) s_cmd);
 }
 
 void VkNativeRelease(bool device)
