@@ -112,7 +112,10 @@ bool OnPresenterThread()
 
         // FFX makes a new one each time FG is switched on: it starts with a generated present
         if (known == 1)
+        {
             s_presents = 0;
+            LOG_INFO("OpenFG Vulkan: FFX presenter thread {}, its presents counted from here", GetCurrentThreadId());
+        }
     }
 
     return known == 1;
