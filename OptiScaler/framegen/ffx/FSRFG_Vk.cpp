@@ -222,7 +222,7 @@ bool FSRFG_Vk::CreateSwapchain(VkDevice device, const VkSwapchainCreateInfoKHR* 
     }
 
     // the final image smoke ("failswap") proves the native route's fall back with it
-    if (std::getenv("OPENFG_TEST_SWAPCHAIN_FAIL") != nullptr)
+    if (GetEnvironmentVariableA("OPENFG_TEST_SWAPCHAIN_FAIL", nullptr, 0) != 0)
         return Refuse("FG swapchain failure forced by OPENFG_TEST_SWAPCHAIN_FAIL");
 
     // FFX handles a single swapchain, taking another window's would destroy the one the game still renders to

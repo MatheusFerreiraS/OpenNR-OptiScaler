@@ -25,6 +25,9 @@
 // "native" ([FrameGen] OpenFGVulkanNative): no child window; OpenFG generates on the FSR FG swapchain that took the
 // game's, the pacing lines of OpenFG_VkMulti are checked (x<N>: the INI's multiplier) and "live" changes the multiplier
 // through OptiScaler.pdb (6X, 2X, 3X, 4X, 5X, back). "validate": the Khronos validation layer, its errors fail the run.
+// "allqueues": the device asks for every queue of every family, as Detroit: Become Human; a second thread submits on all
+// of the graphics family's but the first. "failswap": FSR FG's swapchain is refused (OPENFG_TEST_SWAPCHAIN_FAIL), the
+// native route must give way to the D3D12 child window (run it without "native", the INI's native key on).
 
 namespace
 {
@@ -33,7 +36,8 @@ std::atomic<bool> stopRender { false }, recreate { false }, renderFailed { false
 std::atomic<int> frames { 0 };
 // "immediate": the game presents without vsync, as Detroit: Become Human was set up
 bool immediate = false;
-bool native = false, live = false, validate = false;
+bool native = false, live = false, validate = false, allQueues = false, failSwap = false;
+std::atomic<int> sideSubmits { 0 };
 int multiplier = 2;
 int failures = 0;
 std::atomic<int> validationErrors { 0 }, validationWarnings { 0 };
@@ -130,6 +134,31 @@ struct Renderer
     VkDeviceMemory barMemory = VK_NULL_HANDLE;
     uint32_t acquireSlot = 0;
     int position = 0;
+    std::vector<VkQueue> side; // allqueues: the graphics family's queues after the first
+
+    // allqueues: empty submits with a fence, and waits for idle, on every one of `side` beside the render thread
+    bool Side()
+    {
+        VkFenceCreateInfo fenceInfo { VK_STRUCTURE_TYPE_FENCE_CREATE_INFO };
+        VkFence sideFence = VK_NULL_HANDLE;
+        VK_CHECK(vkCreateFence(device, &fenceInfo, nullptr, &sideFence));
+        bool ok = true;
+        while (ok && !stopRender)
+            for (size_t i = 0; ok && i < side.size(); ++i)
+            {
+                VkSubmitInfo submit { VK_STRUCTURE_TYPE_SUBMIT_INFO };
+                ok = vkQueueSubmit(side[i], 1, &submit, sideFence) == VK_SUCCESS &&
+                     vkWaitForFences(device, 1, &sideFence, VK_TRUE, 5'000'000'000ull) == VK_SUCCESS &&
+                     vkResetFences(device, 1, &sideFence) == VK_SUCCESS &&
+                     (i % 2 == 0 || vkQueueWaitIdle(side[i]) == VK_SUCCESS);
+                ++sideSubmits;
+                Sleep(1);
+            }
+        vkDestroyFence(device, sideFence, nullptr);
+        if (!ok)
+            Print("render: a submit on the other graphics queues failed");
+        return ok;
+    }
 
     bool Init()
     {
@@ -201,19 +230,45 @@ struct Renderer
         }
         if (!physical)
             return false;
-        const float priority = 1.0f;
-        VkDeviceQueueCreateInfo queueInfo { VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO };
-        queueInfo.queueFamilyIndex = family;
-        queueInfo.queueCount = 1;
-        queueInfo.pQueuePriorities = &priority;
+        const std::vector<float> priorities(64, 1.0f);
+        std::vector<VkDeviceQueueCreateInfo> queueInfos;
+        uint32_t familyCount = 0;
+        vkGetPhysicalDeviceQueueFamilyProperties(physical, &familyCount, nullptr);
+        std::vector<VkQueueFamilyProperties> familyProperties(familyCount);
+        vkGetPhysicalDeviceQueueFamilyProperties(physical, &familyCount, familyProperties.data());
+        for (uint32_t i = 0; i < familyCount; ++i)
+        {
+            if (!allQueues && i != family)
+                continue;
+            VkDeviceQueueCreateInfo queueInfo { VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO };
+            queueInfo.queueFamilyIndex = i;
+            queueInfo.queueCount = allQueues ? std::min<uint32_t>(familyProperties[i].queueCount, 64) : 1;
+            queueInfo.pQueuePriorities = priorities.data();
+            queueInfos.push_back(queueInfo);
+            Print("render: family %u, flags %x, asking for %u of %u queues", i, familyProperties[i].queueFlags,
+                  queueInfo.queueCount, familyProperties[i].queueCount);
+        }
         const char* deviceExtensions[] { VK_KHR_SWAPCHAIN_EXTENSION_NAME };
         VkDeviceCreateInfo deviceInfo { VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO };
-        deviceInfo.queueCreateInfoCount = 1;
-        deviceInfo.pQueueCreateInfos = &queueInfo;
+        deviceInfo.queueCreateInfoCount = uint32_t(queueInfos.size());
+        deviceInfo.pQueueCreateInfos = queueInfos.data();
         deviceInfo.enabledExtensionCount = 1;
         deviceInfo.ppEnabledExtensionNames = deviceExtensions;
         VK_CHECK(vkCreateDevice(physical, &deviceInfo, nullptr, &device));
         vkGetDeviceQueue(device, family, 0, &queue);
+        for (const auto& info : queueInfos)
+            for (uint32_t i = 0; i < info.queueCount; ++i)
+            {
+                VkQueue got = VK_NULL_HANDLE;
+                vkGetDeviceQueue(device, info.queueFamilyIndex, i, &got);
+                if (!got)
+                {
+                    Print("render: no queue for family %u, index %u", info.queueFamilyIndex, i);
+                    return false;
+                }
+                if (info.queueFamilyIndex == family && i > 0)
+                    side.push_back(got);
+            }
         uint32_t formats = 0;
         VK_CHECK(vkGetPhysicalDeviceSurfaceFormatsKHR(physical, surface, &formats, nullptr));
         std::vector<VkSurfaceFormatKHR> options(formats);
@@ -614,9 +669,13 @@ int wmain(int argc, wchar_t** argv)
         native |= wcscmp(argv[i], L"native") == 0;
         live |= wcscmp(argv[i], L"live") == 0;
         validate |= wcscmp(argv[i], L"validate") == 0;
+        allQueues |= wcscmp(argv[i], L"allqueues") == 0;
+        failSwap |= wcscmp(argv[i], L"failswap") == 0;
         if (argv[i][0] == L'x' && iswdigit(argv[i][1]))
             multiplier = std::clamp(_wtoi(argv[i] + 1), 2, 6);
     }
+    if (failSwap)
+        SetEnvironmentVariableW(L"OPENFG_TEST_SWAPCHAIN_FAIL", L"1");
     HANDLE ready = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     std::thread gui(Gui, ready);
     WaitForSingleObject(ready, INFINITE);
@@ -628,6 +687,7 @@ int wmain(int argc, wchar_t** argv)
         return 100;
     }
     Renderer renderer;
+    std::thread side;
     std::thread render(
         [&]
         {
@@ -636,6 +696,13 @@ int wmain(int argc, wchar_t** argv)
                 renderFailed = true;
                 return;
             }
+            if (allQueues)
+                side = std::thread(
+                    [&]
+                    {
+                        if (!renderer.Side())
+                            renderFailed = true;
+                    });
             while (!stopRender)
                 if (!renderer.Frame())
                 {
@@ -668,11 +735,24 @@ int wmain(int argc, wchar_t** argv)
 
     stopRender = true;
     render.join();
+    if (side.joinable())
+        side.join();
     renderer.Destroy();
     Step("clean shutdown", !renderFailed);
+    const std::string log = ReadLog();
+    if (allQueues)
+    {
+        Print("allqueues: %d submits on %zu other graphics queues", sideSubmits.load(), renderer.side.size());
+        Step("submits on the game's other graphics queues", sideSubmits > 0 && !renderer.side.empty());
+        Step("FG took queues the game asked for", log.find("took the game's family") != std::string::npos);
+        Step("the game got its own queue for those",
+             log.find("went to FG, the game gets its index") != std::string::npos);
+    }
+    if (failSwap)
+        Step("native route gave way to the D3D12 window",
+             log.find("OpenFG Vulkan native: off on this device") != std::string::npos);
     if (native)
     {
-        const std::string log = ReadLog();
         Step("the game's device made with OpenFG's additions", log.find("OpenFG Vulkan: device") != std::string::npos);
         Step("guides on the game's swapchain",
              log.find("OpenFG Vulkan native: guides on the game's swapchain") != std::string::npos);
