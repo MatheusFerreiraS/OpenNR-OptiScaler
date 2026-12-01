@@ -138,6 +138,8 @@ void FillMochizukiControls(const Config& cfg, MochizukiNrControls& c)
     c.style_grade = cfg.MochizukiStyleGrade.value_or_default() ? 1u : 0u;
     c.history_precision = cfg.MochizukiHistoryPrecision.value_or_default() == 32 ? 32u : 16u;
     c.optimized_layers = std::min(cfg.MochizukiOptimizedLayers.value_or_default(), 3u);
+    c.small_optimized_layers = std::min(cfg.MochizukiSmallOptimizedLayers.value_or_default(), 3u);
+    c.style_grade_accel = cfg.MochizukiStyleGradeAcceleration.value_or_default() ? 1u : 0u;
     c.preprocess_inverse = cfg.MochizukiPreprocessInverse.value_or_default() ? 1u : 0u;
     c.renodx = 1u;
     // RenoDX's NeuralUplift switch: Enable NR already turns the stage off, so it has no key of its own

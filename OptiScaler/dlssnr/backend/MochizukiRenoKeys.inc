@@ -166,8 +166,17 @@ MZR_F(MochizukiRenoMVecScaleY, 1.0f, -2.0f, 2.0f, 10, "Motion vector scale Y", r
 MZR_U(MochizukiRenoPassesMode, 0u, 0, 1, 2, "Passes mode", reno_passes_mode,
       "Legacy: the network once a pass. Fast: the network once a frame, its change strengthened by the fast method"
       "\nbelow (the pass count is then 1).")
-MZR_U(MochizukiRenoFastMethod, 0u, 0, 3, 2, "Fast method", reno_fast_method,
-      "Passes (fast): Extrapolation, Feedback, Hybrid or Edit strength. Feedback and Hybrid need motion vectors.")
+MZR_U(MochizukiRenoFastMethod, 0u, 0, 4, 2, "Fast method", reno_fast_method,
+      "Passes (fast): Extrapolation, Feedback, Hybrid, Edit strength or Interleaved. Feedback, Hybrid and"
+      "\nInterleaved need motion vectors; without them Interleaved runs one plain pass.")
+MZR_U(MochizukiRenoFastInterleavedPasses, 3u, 2, 8, 2, "Interleaved passes", reno_fast_interleaved_passes,
+      "Interleaved: the legacy passes it stands for. Each frame runs one of them in turn, each with its own history,"
+      "\nso the cost stays about one pass.")
+MZR_U(MochizukiRenoFastInterleavedPreset, 1u, 1, 2, 2, "Interleaved preset", reno_fast_interleaved_preset,
+      "1: the method of mochizuki 0.0.8.4 (the default). 2: a later method.")
+MZR_B(MochizukiRenoFastInterleavedDepth, true, 0, 1, 2, "Interleaved depth check", reno_fast_interleaved_depth,
+      "Interleaved checks the game's depth for newly visible areas. Turn off if it draws a grid of light squares"
+      "\n(upscaling with jitter, Ray Reconstruction).")
 MZR_F(MochizukiRenoFastExtrapolationPasses, 3.0f, 1.0f, 8.0f, 2, "Extrapolation passes", reno_fast_passes_0,
       "Extrapolation's strength, as the legacy pass count it stands for.")
 MZR_F(MochizukiRenoFastFeedbackPasses, 3.0f, 1.0f, 8.0f, 2, "Feedback passes", reno_fast_passes_1,

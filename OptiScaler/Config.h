@@ -506,10 +506,15 @@ class Config
     // The 310.8 model instead of 310.9's new one, which runs when dlssnr-amd\dlssnr-small.bin is there; int4 mixed
     // implies it. A change rebuilds the network (LMXXF_NR_FRAME_FLAG_ORIGINAL_MODEL).
     CustomOptional<bool> MochizukiOriginalModel { false };
-    // With ACO on an RX 9000, on the new model: upstream's CC_SMALL_FP8_EXPERIMENTAL, that model made faster (ReLU, fixed
-    // attention on three decoder layers, its changed weights fitted). The picture differs somewhat. A change rebuilds the
-    // network like int4 mixed (LMXXF_NR_FRAME_FLAG_EXPERIMENTAL).
+    // With ACO on an RX 9000, on the new model: upstream's CC_SMALL_FP8_OPTIMIZED (CC_SMALL_FP8_EXPERIMENTAL until
+    // upstream 0.1.0), that model made faster (ReLU, fixed attention on three decoder layers, its changed weights
+    // fitted). The picture differs somewhat. A change rebuilds the network like int4 mixed
+    // (LMXXF_NR_FRAME_FLAG_EXPERIMENTAL).
     CustomOptional<bool> MochizukiExperimental { false };
+    // Its level ([CC_SMALL_FP8_OPTIMIZED] Layers): 0 Quality (the default, as upstream's), 2 Performance (fixed attention
+    // on the pre block, pooled ViT keys at 4K-class frames), 3 Ultra Performance (Performance with the ViT's int4
+    // layers); 1 Balanced runs Quality. The words are read too. A change rebuilds.
+    CustomOptional<uint32_t> MochizukiSmallOptimizedLayers { 0 };
     // Where mochizuki runs in a native D3D12 game with an upscaler, as upstream's Placement: before (the upscaler's
     // input), after (its output, or Ray Reconstruction's) or present (the finished picture on the back buffer). Anything
     // else is before. Taken at the game's start. See Backend::MochizukiPlacementNow.
@@ -556,6 +561,9 @@ class Config
     CustomOptional<bool> MochizukiNoiseEveryFrame { false };
     // Natural and Cinematic graded after the network, as NVIDIA's DLL does (upstream 0.0.7); off gives the earlier picture.
     CustomOptional<bool> MochizukiStyleGrade { true };
+    // The grade in closed form (upstream 0.1.0's [Network] Style Grade Acceleration), off the table form as before; the
+    // same grade but for float rounding. RX 9000 only; elsewhere the table form runs.
+    CustomOptional<bool> MochizukiStyleGradeAcceleration { true };
     // The temporal history's precision: 16 (RGBA16F, as NVIDIA's DLL and upstream 0.0.8.2) or 32 (RGBA32F, as before).
     CustomOptional<uint32_t> MochizukiHistoryPrecision { 16 };
     // Preprocess's change taken back through the curve's bounded inverse (upstream 0.0.8.1); off, as a ratio.
