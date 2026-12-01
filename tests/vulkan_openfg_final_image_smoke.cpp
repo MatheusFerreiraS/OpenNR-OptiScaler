@@ -840,6 +840,8 @@ int wmain(int argc, wchar_t** argv)
         }
         if (menuShown)
             *menuShown = false;
+        Step("the game's rate logged with FG off",
+             ReadLog().find("OpenFG Vulkan native: FG off, the game presents") != std::string::npos);
     }
     if (live)
     {
