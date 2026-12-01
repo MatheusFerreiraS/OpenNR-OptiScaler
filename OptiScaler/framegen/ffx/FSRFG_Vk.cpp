@@ -167,8 +167,8 @@ FSRFG_Vk::FSRFG_Vk() : IFGFeature_Vk(), IFGFeature()
     _extraQueues[AsyncComputeQueue].flags = VK_QUEUE_COMPUTE_BIT;
 
     // Overlays hooked into the driver's present (RTSS) draw on the queue FFX presents from: on a compute-only queue that
-    // crashed the driver. The native route presents from a graphics queue.
-    if (OpenFG::VkNative())
+    // crashed the driver. OpenFG (with an upscaler or native) presents from a graphics queue.
+    if (OpenFG::VkWanted())
         _extraQueues[PresentQueue].flags = VK_QUEUE_GRAPHICS_BIT;
 
     // Copies into the swapchain only on a graphics queue
@@ -296,7 +296,7 @@ bool FSRFG_Vk::CreateSwapchain(VkDevice device, const VkSwapchainCreateInfoKHR* 
         return Refuse("no FFX swapchain provider");
     }
 
-    LOG_INFO("Using {} FG swapchain", UsesDriver() ? "driver" : "SDK");
+    LOG_INFO("Using {} FG swapchain, present queue family {}", UsesDriver() ? "driver" : "SDK", presentQueue.family);
 
     ffxCreateContextDescFrameGenerationSwapChainVersionVKV2 swapchainVersion {};
     swapchainVersion.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_FGSWAPCHAIN_VERSION_VK_V2;
