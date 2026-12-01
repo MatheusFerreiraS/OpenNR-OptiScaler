@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstring>
 #include <fstream>
+#include <mutex>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -22,7 +23,7 @@
 // made again at the same size, minimize and restore, and checks that OpenFG's child window shows. The frame counts
 // per real frame are in OptiScaler.log (the pacer's "presents/s" lines). No input is sent. Exit code: failed steps.
 // "native" ([FrameGen] OpenFGVulkanNative): no child window; OpenFG generates on the FSR FG swapchain that took the
-// game's, the pacing lines of OpenFG_VkMulti are checked (x=<N>: the INI's multiplier) and "live" changes the multiplier
+// game's, the pacing lines of OpenFG_VkMulti are checked (x<N>: the INI's multiplier) and "live" changes the multiplier
 // through OptiScaler.pdb (6X, 2X, 3X, 4X, 5X, back). "validate": the Khronos validation layer, its errors fail the run.
 
 namespace
@@ -156,9 +157,18 @@ struct Renderer
                                       const VkDebugUtilsMessengerCallbackDataEXT* data, void*) -> VkBool32
             {
                 const bool error = severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT;
-                const int n = error ? ++validationErrors : ++validationWarnings;
-                if (n <= 25)
-                    Print("validation %s: %.700s", error ? "ERROR" : "warning", data->pMessage ? data->pMessage : "");
+                (error ? validationErrors : validationWarnings)++;
+                // each kind once (its VUID, or the start of the text)
+                static std::mutex seenMutex;
+                static std::vector<std::string> seen;
+                const std::string text = data->pMessage ? data->pMessage : "";
+                const std::string kind = data->pMessageIdName ? data->pMessageIdName : text.substr(0, 60);
+                std::lock_guard lock(seenMutex);
+                if (std::find(seen.begin(), seen.end(), kind) == seen.end() && seen.size() < 60)
+                {
+                    seen.push_back(kind);
+                    Print("validation %s [%s]: %.900s", error ? "ERROR" : "warning", kind.c_str(), text.c_str());
+                }
                 return VK_FALSE;
             };
             auto create = (PFN_vkCreateDebugUtilsMessengerEXT) vkGetInstanceProcAddr(
@@ -528,8 +538,11 @@ void Phase(const char* name, int seconds, bool live = true, bool paced = true)
         Step(name, !renderFailed && (!live || (frames > before && ChildShown())));
         return;
     }
-    Step(name, !renderFailed && !ChildShown() && (!live || frames > before) &&
-                   (!live || !paced || PacingOk(lines + 1, multiplier)));
+    const bool child = ChildShown(), pacing = !live || !paced || PacingOk(lines + 1, multiplier);
+    if (renderFailed || child || !pacing || (live && frames <= before))
+        Print("  %s: render failed %d, child window %d, pacing ok %d, frames %d", name, (int) renderFailed.load(),
+              (int) child, (int) pacing, frames - before);
+    Step(name, !renderFailed && !child && (!live || frames > before) && pacing);
 }
 } // namespace
 
@@ -548,6 +561,36 @@ LONG CALLBACK Crashed(EXCEPTION_POINTERS* info)
         GetModuleFileNameW(module, name, MAX_PATH);
     Print("access violation %d at %ls+0x%llx (thread %lu)", n, name,
           (unsigned long long) ((BYTE*) address - (BYTE*) module), GetCurrentThreadId());
+    // the stack, symbols from the PDBs beside the modules
+    static bool symbols = SymInitializeW(GetCurrentProcess(), nullptr, TRUE);
+    CONTEXT context = *info->ContextRecord;
+    STACKFRAME64 frame {};
+    frame.AddrPC = { context.Rip, 0, AddrModeFlat };
+    frame.AddrFrame = { context.Rbp, 0, AddrModeFlat };
+    frame.AddrStack = { context.Rsp, 0, AddrModeFlat };
+    for (int i = 0; i < 40 && symbols &&
+                    StackWalk64(IMAGE_FILE_MACHINE_AMD64, GetCurrentProcess(), GetCurrentThread(), &frame, &context, nullptr,
+                                SymFunctionTableAccess64, SymGetModuleBase64, nullptr) && frame.AddrPC.Offset;
+         ++i)
+    {
+        char storage[sizeof(SYMBOL_INFO) + 256] {};
+        auto symbol = (SYMBOL_INFO*) storage;
+        symbol->SizeOfStruct = sizeof(SYMBOL_INFO);
+        symbol->MaxNameLen = 255;
+        DWORD64 displacement = 0;
+        HMODULE at = nullptr;
+        wchar_t where[MAX_PATH] = L"?";
+        if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                               (LPCWSTR) frame.AddrPC.Offset, &at))
+            GetModuleFileNameW(at, where, MAX_PATH);
+        IMAGEHLP_LINE64 line { sizeof(line) };
+        DWORD column = 0;
+        const bool named = SymFromAddr(GetCurrentProcess(), frame.AddrPC.Offset, &displacement, symbol);
+        const bool lined = SymGetLineFromAddr64(GetCurrentProcess(), frame.AddrPC.Offset, &column, &line);
+        Print("  #%d %ls+0x%llx %s %s:%lu", i, wcsrchr(where, L'\\') ? wcsrchr(where, L'\\') + 1 : where,
+              (unsigned long long) (frame.AddrPC.Offset - (DWORD64) at), named ? symbol->Name : "",
+              lined ? line.FileName : "", lined ? line.LineNumber : 0);
+    }
     wchar_t file[64];
     swprintf_s(file, L"smoke-crash-%d.dmp", n);
     const HANDLE out = CreateFileW(file, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
@@ -571,8 +614,8 @@ int wmain(int argc, wchar_t** argv)
         native |= wcscmp(argv[i], L"native") == 0;
         live |= wcscmp(argv[i], L"live") == 0;
         validate |= wcscmp(argv[i], L"validate") == 0;
-        if (wcsncmp(argv[i], L"x=", 2) == 0)
-            multiplier = std::clamp(_wtoi(argv[i] + 2), 2, 6);
+        if (argv[i][0] == L'x' && iswdigit(argv[i][1]))
+            multiplier = std::clamp(_wtoi(argv[i] + 1), 2, 6);
     }
     HANDLE ready = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     std::thread gui(Gui, ready);

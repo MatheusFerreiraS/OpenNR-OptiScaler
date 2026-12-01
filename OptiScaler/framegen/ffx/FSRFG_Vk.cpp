@@ -166,6 +166,11 @@ FSRFG_Vk::FSRFG_Vk() : IFGFeature_Vk(), IFGFeature()
     _extraQueues[PresentQueue].present = true;
     _extraQueues[AsyncComputeQueue].flags = VK_QUEUE_COMPUTE_BIT;
 
+    // Overlays hooked into the driver's present (RTSS) draw on the queue FFX presents from: on a compute-only queue that
+    // crashed the driver. The native route presents from a graphics queue.
+    if (OpenFG::VkNative())
+        _extraQueues[PresentQueue].flags = VK_QUEUE_GRAPHICS_BIT;
+
     // Copies into the swapchain only on a graphics queue
     if (OpenFG::VkMultiWanted())
     {
