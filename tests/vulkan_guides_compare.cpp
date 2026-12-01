@@ -25,7 +25,7 @@
 // it. Scenes: a pan, the pan stopped, a block moving alone over a still background, a flash (Optical Flow's scene
 // change), a cut to another picture, a slow diagonal pan. Per frame: valid and scene cut flags must match, and the
 // motion of the two must agree within tolerance.
-//   vulkan_guides_compare.exe <PresentExperimental.h> [bgra] [validate] [dump folder]
+//   vulkan_guides_compare.exe <PresentExperimental.h> [bgra] [validate] [time] [dump folder]
 // Exit code: failed checks.
 
 #define ffxGetCommandListDX12 OptiFfxGetCommandListDX12
@@ -143,7 +143,9 @@ struct Result
 {
     bool valid = false, sceneCut = false;
     std::vector<float> motion; // x, y per pixel
+    double ms = 0;             // GPU time of the guides (with "time")
 };
+bool timing = false;
 
 // ---- D3D12: RecordFlow as PresentExperimental.h has it --------------------------------------------------------
 
@@ -191,7 +193,8 @@ struct Dx12
     ComPtr<ID3D12GraphicsCommandList> cmd;
     ComPtr<ID3D12Fence> fence;
     UINT64 serial = 0;
-    ComPtr<ID3D12Resource> back, upload, input, motion, depth, motionReadback;
+    ComPtr<ID3D12Resource> back, upload, input, motion, depth, motionReadback, times;
+    ComPtr<ID3D12QueryHeap> queries;
     ComPtr<ID3D12DescriptorHeap> heap, clearCpu;
     ComPtr<ID3D12RootSignature> root;
     ComPtr<ID3D12PipelineState> pipeline;
@@ -257,6 +260,9 @@ struct Dx12
               "list");
         Check(cmd->Close(), "close");
         Check(device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence)), "fence");
+        D3D12_QUERY_HEAP_DESC qh { D3D12_QUERY_HEAP_TYPE_TIMESTAMP, 2 };
+        Check(device->CreateQueryHeap(&qh, IID_PPV_ARGS(&queries)), "queries");
+        times = Buffer(D3D12_HEAP_TYPE_READBACK, 16, D3D12_RESOURCE_STATE_COPY_DEST);
         // Context constructor
         D3D12_DESCRIPTOR_HEAP_DESC hd {};
         hd.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
@@ -504,6 +510,7 @@ struct Dx12
         cmd->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
         Transition(cmd.Get(), back.Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COMMON);
         // Frame, as far as the guides go (no real depth, NR off)
+        cmd->EndQuery(queries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 0);
         Transition(cmd.Get(), back.Get(), D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_SOURCE);
         Transition(cmd.Get(), input.Get(), D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST);
         cmd->CopyResource(input.Get(), back.Get());
@@ -534,6 +541,8 @@ struct Dx12
         out.valid = RecordFlow();
         out.sceneCut = ReadSceneCut();
         QueueSceneCut();
+        cmd->EndQuery(queries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 1);
+        cmd->ResolveQueryData(queries.Get(), D3D12_QUERY_TYPE_TIMESTAMP, 0, 2, times.Get(), 0);
         Transition(cmd.Get(), input.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COMMON);
         Transition(cmd.Get(), depth.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COMMON);
         Transition(cmd.Get(), motion.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_SOURCE);
@@ -555,6 +564,11 @@ struct Dx12
         WaitForSingleObject(done, 10000);
         CloseHandle(done);
         Check(device->GetDeviceRemovedReason(), "device removed");
+        UINT64* stamps = nullptr, frequency = 1;
+        Check(times->Map(0, nullptr, (void**) &stamps), "map times");
+        queue->GetTimestampFrequency(&frequency);
+        out.ms = double(stamps[1] - stamps[0]) * 1000.0 / double(frequency);
+        times->Unmap(0, nullptr);
         Check(motionReadback->Map(0, nullptr, (void**) &mapped), "map motion");
         out.motion.resize(size_t(W) * H * 2);
         for (UINT y = 0; y < H; y++)
@@ -596,6 +610,8 @@ struct Vk
     VkCommandPool pool = VK_NULL_HANDLE;
     VkCommandBuffer cmd = VK_NULL_HANDLE;
     VkFence fence = VK_NULL_HANDLE;
+    VkQueryPool queries = VK_NULL_HANDLE;
+    float period = 1;
     VkImage color = VK_NULL_HANDLE;
     VkDeviceMemory colorMemory = VK_NULL_HANDLE;
     VkImageView colorView = VK_NULL_HANDLE;
@@ -706,6 +722,13 @@ struct Vk
         Check(vkAllocateCommandBuffers(device, &a, &cmd), "command buffer");
         VkFenceCreateInfo f { VK_STRUCTURE_TYPE_FENCE_CREATE_INFO };
         Check(vkCreateFence(device, &f, nullptr, &fence), "fence");
+        VkQueryPoolCreateInfo qp { VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO };
+        qp.queryType = VK_QUERY_TYPE_TIMESTAMP;
+        qp.queryCount = 2;
+        Check(vkCreateQueryPool(device, &qp, nullptr, &queries), "queries");
+        VkPhysicalDeviceProperties pp {};
+        vkGetPhysicalDeviceProperties(physical, &pp);
+        period = pp.limits.timestampPeriod;
 
         VkImageCreateInfo image { VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO };
         image.imageType = VK_IMAGE_TYPE_2D;
@@ -762,7 +785,10 @@ struct Vk
         vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr,
                              0, nullptr, 1, &b);
         Result out;
+        vkCmdResetQueryPool(cmd, queries, 0, 2);
+        vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, queries, 0);
         out.valid = guides.Record(cmd, colorView, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, queries, 1);
         out.sceneCut = guides.SceneCut();
         VkMemoryBarrier m { VK_STRUCTURE_TYPE_MEMORY_BARRIER };
         m.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
@@ -782,6 +808,10 @@ struct Vk
         Check(vkQueueSubmit(queue, 1, &submit, fence), "submit");
         Check(vkWaitForFences(device, 1, &fence, VK_TRUE, 10'000'000'000ull), "wait");
         Check(vkResetFences(device, 1, &fence), "reset fence");
+        uint64_t stamps[2] {};
+        if (vkGetQueryPoolResults(device, queries, 0, 2, sizeof(stamps), stamps, 8, VK_QUERY_RESULT_64_BIT) ==
+            VK_SUCCESS)
+            out.ms = double(stamps[1] - stamps[0]) * period / 1e6;
         out.motion.resize(size_t(W) * H * 2);
         auto data = (const uint16_t*) readbackMapped;
         for (size_t i = 0; i < out.motion.size(); i++)
@@ -803,6 +833,7 @@ struct Vk
         vkDestroyBuffer(device, readback, nullptr);
         vkFreeMemory(device, readbackMemory, nullptr);
         vkDestroyFence(device, fence, nullptr);
+        vkDestroyQueryPool(device, queries, nullptr);
         vkDestroyCommandPool(device, pool, nullptr);
         vkDestroyDevice(device, nullptr);
         if (messenger)
@@ -824,7 +855,7 @@ int main(int argc, char** argv)
 {
     if (argc < 2)
     {
-        std::printf("usage: vulkan_guides_compare <PresentExperimental.h> [bgra] [validate] [dump folder]\n");
+        std::printf("usage: vulkan_guides_compare <PresentExperimental.h> [bgra] [validate] [time] [dump folder]\n");
         return 2;
     }
     bool bgra = false, validate = false;
@@ -832,6 +863,8 @@ int main(int argc, char** argv)
     for (int i = 2; i < argc; i++)
         if (!std::strcmp(argv[i], "bgra"))
             bgra = true;
+        else if (!std::strcmp(argv[i], "time"))
+            timing = true;
         else if (!std::strcmp(argv[i], "validate"))
             validate = true;
         else
@@ -854,6 +887,7 @@ int main(int argc, char** argv)
         vk.Init(validate, bgra, reinterpret_cast<const uint8_t*>(&ad.AdapterLuid));
 
         double worstMean = 0, worstP999 = 0;
+        std::vector<double> msD3d12, msVulkan;
         int flagMismatch = 0, validFrames = 0, cuts = 0;
         for (uint32_t f = 0; f < FRAMES; f++)
         {
@@ -883,6 +917,8 @@ int main(int argc, char** argv)
                         meanY / err.size(), mean, p999, mx, 100 * exact / err.size());
             if (a.valid)
             {
+                msD3d12.push_back(a.ms);
+                msVulkan.push_back(b.ms);
                 validFrames++;
                 worstMean = std::max(worstMean, mean);
                 worstP999 = std::max(worstP999, p999);
@@ -896,6 +932,13 @@ int main(int argc, char** argv)
             }
         }
         vk.Destroy();
+        if (timing)
+        {
+            std::sort(msD3d12.begin(), msD3d12.end());
+            std::sort(msVulkan.begin(), msVulkan.end());
+            std::printf("GPU time of the guides at %ux%u, median of the valid frames: D3D12 %.3f ms, Vulkan %.3f ms\n",
+                        W, H, msD3d12[msD3d12.size() / 2], msVulkan[msVulkan.size() / 2]);
+        }
         std::printf("valid frames %d, scene cuts on D3D12 %d, worst |diff| mean %.5f px, worst p99.9 %.4f px\n",
                     validFrames, cuts, worstMean, worstP999);
         Step("valid and scene cut flags the same on every frame", flagMismatch == 0);
