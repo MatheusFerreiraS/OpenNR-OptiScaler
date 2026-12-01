@@ -1147,6 +1147,9 @@ class Config
     CustomOptional<std::string> OpenNrRrMode { "new" };
     // experimental: part of the New/Fast network in FP8, flipped live from the menu; Legacy ignores it
     CustomOptional<bool> OpenNrRrFp8 { false };
+    // llpc (the default kernels) or aco (the ACO set with its offline records, when there); read when the runtime is
+    // created
+    CustomOptional<std::string> OpenNrRrCompiler { "llpc" };
     // what runs the network: auto (D3D12 in the game's own command list when the runtime's check passes, otherwise
     // Vulkan), d3d12 or vulkan; read when the runtime is created
     CustomOptional<std::string> OpenNrRrBackend { "auto" };
