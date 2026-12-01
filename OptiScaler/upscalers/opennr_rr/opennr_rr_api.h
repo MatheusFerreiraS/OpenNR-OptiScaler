@@ -135,10 +135,15 @@ typedef struct OnrRrCreateInfo {
     // Optional tail (size may be ONR_RR_CREATE_INFO_SIZE_V2 without it): the game's Vulkan device (ABI 5). With it
     // d3d12_device and backend are not read and the frames go through RecordVk.
     const struct OnrRrVkDevice* vk_device;
+    // Optional tail (size may be ONR_RR_CREATE_INFO_SIZE_V3 without it). 0: the default kernels through the driver's
+    // compiler (LLPC). 1: on RX 9000, the ACO set (data_dir\shaders-aco with its offline records in data_dir\aco) when both
+    // are there, else the default. Runtimes before 0.1.8 ignore it.
+    uint32_t compiler;
 } OnrRrCreateInfo;
 
 #define ONR_RR_CREATE_INFO_SIZE_V1 ((uint32_t)offsetof(OnrRrCreateInfo, backend))
 #define ONR_RR_CREATE_INFO_SIZE_V2 ((uint32_t)offsetof(OnrRrCreateInfo, vk_device))
+#define ONR_RR_CREATE_INFO_SIZE_V3 ((uint32_t)offsetof(OnrRrCreateInfo, compiler))
 
 // The game's Vulkan device (ABI 5). Its instance must be Vulkan 1.3 or later and the device created with the create
 // info PrepareVkDevice gave; queue_family / queue_index: the queue FinishVkDevice named, which the host never uses.
@@ -232,9 +237,13 @@ typedef struct OnrRrInfo {
     // Optional tail (size may be ONR_RR_INFO_SIZE_V1; older runtimes leave it as it was)
     uint32_t backend;              // OnrRrBackend running now
     char backend_message[124];     // UTF-8: why D3D12 is not used (empty when it is, or when it was not asked for)
+    // Optional tail (size may be ONR_RR_INFO_SIZE_V2; older runtimes leave it as it was)
+    uint32_t compiler;             // the kernels in use: 0 the default set (LLPC), 1 the ACO set
+    char compiler_message[124];    // UTF-8: why the ACO set was asked for and is not used (empty otherwise)
 } OnrRrInfo;
 
 #define ONR_RR_INFO_SIZE_V1 ((uint32_t)offsetof(OnrRrInfo, backend))
+#define ONR_RR_INFO_SIZE_V2 ((uint32_t)offsetof(OnrRrInfo, compiler))
 
 typedef struct OnrRrApi {
     uint32_t abi_version;

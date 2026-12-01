@@ -658,6 +658,40 @@ int Fp8State()
     return s_getFp8(s_infoContext);
 }
 
+const std::string& AcoMissing()
+{
+    static const std::string why = []
+    {
+        std::error_code ec;
+        const auto dir = Util::DllPath().parent_path() / L"opennr-rr";
+        if (!std::filesystem::exists(dir / L"shaders-aco" / L"clear_range.spv", ec))
+            return std::string("no ACO kernels (opennr-rr\\shaders-aco)");
+        for (const wchar_t* gfx : { L"gfx1201", L"gfx1200" })
+        {
+            if (std::filesystem::exists(dir / L"aco" / gfx / L"openrr-d3d12-v1" / L"manifest.msgpack", ec))
+                return std::string();
+        }
+        return std::string("no ACO records (opennr-rr\\aco\\gfx1201 or gfx1200)");
+    }();
+    return why;
+}
+
+uint32_t CompilerChoice()
+{
+    return _stricmp(Config::Instance()->OpenNrRrCompiler.value_or_default().c_str(), "aco") == 0 && AcoMissing().empty()
+               ? 1
+               : 0;
+}
+
+void SetCompiler(uint32_t compiler, unsigned int handleId)
+{
+    Config::Instance()->OpenNrRrCompiler = compiler == 1 ? "aco" : "llpc";
+    LOG_INFO("OpenRR: compiler {} asked for, recreating the feature", compiler == 1 ? "aco" : "llpc");
+    auto& state = State::Instance();
+    state.newBackend = Upscaler::OpenNrRr;
+    state.changeBackend[handleId] = true;
+}
+
 std::string DenoisedNrStatus()
 {
     std::string why;
@@ -805,6 +839,7 @@ bool OpenNrRrFeatureDx12::InitInternal(ID3D12GraphicsCommandList* InCommandList,
     info.backend = _stricmp(backend.c_str(), "vulkan") == 0  ? ONR_RR_BACKEND_CHOICE_VULKAN
                    : _stricmp(backend.c_str(), "d3d12") == 0 ? ONR_RR_BACKEND_CHOICE_D3D12
                                                              : ONR_RR_BACKEND_CHOICE_AUTO;
+    info.compiler = OpenNrRr::CompilerChoice();
 
     int32_t rc;
     {

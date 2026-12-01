@@ -3593,6 +3593,25 @@ void MenuCommon::RenderOpenRrModeCombo(RenderMenuContext& ctx)
         ImGui::SameLine();
         ImGui::TextDisabled(fp8State == 2 ? "building..." : fp8State == 3 ? "not available" : "only New/Fast");
     }
+
+    // the kernel set is picked when the runtime is created: a change recreates this feature, as OpenSR's preset does
+    const std::string& acoMissing = OpenNrRr::AcoMissing();
+    if (!acoMissing.empty())
+        ImGui::BeginDisabled();
+    const char* compilers[] = { "LLPC", "ACO" };
+    int compiler = int(OpenNrRr::CompilerChoice());
+    if (ImGui::Combo("Compiler", &compiler, compilers, 2) && uint32_t(compiler) != OpenNrRr::CompilerChoice())
+        OpenNrRr::SetCompiler(uint32_t(compiler), ctx.currentFeature->Handle()->Id);
+    if (!acoMissing.empty())
+        ImGui::EndDisabled();
+    ShowTooltip(!acoMissing.empty() ? ("ACO not available: " + acoMissing + ".").c_str()
+                                    : "LLPC: the default kernels, compiled by the driver (as OpenRR 0.1.7).\n"
+                                      "ACO: TheAutomatic's kernel set with its offline ACO records. On a synthetic\n"
+                                      "test its New mode is closer to an RTX 50 card's output, and the default one\n"
+                                      "to an RTX 30's; New also costs about 5% less GPU time, Legacy about 7% more.\n"
+                                      "Switching recreates OpenRR: a short hitch, the kernels are built again (a few\n"
+                                      "seconds the first time) and the image starts over without history.\n"
+                                      "RX 9000 only; saved with the INI.");
 }
 
 // The preset is the network: picking another one rebuilds OpenSR (the feature is recreated as on a resolution
@@ -3934,6 +3953,9 @@ void MenuCommon::RenderActiveUpscalerSettings(RenderMenuContext& ctx)
                                                                                           : "Vulkan"));
                 if (info.backend == ONR_RR_BACKEND_VULKAN && info.backend_message[0] != 0)
                     ImGui::TextWrapped("D3D12 not used: %s", info.backend_message);
+                ImGui::Text("Kernels: %s", info.compiler == 1 ? "ACO" : "LLPC");
+                if (info.compiler_message[0] != 0)
+                    ImGui::TextWrapped("ACO not used: %s", info.compiler_message);
 
                 if (info.message[0] != 0)
                     ImGui::TextWrapped("%s", info.message);

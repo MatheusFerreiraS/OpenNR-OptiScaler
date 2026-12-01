@@ -42,6 +42,12 @@ int FastModeState();
 // The running context's FP8: -1 not offered by this runtime, 0 off, 1 on, 2 building, 3 not available,
 // 4 asked but the mode does not use it (Legacy).
 int Fp8State();
+// Why the ACO kernel set cannot be picked (its kernels or records are not in the opennr-rr folder); empty when it can.
+const std::string& AcoMissing();
+// [OpenNR-RR] Compiler as OnrRrCreateInfo.compiler: 1 for aco when its files are there, else 0 (llpc).
+uint32_t CompilerChoice();
+// The menu's Compiler choice: kept in the config and the feature recreated with it (as OpenSR's preset).
+void SetCompiler(uint32_t compiler, unsigned int handleId);
 // The DLSS-D texture and scalar keys the inputs inventory in the log reads.
 std::vector<const char*> NgxTextureKeys();
 std::vector<const char*> NgxScalarKeys();
