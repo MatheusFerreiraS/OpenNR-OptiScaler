@@ -739,11 +739,23 @@ bool GenerateForPacer(ID3D12GraphicsCommandList* list, uint32_t slot, ID3D12Reso
 bool VkUsed();
 OfgContext* VkContext();
 std::string VkStatus();
+std::string VkNativeOffReason();
+
+std::string StatusD3D12();
 
 std::string Status()
 {
     if (VkUsed())
         return VkStatus();
+
+    if (const auto reason = VkNativeOffReason(); !reason.empty())
+        return "Vulkan native off (" + reason + "), D3D12 window: " + StatusD3D12();
+
+    return StatusD3D12();
+}
+
+std::string StatusD3D12()
+{
 
     if (State::Instance().swapchainApi == API::Vulkan && !Config::Instance()->OpenFGVulkan.value_or_default() &&
         !Config::Instance()->OpenFGVulkanFinalImage.value_or_default() &&
@@ -838,6 +850,7 @@ VkSide s_vk;                                    // under s_mutex
 std::atomic<uint64_t> s_vkBuildId { 0 };
 std::atomic<VkDevice> s_vkDevice { VK_NULL_HANDLE }; // made with the runtime's additions
 std::atomic<bool> s_vkUsed { false };           // the menu / timing lines speak of the Vulkan side
+std::string s_nativeOff;                        // under s_mutex: why the native route gave way to the D3D12 window
 
 // Caller holds s_mutex
 void StartBuildVk(VkPhysicalDevice physicalDevice, VkDevice device, PFN_vkGetDeviceProcAddr getDeviceProcAddr,
@@ -958,6 +971,28 @@ void FailVk(const char* what)
 } // namespace
 
 bool VkUsed() { return s_vkUsed.load(); }
+
+std::string VkNativeOffReason()
+{
+    std::lock_guard<std::mutex> lock(s_mutex);
+    return s_nativeOff;
+}
+
+void VkNativeFallback(const std::string& reason)
+{
+    if (!Config::Instance()->OpenFGVulkanNative.value_or_default())
+        return;
+
+    // the INI keeps the key; this run goes on as with it off: OpenFGVulkanFinalImage's D3D12 window takes OpenFG
+    Config::Instance()->OpenFGVulkanNative.set_volatile_value(false);
+    s_vkUsed = false;
+    {
+        std::lock_guard<std::mutex> lock(s_mutex);
+        s_nativeOff = reason;
+    }
+    LOG_WARN("OpenFG Vulkan native: off on this device ({}), the D3D12 window (OpenFGVulkanFinalImage) takes OpenFG",
+             reason);
+}
 
 // Caller holds s_mutex
 OfgContext* VkContext() { return s_vk.ctx; }

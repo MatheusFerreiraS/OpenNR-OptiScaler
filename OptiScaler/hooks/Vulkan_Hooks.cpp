@@ -1198,8 +1198,21 @@ static VkResult hkvkCreateSwapchainKHR(VkDevice device, const VkSwapchainCreateI
         if (auto fg = State::Instance().currentVkFG;
             fg != nullptr && pCreateInfo != nullptr && !dxgiBacked && !State::Instance().vulkanSkipHooks)
         {
+            const bool fgOld = fg->OwnsSwapchain(pCreateInfo->oldSwapchain);
             ScopedFGCall fgCall {};
             fgSwapchain = fg->CreateSwapchain(device, pCreateInfo, pAllocator, pSwapchain);
+
+            // Refused after FFX let its swapchain go: its handle means nothing to the driver
+            if (!fgSwapchain && fgOld)
+            {
+                if (pCreateInfo != &localCreateInfo)
+                {
+                    localCreateInfo = *pCreateInfo;
+                    pCreateInfo = &localCreateInfo;
+                }
+
+                localCreateInfo.oldSwapchain = VK_NULL_HANDLE;
+            }
         }
 
         if (!fgSwapchain)

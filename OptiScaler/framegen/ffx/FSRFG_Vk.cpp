@@ -205,18 +205,25 @@ bool FSRFG_Vk::CreateSwapchain(VkDevice device, const VkSwapchainCreateInfoKHR* 
     auto& acquireQueue = _extraQueues[ImageAcquireQueue];
     auto& asyncQueue = _extraQueues[AsyncComputeQueue];
 
+    if (_nativeOff)
+        return false;
+
     if (device != _device || _gameQueue == VK_NULL_HANDLE || presentQueue.queue == VK_NULL_HANDLE ||
         acquireQueue.queue == VK_NULL_HANDLE)
     {
         LOG_WARN("Queues for the FG swapchain are missing");
-        return false;
+        return Refuse("the queues for the FG swapchain are missing");
     }
 
     if (pCreateInfo->oldSwapchain != VK_NULL_HANDLE && !OwnsSwapchain(pCreateInfo->oldSwapchain))
     {
         LOG_WARN("Old swapchain isn't an FG one");
-        return false;
+        return Refuse("the game's old swapchain isn't an FG one");
     }
+
+    // the final image smoke ("failswap") proves the native route's fall back with it
+    if (std::getenv("OPENFG_TEST_SWAPCHAIN_FAIL") != nullptr)
+        return Refuse("FG swapchain failure forced by OPENFG_TEST_SWAPCHAIN_FAIL");
 
     // FFX handles a single swapchain, taking another window's would destroy the one the game still renders to
     if (_swapchain != VK_NULL_HANDLE && pCreateInfo->surface != _surface)
@@ -286,7 +293,7 @@ bool FSRFG_Vk::CreateSwapchain(VkDevice device, const VkSwapchainCreateInfoKHR* 
     if (_ffxSwapchain->CreateContext == nullptr)
     {
         LOG_WARN("No FFX swapchain provider");
-        return false;
+        return Refuse("no FFX swapchain provider");
     }
 
     LOG_INFO("Using {} FG swapchain", UsesDriver() ? "driver" : "SDK");
@@ -321,7 +328,7 @@ bool FSRFG_Vk::CreateSwapchain(VkDevice device, const VkSwapchainCreateInfoKHR* 
     {
         _swapChainContext = nullptr;
         _swapchain = VK_NULL_HANDLE;
-        return false;
+        return Refuse("FFX's swapchain context was not made");
     }
 
     _functions = {};
@@ -340,6 +347,18 @@ bool FSRFG_Vk::CreateSwapchain(VkDevice device, const VkSwapchainCreateInfoKHR* 
                                  pCreateInfo->imageSharingMode == VK_SHARING_MODE_CONCURRENT);
 
     return true;
+}
+
+// The native route ([FrameGen] OpenFGVulkanNative) never leaves OpenFG waiting for a swapchain it can't get
+bool FSRFG_Vk::Refuse(const char* reason)
+{
+    if (OpenFG::VkNative())
+    {
+        _nativeOff = true;
+        OpenFG::VkNativeFallback(reason);
+    }
+
+    return false;
 }
 
 bool FSRFG_Vk::DestroySwapchain(VkDevice device, VkSwapchainKHR swapchain, const VkAllocationCallbacks* pAllocator)

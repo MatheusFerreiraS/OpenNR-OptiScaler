@@ -54,6 +54,10 @@ class FSRFG_Vk : public virtual IFGFeature_Vk
 
     uint64_t _lastDispatchedFrameId = 0;
 
+    // [FrameGen] OpenFGVulkanNative gave way to the D3D12 window: the game keeps its own swapchains
+    bool _nativeOff = false;
+    bool Refuse(const char* reason);
+
     // OpenFG ([FrameGen] OpenFGVulkan): HDR10 is told by the swapchain's color space
     VkColorSpaceKHR _swapchainColorSpace = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
 
