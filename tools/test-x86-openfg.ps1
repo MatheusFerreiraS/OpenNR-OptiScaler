@@ -1,9 +1,9 @@
 # OpenFG in 32-bit games: final-image NR on the 64-bit host (tools\dx9-x86) with FGOutput=openfg and
 # OpenFGFinalImage=true, at each multiplier, through the D3D9 (plain and Ex), D3D11 and OpenGL proxies. OptiScaler64\
-# gets what an installed folder holds (OptiScaler\, the NR runtime, OpenFgRuntime.dll and openfg\) and nvngx_dlssg.dll,
-# which is deleted again at the end. Each run must pass its smoke program, show OpenFG generating M-1 frames per real
-# one in OptiScaler.log (the pacer's reports from 3X on), no device removal, and no host left after the program (the
-# host goes with the game's job).
+# gets what an installed folder holds (OptiScaler\, the NR runtime, OpenFgRuntime.dll and openfg\) and, in OptiScaler\
+# as the installer lays it out, nvngx_dlssg.dll, which is deleted again after each run. Each run must pass its smoke
+# program, show OpenFG generating M-1 frames per real one in OptiScaler.log (the pacer's five-second reports), no device
+# removal, and no host left after the program (the host goes with the game's job).
 # Needs an AMD GPU and a visible desktop; no GPU lock (nothing here is timed). The installed folder needs mochizuki's
 # dlssnr-amd\ with its model files (the installer's), or the danielblnc runtime with -Backend daniel.
 #   powershell -ExecutionPolicy Bypass -File tools\test-x86-openfg.ps1 -Installed <folder> -Dlssg <nvngx_dlssg.dll>
@@ -47,7 +47,8 @@ function Stage([string]$stage, [int]$m) {
         $from = Join-Path $Installed $dir
         if (Test-Path $from) { Copy-Item $from $h -Recurse -Force }
     }
-    Copy-Item $Dlssg (Join-Path $h 'nvngx_dlssg.dll') -Force
+    # Where the installer puts it for a 32-bit game.
+    Copy-Item $Dlssg (Join-Path $h 'OptiScaler\nvngx_dlssg.dll') -Force
     Set-Content -Path (Join-Path $h 'OptiScaler.ini') -Encoding ascii -Value @(
         '[Log]', 'LogToFile=true', 'LogLevel=2', '[Menu]', 'ShortcutKey=auto', 'DisableSplash=true',
         '[Hotfix]', 'CheckForUpdate=false',
@@ -125,7 +126,7 @@ foreach ($name in $cases.Keys) {
         Write-Host "== $name ${m}X: $($results["$name ${m}X"])"
         Write-Host ("   host gone {0:N1} s after the program; $last" -f $gone)
         if ($rates) { Write-Host "   pacer presents/real per s: $rates" }
-        Remove-Item (Join-Path $h 'nvngx_dlssg.dll') -Force -ErrorAction SilentlyContinue
+        Remove-Item (Join-Path $h 'OptiScaler\nvngx_dlssg.dll') -Force -ErrorAction SilentlyContinue
     }
 }
 $failed = @($results.Values | Where-Object { $_ -notlike 'PASS*' }).Count
