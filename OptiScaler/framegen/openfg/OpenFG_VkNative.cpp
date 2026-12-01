@@ -340,7 +340,31 @@ void VkNativeFeed(VkQueue queue, VkPresentInfoKHR& present)
     fg->EvaluateState(constants);
 
     if (!enabled)
+    {
+        // with FG off nothing of OpenFG reports: the game's rate then, for a report of a slow game
+        static double since = 0.0, last = 0.0;
+        static uint32_t presents = 0;
+        const double now = Util::MillisecondsNow();
+
+        presents++;
+
+        // FG was on meanwhile (or the game stood still): counted from here
+        if (now - last > 1000.0)
+        {
+            since = now;
+            presents = 0;
+        }
+        else if (now - since >= 5000.0)
+        {
+            LOG_INFO("OpenFG Vulkan native: FG off, the game presents {:.1f} frames/s",
+                     presents * 1000.0 / (now - since));
+            since = now;
+            presents = 0;
+        }
+
+        last = now;
         return;
+    }
 
     if (!fg->IsActive() && !fg->IsPaused())
         fg->Activate();
