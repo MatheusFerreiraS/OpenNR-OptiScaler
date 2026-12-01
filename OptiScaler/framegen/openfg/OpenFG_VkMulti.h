@@ -36,6 +36,8 @@ void VkMultiRelease(bool device);
 bool VkMultiReady();
 // On the current FFX swapchain: FFX's own present waits are tuned away (FSRFG_Vk), the presents are paced here
 bool VkMultiOn();
+// Generated frames presented with the last real frame (1 at 2X, N - 1 at NX)
+uint32_t VkMultiGenerated();
 
 // Frame generation callback, on the command buffer the generation goes to: how many frames to generate now (1..5)
 // and, for frames 2..count, images in VK_IMAGE_LAYOUT_GENERAL. Then VkMultiEnd with the frames written (0: none).

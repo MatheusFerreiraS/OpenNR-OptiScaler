@@ -781,6 +781,9 @@ bool FSRFG_Vk::Present()
 {
     OwnedLockGuard lock(Mutex, 2);
 
+    // OpenFG 3X+ presents more than FFX's one generated frame: the counter, frame limit and latency read this
+    _framesToInterpolate = OpenFG::VkMultiOn() ? (int) OpenFG::VkMultiGenerated() : -1;
+
     // Game stopped sending new frames, menus and such
     if ((_fgFramePresentId - _lastFGFramePresentId) > 3 && IsActive() && !_waitingNewFrameData)
     {

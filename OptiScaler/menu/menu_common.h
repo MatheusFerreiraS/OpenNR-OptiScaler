@@ -318,4 +318,7 @@ class MenuCommon
     // them.
     static void FGOutputPresent();
     static void FGOutputPresents(bool presents);
+
+    // The frame rates the performance overlay shows (total, real), read by tests
+    inline static float shownFps = 0.0f, shownBaseFps = 0.0f;
 };

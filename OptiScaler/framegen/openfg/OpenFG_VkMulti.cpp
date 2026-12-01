@@ -85,7 +85,7 @@ uint32_t s_seqAtStart = 0;                        // last finished job then (cat
 uint32_t s_currentEntries[kMaxExtra] {};
 uint32_t s_currentPresented = 0;
 uint32_t s_entryCount = 1; // generated frames of the entry whose real frame comes next
-uint32_t s_lastCount = 1;  // and of the last real frame presented
+std::atomic<uint32_t> s_lastCount { 1 }; // and of the last real frame presented
 VkSwapchainKHR s_imagesOf = VK_NULL_HANDLE;
 std::vector<VkImage> s_swapchainImages;
 
@@ -362,7 +362,7 @@ void Report()
     LOG_INFO("OpenFG Vulkan pacing: {}X now, {} real, {} generated presented (expected {}: frames per real as made), "
              "{} of ours ({} failed), catch-up {}, skipped {}, real present late avg {:.2f} / max {:.2f} ms, real "
              "interval {:.2f} ms, no free set {}, no images {}",
-             s_lastCount + 1, c.reals, c.generated,
+             s_lastCount.load() + 1, c.reals, c.generated,
              c.expected, c.extras, c.extraFailed, c.catchUps, c.skipped, c.lateSum / (double) c.reals, c.lateMax,
              interval, slotBusy, noImages);
     c = {};
@@ -554,6 +554,8 @@ bool VkMultiReady() { return s_queue != VK_NULL_HANDLE; }
 
 bool VkMultiOn() { return s_on; }
 
+uint32_t VkMultiGenerated() { return s_lastCount; }
+
 uint32_t VkMultiBegin(VkCommandBuffer cmd, VkImage* extras)
 {
     if (!s_on)
@@ -691,7 +693,7 @@ VkResult VkMultiPresent(VkQueue queue, const VkPresentInfoKHR* info, PFN_vkQueue
 
         c.reals++;
         s_lastCount = std::exchange(s_entryCount, 1);
-        c.expected += s_lastCount;
+        c.expected += s_lastCount.load();
         const VkResult result = present(queue, info);
         Report();
         return result;

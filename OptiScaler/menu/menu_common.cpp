@@ -2582,7 +2582,7 @@ void MenuCommon::UpdateFrameTimeAverages(RenderMenuContext& ctx)
         frameRate = 1000.0 / frameTime;
         frameTimesCalculated = true;
 
-        // Vulkan FG output timing is already averaged across the last 125 ms.
+        // Vulkan FG output timing is already averaged across the last 500 ms.
         // Use it directly for the current FPS readout; preserve the shared
         // history for the separately labelled average and frame-time graph.
         if (ctx.fgOutputFrameTimeMs > 0.0)
@@ -2962,6 +2962,9 @@ void MenuCommon::RenderPerformanceOverlay(RenderMenuContext& ctx)
                 if (activeNvngxFg == FGNvngxReplacement::OpenFG && Nvngx_OpenFG::RealFps() > 0.0f)
                     baseFps = Nvngx_OpenFG::RealFps();
 
+                shownFps = (float) frameRate;
+                shownBaseFps = (float) baseFps;
+
                 switch (overlayType)
                 {
                 case FpsOverlay_JustFPS:
@@ -2980,7 +2983,9 @@ void MenuCommon::RenderPerformanceOverlay(RenderMenuContext& ctx)
             else if (childGenerated > 0)
             {
                 const float measured = AmdPresentExperimental::childFgOutputFps;
-                const double shownFps = measured > 0 ? measured : frameRate * (childGenerated + 1);
+                const double childFps = measured > 0 ? measured : frameRate * (childGenerated + 1);
+                shownFps = (float) childFps;
+                shownBaseFps = (float) frameRate;
 
                 switch (overlayType)
                 {
@@ -3000,6 +3005,8 @@ void MenuCommon::RenderPerformanceOverlay(RenderMenuContext& ctx)
             }
             else
             {
+                shownFps = shownBaseFps = (float) frameRate;
+
                 switch (overlayType)
                 {
                 case FpsOverlay_JustFPS:
