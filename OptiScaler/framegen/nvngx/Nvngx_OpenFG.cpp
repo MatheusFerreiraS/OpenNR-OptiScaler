@@ -129,6 +129,8 @@ NVSDK_NGX_Result Nvngx_OpenFG::D3D12_GetFeatureRequirements(IDXGIAdapter* Adapte
 // Real frames per second, from the index 1 calls (the FPS overlay's real part: the presented count can drop frames)
 static std::atomic<float> s_realFps { 0.0f };
 float Nvngx_OpenFG::RealFps() { return s_realFps.load(); }
+static std::atomic<bool> s_generating { true };
+bool Nvngx_OpenFG::Generating() { return s_generating.load(); }
 
 static void LogEvaluate(const Nvngx_OpenFG_Handle* h, NVSDK_NGX_Parameter* p, bool hasIndex, bool hasCount,
                         uint32_t index, uint32_t count, const OpenFG::FrameInputs& in, const float* ngxM,
@@ -363,9 +365,23 @@ NVSDK_NGX_Result Nvngx_OpenFG::D3D12_EvaluateFeature(ID3D12GraphicsCommandList* 
         }
     }
 
-    if (!ownMade &&
-        !OpenFG::GenerateIndexed(InCmdList, h->slot, index, count, backbuffer, BackbufferState, output, OutputState))
-        Copy(InCmdList, output, OutputState, backbuffer, BackbufferState); // not running: the real frame again
+    const bool generated =
+        ownMade ||
+        OpenFG::GenerateIndexed(InCmdList, h->slot, index, count, backbuffer, BackbufferState, output, OutputState);
+
+    // Not running: Streamline presents its generated slot all the same, so it gets the real frame again. Telling
+    // Streamline mid-session that FG is gone, or failing the call, are paths no game was tried with; a repeated frame
+    // changes nothing for Streamline, and the menu and the FPS overlay say it is not generated.
+    if (!generated)
+        Copy(InCmdList, output, OutputState, backbuffer, BackbufferState);
+
+    // a missed frame now and then is not a state: 60 in a row are
+    h->copiesInRow = generated ? 0 : h->copiesInRow + 1;
+
+    if (generated && !s_generating.exchange(true))
+        LOG_INFO("OpenFG: generating");
+    else if (h->copiesInRow == 60 && s_generating.exchange(false))
+        LOG_WARN("OpenFG {}: Streamline shows each real frame twice (no generated frames)", OpenFG::Status());
 
     ID3D12Resource* outputReal = nullptr;
     InParameters->Get("DLSSG.OutputReal", &outputReal);

@@ -2906,7 +2906,9 @@ void MenuCommon::RenderPerformanceOverlay(RenderMenuContext& ctx)
             }
             else if (activeNvngxFg == FGNvngxReplacement::OpenFG)
             {
-                fgText = formatFg("OpenFG", Nvngx_FG::getMaxFakeFramesCount());
+                fgText = fakeFramesCount > 0 && !Nvngx_OpenFG::Generating()
+                             ? std::string(" (OpenFG not running)")
+                             : formatFg("OpenFG", Nvngx_FG::getMaxFakeFramesCount());
             }
             else if (state.GameDlssgBlocksOwnFG())
             {
@@ -6910,7 +6912,10 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
                         "Higher: the real frame shows sooner, one gap a little longer");
             ImGui::EndDisabled();
 
-            ImGui::Text("OpenFG: %s", OpenFG::Status().c_str());
+            if (const auto status = OpenFG::Status(); status.starts_with("not running"))
+                ImGui::TextColored(StatusError(), "OpenFG %s", status.c_str());
+            else
+                ImGui::Text("OpenFG: %s", status.c_str());
             float realMs = 0.0f, generatedMs = 0.0f;
             uint32_t count = 0;
             OpenFG::Timings(realMs, generatedMs, count);

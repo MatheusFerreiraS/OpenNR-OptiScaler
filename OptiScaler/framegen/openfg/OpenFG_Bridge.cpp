@@ -247,7 +247,9 @@ bool Hdr10(DXGI_FORMAT format)
            State::Instance().outputColorSpace.dxgiColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;
 }
 
-uint32_t ConfigPreset() { return Config::Instance()->OpenFGPreset.value_or_default() == 1 ? OFG_PRESET_A : OFG_PRESET_C; }
+bool ConfigPresetA() { return Config::Instance()->OpenFGPreset.value_or_default() == 1; }
+// The runtime refuses preset A above 1440 lines (runtime.cpp); C runs there instead of no frames at all
+uint32_t PresetFor(uint32_t height) { return ConfigPresetA() && height <= 1440 ? OFG_PRESET_A : OFG_PRESET_C; }
 // The guard only patches the sharp warp: without it the chain is the DLSS-FG's own, the guard's pick included off
 bool ConfigGuard()
 {
@@ -288,7 +290,7 @@ void StartBuild(ID3D12Device* device, uint32_t width, uint32_t height, DXGI_FORM
     for (auto& r : s_slotReady)
         r = false;
 
-    s_preset = ConfigPreset();
+    s_preset = PresetFor(height);
     s_guard = ConfigGuard();
     // what this build is for, before any failure: a failure holds for these only (RecordInputs)
     s_device = device;
@@ -321,6 +323,9 @@ void StartBuild(ID3D12Device* device, uint32_t width, uint32_t height, DXGI_FORM
     const bool estimate = Config::Instance()->OpenFGEstimateCamera.value_or_default() &&
                           !(Config::Instance()->OpenFGFinalImage.value_or_default() &&
                             Config::Instance()->DlssNrPresent.value_or_default());
+    if (ConfigPresetA() && s_preset != OFG_PRESET_A)
+        LOG_INFO("OpenFG: preset A goes up to 1440 lines, preset C at {}x{}", width, height);
+
     LOG_INFO("OpenFG: building for {}x{} format {}, preset {} with {} (sharp warp {}, reflection guard {}, UI recompose {}, HDR in PQ {}, HDR10 {}, camera fit {})",
              width, height, (UINT) format, PresetName(s_preset), wstring_to_string(dlssg), s_sharp,
              s_guard, s_uiRecompose,
@@ -516,7 +521,7 @@ bool RecordInputs(ID3D12Device* device, ID3D12GraphicsCommandList* list, uint32_
     if (!Load() || device == nullptr || list == nullptr)
         return false;
 
-    if (s_phase == Phase::Failed && ConfigPreset() == s_preset && ConfigGuard() == s_guard && device == s_device && width == s_width &&
+    if (s_phase == Phase::Failed && PresetFor(height) == s_preset && ConfigGuard() == s_guard && device == s_device && width == s_width &&
         height == s_height && format == s_format)
         return false;
 
@@ -524,7 +529,7 @@ bool RecordInputs(ID3D12Device* device, ID3D12GraphicsCommandList* list, uint32_
         return false;
 
     if (s_ctx == nullptr || device != s_device || width != s_width || height != s_height || format != s_format ||
-        ConfigPreset() != s_preset || ConfigGuard() != s_guard || Hdr10(format) != s_hdr10)
+        PresetFor(height) != s_preset || ConfigGuard() != s_guard || Hdr10(format) != s_hdr10)
     {
         StartBuild(device, width, height, format);
         return false;
@@ -754,13 +759,14 @@ std::string Status()
     switch (s_phase)
     {
     case Phase::Idle:
-        return s_reason.empty() ? "waiting for the first frame" : "off: " + s_reason;
+        return s_reason.empty() ? "waiting for the first frame" : "not running: " + s_reason;
     case Phase::Building:
         return std::format("building pipelines for {}x{} (first run: a few seconds)", s_width, s_height);
     case Phase::Ready:
-        return std::format("running at {}x{}, preset {}", s_width, s_height, PresetName(s_preset));
+        return std::format("running at {}x{}, preset {}{}", s_width, s_height, PresetName(s_preset),
+                           ConfigPresetA() && s_preset != OFG_PRESET_A ? " (A goes up to 1440 lines)" : "");
     default:
-        return "off: " + s_reason;
+        return "not running: " + s_reason;
     }
 }
 
@@ -852,7 +858,7 @@ void StartBuildVk(VkPhysicalDevice physicalDevice, VkDevice device, PFN_vkGetDev
         r = false;
 
     s_vkUsed = true;
-    s_vk.preset = ConfigPreset();
+    s_vk.preset = PresetFor(height);
     s_vk.guard = ConfigGuard();
     s_vk.device = device;
     s_vk.width = width;
@@ -876,6 +882,9 @@ void StartBuildVk(VkPhysicalDevice physicalDevice, VkDevice device, PFN_vkGetDev
     s_vk.phase = Phase::Building;
     s_vk.reason.clear();
     const uint64_t id = ++s_vkBuildId;
+
+    if (ConfigPresetA() && s_vk.preset != OFG_PRESET_A)
+        LOG_INFO("OpenFG Vulkan: preset A goes up to 1440 lines, preset C at {}x{}", width, height);
 
     LOG_INFO("OpenFG Vulkan: building for {}x{} VkFormat {}, preset {} with {} (sharp warp {}, UI recompose {}, HDR10 {})",
              width, height, (int) format, PresetName(s_vk.preset), wstring_to_string(dlssg), s_vk.sharp,
@@ -972,7 +981,8 @@ std::string VkStatus()
     case Phase::Building:
         return std::format("Vulkan: building pipelines for {}x{} (first run: a few seconds)", s_vk.width, s_vk.height);
     case Phase::Ready:
-        return std::format("Vulkan: running at {}x{}, preset {} ({}X)", s_vk.width, s_vk.height, PresetName(s_vk.preset),
+        return std::format("Vulkan: running at {}x{}, preset {}{} ({}X)", s_vk.width, s_vk.height, PresetName(s_vk.preset),
+                           ConfigPresetA() && s_vk.preset != OFG_PRESET_A ? " (A goes up to 1440 lines)" : "",
                            s_lastCount + 1);
     default:
         return "Vulkan, off (FSR FG makes the frames): " + s_vk.reason;
@@ -1061,7 +1071,7 @@ bool RecordInputsVk(VkPhysicalDevice physicalDevice, VkDevice device, PFN_vkGetD
     if (!Load() || s_createVk == nullptr || device == VK_NULL_HANDLE || cmd == VK_NULL_HANDLE)
         return false;
 
-    const bool sameSetup = ConfigPreset() == s_vk.preset && ConfigGuard() == s_vk.guard && device == s_vk.device &&
+    const bool sameSetup = PresetFor(height) == s_vk.preset && ConfigGuard() == s_vk.guard && device == s_vk.device &&
                            width == s_vk.width &&
                            height == s_vk.height && format == s_vk.format && hdr10 == s_vk.hdr10;
 

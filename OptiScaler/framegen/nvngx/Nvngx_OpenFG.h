@@ -22,6 +22,7 @@ struct Nvngx_OpenFG_Handle
     uint32_t lastCount = 0;
     uint32_t verbose = 0; // calls still logged one by one
     uint32_t ownMisses = 0; // 4X+ frames the pacer could not take
+    uint32_t copiesInRow = 0; // frames that got the real frame again
     std::chrono::steady_clock::time_point lastReal {};
     double realFps = 0.0;
     float clipToPrevClip[16] {}; // the game's Streamline constants of this real frame
@@ -76,4 +77,6 @@ class Nvngx_OpenFG : public IFGNvngx
     FGNvngxReplacement getType() override { return FGNvngxReplacement::OpenFG; }
     // Real frames per second while it serves the game's DLSS-FG, 0 when unknown
     static float RealFps();
+    // The last frame Streamline asked for was generated (false: it got the real frame again)
+    static bool Generating();
 };
