@@ -25,6 +25,7 @@
 #include <vulkan/vulkan.h>
 
 #include <unordered_map>
+#include <shared_mutex>
 
 #include <dlssnr/DlssNr_VkExtensions.h>
 #include <dlssnr/amd/VulkanPresentExperimental.h>
@@ -97,6 +98,48 @@ struct ScopedFGCall
 {
     ScopedFGCall() { _inFGCall = true; }
     ~ScopedFGCall() { _inFGCall = false; }
+};
+
+// A game asking for every queue lends its highest ones to the FG output (IFGFeature_Vk::PrepareDevice): it gets one of
+// its own under those indices, the calls on such a queue are serialised as it may use them from different threads
+static PFN_vkGetDeviceQueue o_GetDeviceQueue = nullptr;
+static PFN_vkGetDeviceQueue2 o_GetDeviceQueue2 = nullptr;
+static PFN_vkQueueSubmit o_QueueSubmit = nullptr;
+static PFN_vkQueueSubmit2 o_QueueSubmit2 = nullptr;
+static PFN_vkQueueSubmit2 o_QueueSubmit2KHR = nullptr;
+static PFN_vkQueueBindSparse o_QueueBindSparse = nullptr;
+static PFN_vkQueueWaitIdle o_QueueWaitIdle = nullptr;
+
+static std::atomic<bool> _queuesShared { false };
+static std::shared_mutex _sharedQueuesMutex;
+// never erased: a lock may be held while another device is made
+static std::unordered_map<VkQueue, std::unique_ptr<std::recursive_mutex>> _sharedQueues;
+
+struct SharedQueueLock
+{
+    std::recursive_mutex* mutex = nullptr;
+
+    explicit SharedQueueLock(VkQueue queue)
+    {
+        if (!_queuesShared.load(std::memory_order_acquire))
+            return;
+
+        {
+            std::shared_lock lock(_sharedQueuesMutex);
+
+            if (auto it = _sharedQueues.find(queue); it != _sharedQueues.end())
+                mutex = it->second.get();
+        }
+
+        if (mutex != nullptr)
+            mutex->lock();
+    }
+
+    ~SharedQueueLock()
+    {
+        if (mutex != nullptr)
+            mutex->unlock();
+    }
 };
 
 // FFX's and Streamline's swapchains call the driver through these hooks, those go straight to it.
@@ -332,6 +375,145 @@ static void HookDevice(VkDevice InDevice)
             o_WaitForPresentKHR = nullptr;
             o_WaitForPresent2KHR = nullptr;
         }
+    }
+}
+
+static bool GameQueueIndex(VkDevice device, uint32_t family, uint32_t& index)
+{
+    auto fg = State::Instance().currentVkFG;
+    const uint32_t asked = index;
+
+    if (_inFGCall || fg == nullptr || !fg->GameQueueIndex(device, family, index))
+        return false;
+
+    LOG_INFO("vkGetDeviceQueue family: {}, index: {} went to FG, the game gets its index {}", family, asked, index);
+    return true;
+}
+
+static void hkvkGetDeviceQueue(VkDevice device, uint32_t queueFamilyIndex, uint32_t queueIndex, VkQueue* pQueue)
+{
+    GameQueueIndex(device, queueFamilyIndex, queueIndex);
+    o_GetDeviceQueue(device, queueFamilyIndex, queueIndex, pQueue);
+}
+
+static void hkvkGetDeviceQueue2(VkDevice device, const VkDeviceQueueInfo2* pQueueInfo, VkQueue* pQueue)
+{
+    if (pQueueInfo != nullptr && pQueueInfo->flags == 0)
+    {
+        VkDeviceQueueInfo2 info = *pQueueInfo;
+
+        if (GameQueueIndex(device, info.queueFamilyIndex, info.queueIndex))
+        {
+            o_GetDeviceQueue2(device, &info, pQueue);
+            return;
+        }
+    }
+
+    o_GetDeviceQueue2(device, pQueueInfo, pQueue);
+}
+
+static VkResult hkvkQueueSubmit(VkQueue queue, uint32_t submitCount, const VkSubmitInfo* pSubmits, VkFence fence)
+{
+    SharedQueueLock lock(queue);
+    return o_QueueSubmit(queue, submitCount, pSubmits, fence);
+}
+
+static VkResult hkvkQueueSubmit2(VkQueue queue, uint32_t submitCount, const VkSubmitInfo2* pSubmits, VkFence fence)
+{
+    SharedQueueLock lock(queue);
+    return o_QueueSubmit2(queue, submitCount, pSubmits, fence);
+}
+
+static VkResult hkvkQueueSubmit2KHR(VkQueue queue, uint32_t submitCount, const VkSubmitInfo2* pSubmits, VkFence fence)
+{
+    SharedQueueLock lock(queue);
+    return o_QueueSubmit2KHR(queue, submitCount, pSubmits, fence);
+}
+
+static VkResult hkvkQueueBindSparse(VkQueue queue, uint32_t bindInfoCount, const VkBindSparseInfo* pBindInfo,
+                                    VkFence fence)
+{
+    SharedQueueLock lock(queue);
+    return o_QueueBindSparse(queue, bindInfoCount, pBindInfo, fence);
+}
+
+static VkResult hkvkQueueWaitIdle(VkQueue queue)
+{
+    SharedQueueLock lock(queue);
+    return o_QueueWaitIdle(queue);
+}
+
+// After the output got its queues: the driver's functions, whoever calls them (vulkan-1's exports lead there too)
+static void ShareGameQueues(VkDevice device, IFGFeature_Vk* fg)
+{
+    const auto shared = fg->SharedGameQueues();
+
+    if (shared.empty() || o_vkGetDeviceProcAddr == nullptr)
+        return;
+
+    {
+        std::unique_lock lock(_sharedQueuesMutex);
+
+        for (auto [family, index] : shared)
+        {
+            VkQueue queue = VK_NULL_HANDLE;
+            vkGetDeviceQueue(device, family, index, &queue);
+
+            if (queue != VK_NULL_HANDLE && !_sharedQueues.contains(queue))
+                _sharedQueues.emplace(queue, std::make_unique<std::recursive_mutex>());
+
+            LOG_INFO("Game queue family: {}, index: {} stands in for the ones FG took, its calls are serialised", family,
+                     index);
+        }
+    }
+
+    _queuesShared = true;
+
+    if (o_GetDeviceQueue != nullptr)
+        return;
+
+    auto get = [&](const char* name) { return (PVOID) o_vkGetDeviceProcAddr(device, name); };
+
+    o_GetDeviceQueue = (PFN_vkGetDeviceQueue) get("vkGetDeviceQueue");
+    o_GetDeviceQueue2 = (PFN_vkGetDeviceQueue2) get("vkGetDeviceQueue2");
+    o_QueueSubmit = (PFN_vkQueueSubmit) get("vkQueueSubmit");
+    o_QueueSubmit2 = (PFN_vkQueueSubmit2) get("vkQueueSubmit2");
+    o_QueueSubmit2KHR = (PFN_vkQueueSubmit2) get("vkQueueSubmit2KHR");
+    o_QueueBindSparse = (PFN_vkQueueBindSparse) get("vkQueueBindSparse");
+    o_QueueWaitIdle = (PFN_vkQueueWaitIdle) get("vkQueueWaitIdle");
+
+    // one detour per function
+    if (o_QueueSubmit2KHR == o_QueueSubmit2)
+        o_QueueSubmit2KHR = nullptr;
+
+    DetourTransactionBegin();
+    DetourUpdateThread(GetCurrentThread());
+
+    auto attach = [](auto& original, auto hook)
+    {
+        if (original != nullptr)
+            DetourAttach(&(PVOID&) original, hook);
+    };
+
+    attach(o_GetDeviceQueue, hkvkGetDeviceQueue);
+    attach(o_GetDeviceQueue2, hkvkGetDeviceQueue2);
+    attach(o_QueueSubmit, hkvkQueueSubmit);
+    attach(o_QueueSubmit2, hkvkQueueSubmit2);
+    attach(o_QueueSubmit2KHR, hkvkQueueSubmit2KHR);
+    attach(o_QueueBindSparse, hkvkQueueBindSparse);
+    attach(o_QueueWaitIdle, hkvkQueueWaitIdle);
+
+    if (auto error = DetourTransactionCommit(); error != NO_ERROR)
+    {
+        LOG_ERROR("Can't hook the queue functions, error: {:X}", error);
+        _queuesShared = false;
+        o_GetDeviceQueue = nullptr;
+        o_GetDeviceQueue2 = nullptr;
+        o_QueueSubmit = nullptr;
+        o_QueueSubmit2 = nullptr;
+        o_QueueSubmit2KHR = nullptr;
+        o_QueueBindSparse = nullptr;
+        o_QueueWaitIdle = nullptr;
     }
 }
 
@@ -865,7 +1047,12 @@ static VkResult hkvkCreateDevice(VkPhysicalDevice physicalDevice, const VkDevice
 
     if (result == VK_SUCCESS && fg != nullptr)
     {
-        fg->OnDeviceCreated(*pDevice);
+        {
+            ScopedFGCall fgCall {};
+            fg->OnDeviceCreated(*pDevice);
+        }
+
+        ShareGameQueues(*pDevice, fg);
         HookDevice(*pDevice);
         Hudfix_Vk::HookDevice(*pDevice);
     }
@@ -909,6 +1096,8 @@ static VkResult hkvkCreateDevice(VkPhysicalDevice physicalDevice, const VkDevice
             _device = *pDevice;
             LOG_DEBUG("_device captured: {0:X}", (UINT64) _device);
             HookDevice(_device);
+            // the queues as made, FG's included
+            ScopedFGCall fgCall {};
             MenuOverlayVk::DeviceCreated(_device, &localCreateInfo);
         }
 
@@ -979,6 +1168,7 @@ static VkResult hkvkCreateDevice(VkPhysicalDevice physicalDevice, const VkDevice
 VALIDATE_HOOK(hkvkQueuePresentKHR, PFN_vkQueuePresentKHR)
 static VkResult hkvkQueuePresentKHR(VkQueue queue, const VkPresentInfoKHR* pPresentInfo)
 {
+    SharedQueueLock sharedQueue(queue);
     auto fg = State::Instance().currentVkFG;
 
     // FFX presents the real swapchain from its own queue
