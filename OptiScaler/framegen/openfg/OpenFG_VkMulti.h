@@ -9,7 +9,8 @@
 //   frames 2..N from the same thread, spaced over the real frame interval, and its real present waits for its time
 //   (FFX's own waits before a present are tuned to zero: they count from before ours and pushed the next frame late).
 //   Generated or real is told by the count of that thread's presents (FFX's acquires do not reach OptiScaler's hook;
-//   an acquire FFX fails skips its present and swaps the two until the swapchain is made again).
+//   an acquire FFX fails skips its present and swaps the two until FG is switched on again or the swapchain is made
+//   again: each starts a new presenter thread, whose count starts over).
 // - Our copies into the swapchain run on a graphics queue of ours (FFX presents from another one); the image is
 //   handed to FFX's present queue (queue family ownership) and presented there, so every present keeps one queue
 //   and its order.

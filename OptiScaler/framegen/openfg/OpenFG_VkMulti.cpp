@@ -109,6 +109,10 @@ bool OnPresenterThread()
 
         if (name != nullptr)
             LocalFree(name);
+
+        // FFX makes a new one each time FG is switched on: it starts with a generated present
+        if (known == 1)
+            s_presents = 0;
     }
 
     return known == 1;
