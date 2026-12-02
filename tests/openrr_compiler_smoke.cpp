@@ -1,14 +1,19 @@
 // OpenRR's Compiler switch (LLPC / ACO) through OptiScaler's NGX entry points, as a game asks for DLSS Ray
 // Reconstruction: OptiScaler.dll is loaded from this folder, a D3D12 device is made on the AMD adapter, a
 // RayReconstruction feature is created and evaluated on an OpenRR scene (OpenNR-Denoiser make_scenes.py), and between
-// frames the menu's own call (OpenNrRr::SetCompiler, found through OptiScaler.pdb) flips LLPC -> ACO -> LLPC. Each
-// phase runs until GetInfo says the asked kernel set runs and the network is ready, then a few frames more.
+// frames the menu's own call (OpenNrRr::SetCompiler, found through OptiScaler.pdb) flips the kernel set, <switches>
+// times (ACO, the default, -> LLPC -> ACO ...). Then the feature is released and created again <resizes> times at
+// another output size (5/6 of the scene's, and back), as a game does on a resolution change. Each phase runs until
+// GetInfo says the asked kernel set runs and the network is ready, then a few frames more. The process's local VRAM is
+// printed after each phase; the run fails when, 3 s after the last release, it is over 150 MB above the first phase's
+// (the runtime frees a destroyed feature 2 s after its Destroy).
 //
 //   openrr_compiler_smoke.exe <scene dir> <out dir> [frames after ready = 8] [max frames a phase = 600]
+//                             [switches = 2] [resizes = 0]
 //
 // The folder holds OptiScaler.dll + .pdb, OptiScaler.ini ([OpenNR-RR] Enabled=true, NrOnDenoised=off), the runtime
-// (OpenNrRrRuntime.dll) and opennr-rr\ (shaders, shaders-aco, aco, nvngx_dlssd.dll). Exit code 0 when both switches
-// took. Outputs: <out dir>\<phase>_f####.rgba16f, the last frame of each phase.
+// (OpenNrRrRuntime.dll) and opennr-rr\ (shaders, shaders-aco, aco, nvngx_dlssd.dll). Exit code 0 when every phase
+// took. Outputs: <out dir>\<phase>_f####.rgba16f, the last frame of each phase (none when <out dir> is -).
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -22,6 +27,7 @@
 
 #include "../OptiScaler/upscalers/opennr_rr/opennr_rr_api.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -108,6 +114,7 @@ int main(int argc, char** argv)
     {
         const std::string scene = argv[1], outdir = argv[2];
         const int after = argc > 3 ? atoi(argv[3]) : 8, maxFrames = argc > 4 ? atoi(argv[4]) : 600;
+        const int switches = argc > 5 ? atoi(argv[5]) : 2, resizes = argc > 6 ? atoi(argv[6]) : 0;
         // the scene's sizes and frame count, from sequence.json (no JSON parser needed for three numbers)
         const std::string seq(reinterpret_cast<const char*>(read_file(scene + "/sequence.json").data()));
         auto pair = [&](const char* key, uint32_t& a, uint32_t& b)
@@ -240,10 +247,28 @@ int main(int argc, char** argv)
             g.offset = total;
             total = (total + ((uint64_t(g.w) * g.bpp + 255) & ~255ull) * g.h + 511) & ~511ull;
         }
-        ID3D12Resource* out = tex(ow, oh, DXGI_FORMAT_R16G16B16A16_FLOAT, UAV);
+        // the scene's output size and 5/6 of it, for the resizes
+        const uint32_t sizes[2][2] = { { ow, oh }, { std::max(rw, ow * 5 / 6 & ~1u), std::max(rh, oh * 5 / 6 & ~1u) } };
+        ID3D12Resource *outs[2], *rbs[2];
+        for (int k = 0; k < 2; ++k)
+        {
+            outs[k] = tex(sizes[k][0], sizes[k][1], DXGI_FORMAT_R16G16B16A16_FLOAT, UAV);
+            rbs[k] = buf(uint64_t((sizes[k][0] * 8 + 255) & ~255u) * sizes[k][1], D3D12_HEAP_TYPE_READBACK,
+                         D3D12_RESOURCE_STATE_COPY_DEST);
+        }
+        ID3D12Resource* out = outs[0];
+        ID3D12Resource* rb = rbs[0];
+        uint32_t opitch = (ow * 8 + 255) & ~255u;
         ID3D12Resource* up = buf(total, D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ);
-        const uint32_t opitch = (ow * 8 + 255) & ~255u;
-        ID3D12Resource* rb = buf(uint64_t(opitch) * oh, D3D12_HEAP_TYPE_READBACK, D3D12_RESOURCE_STATE_COPY_DEST);
+        IDXGIAdapter3* ad3 = nullptr;
+        ad->QueryInterface(IID_PPV_ARGS(&ad3));
+        auto vramMb = [&]
+        {
+            DXGI_QUERY_VIDEO_MEMORY_INFO vi {};
+            if (ad3)
+                ad3->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &vi);
+            return double(vi.CurrentUsage) / (1 << 20);
+        };
 
         auto upload = [&](const Guide& g, const std::vector<uint8_t>& data)
         {
@@ -350,16 +375,19 @@ int main(int argc, char** argv)
                     uint64_t hash = 1469598103934665603ull;
                     char fn[64];
                     snprintf(fn, sizeof fn, "/%s_f%04u.rgba16f", phase, frame);
-                    std::ofstream o(outdir + fn, std::ios::binary);
+                    std::ofstream o;
+                    if (outdir != "-")
+                        o.open(outdir + fn, std::ios::binary);
                     for (uint32_t y = 0; y < oh; ++y)
                     {
-                        o.write(reinterpret_cast<const char*>(m + uint64_t(y) * opitch), std::streamsize(ow) * 8);
+                        if (o)
+                            o.write(reinterpret_cast<const char*>(m + uint64_t(y) * opitch), std::streamsize(ow) * 8);
                         for (uint32_t x = 0; x < ow * 8; ++x)
                             hash = (hash ^ m[uint64_t(y) * opitch + x]) * 1099511628211ull;
                     }
                     rb->Unmap(0, nullptr);
-                    printf("%s: OK at frame %u, output hash %016llx (scene frame %u)\n", phase, frame,
-                           (unsigned long long) hash, frame % nf);
+                    printf("%s: OK at frame %u, output hash %016llx (scene frame %u), %ux%u, process VRAM %.0f MB\n", phase,
+                           frame, (unsigned long long) hash, frame % nf, ow, oh, vramMb());
                     ++frame;
                     return true;
                 }
@@ -368,13 +396,46 @@ int main(int argc, char** argv)
             return false;
         };
 
-        bool ok = run("llpc", 0);
-        setCompiler(1, handle->Id);
-        ok = run("aco", 1) && ok;
-        setCompiler(0, handle->Id);
-        ok = run("llpc2", 0) && ok;
+        // ACO is the default when its files are there
+        uint32_t want = acoMissing().empty() ? 1 : 0;
+        bool ok = run(want ? "aco" : "llpc", want);
+        const double vram0 = vramMb();
+        double vramMax = vram0;
+        char phase[32];
+        for (int i = 0; i < switches; ++i)
+        {
+            want ^= 1;
+            setCompiler(want, handle->Id);
+            snprintf(phase, sizeof phase, "s%02d_%s", i + 1, want ? "aco" : "llpc");
+            ok = run(phase, want) && ok;
+            vramMax = std::max(vramMax, vramMb());
+        }
+        for (int i = 0; i < resizes; ++i)
+        {
+            const int k = (i + 1) & 1;
+            ngx(release(handle), "ReleaseFeature");
+            ow = sizes[k][0], oh = sizes[k][1];
+            out = outs[k], rb = rbs[k], opitch = (ow * 8 + 255) & ~255u;
+            p->Set(NVSDK_NGX_Parameter_OutWidth, ow);
+            p->Set(NVSDK_NGX_Parameter_OutHeight, oh);
+            ngx(create(cl, NVSDK_NGX_Feature_RayReconstruction, p, &handle), "CreateFeature (resize)");
+            submit();
+            snprintf(phase, sizeof phase, "r%02d_%ux%u", i + 1, ow, oh);
+            ok = run(phase, want) && ok;
+            vramMax = std::max(vramMax, vramMb());
+        }
+        printf("process VRAM: %.0f MB after the first phase, at most %.0f MB after the others\n", vram0, vramMax);
 
         ngx(release(handle), "ReleaseFeature");
+        // a feature the runtime retired goes 2 s after its Destroy, also with nothing recording
+        Sleep(3000);
+        const double vramEnd = vramMb();
+        printf("process VRAM 3 s after the last release: %.0f MB\n", vramEnd);
+        if (vramEnd > vram0 + 150)
+        {
+            printf("FAIL: %.0f MB more than after the first phase\n", vramEnd - vram0);
+            ok = false;
+        }
         shutdown(dev);
         printf(ok ? "ok\n" : "FAIL\n");
         return ok ? 0 : 1;
