@@ -314,6 +314,81 @@ std::atomic<int> g_ngxArm { 0 };
 std::atomic<HMODULE> g_ngxHostModule { nullptr };
 std::atomic<const AmdLayout*> g_ngxLayout { nullptr };
 
+// 0.9.0's DLSS-FG options ([DlssNr] HostFg*) into the host's neuralhub.ini. Unknown values fall back to the host's own
+// defaults (the game's multiplier, Auto, Fast).
+static void WriteHostFgSettings(const std::filesystem::path& ini, bool fg)
+{
+    const auto* cfg = Config::Instance();
+    const auto set = [&](const char* section, const char* key, const std::string& value)
+    { WritePrivateProfileStringA(section, key, value.c_str(), ini.string().c_str()); };
+    std::string mode = "Game", fixed = "4x";
+    const auto multiplier = cfg->HostFgMultiplier.value_or_default();
+    if (_stricmp(multiplier.c_str(), "Dynamic") == 0)
+        mode = "Dynamic";
+    else if (multiplier.size() == 2 && multiplier[0] >= '2' && multiplier[0] <= '6' && tolower(multiplier[1]) == 'x')
+        mode = "Fixed", fixed = std::string(1, multiplier[0]) + "x";
+    std::string preset = cfg->HostFgPreset.value_or_default();
+    if (preset != "A" && preset != "B" && preset != "C")
+        preset = "Auto";
+    const std::string quality = _stricmp(cfg->HostFgQuality.value_or_default().c_str(), "Reference") == 0 ? "Reference"
+                                                                                                            : "Fast";
+    set("FrameGeneration", "Provider", fg ? "DLSS-FG" : "Off");
+    set("FrameGeneration", "MultiplierMode", mode);
+    set("FrameGeneration", "Multiplier", fixed);
+    set("DLSS-FG", "Preset", preset);
+    set("DLSS-FG", "Quality", quality);
+    set("DLSS-FG", "MaxMultiplier", "Auto");
+}
+
+bool IsNgxHostAddress(const void* address)
+{
+    HMODULE h = g_ngxHostModule.load(std::memory_order_acquire);
+    HMODULE owner = nullptr;
+    return h && GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                                   static_cast<LPCWSTR>(address), &owner) &&
+           owner == h;
+}
+
+static void* NgxHostDlssgWrapper(void* original, std::uint32_t AmdLayout::* wrapper, std::uint32_t AmdLayout::* slot,
+                                 std::uint32_t AmdLayout::* armed)
+{
+    HMODULE h = g_ngxHostModule.load(std::memory_order_acquire);
+    const AmdLayout* L = g_ngxLayout.load(std::memory_order_acquire);
+    if (!original || !h || !L || !(L->*wrapper) || g_ngxArm.load(std::memory_order_acquire) != 1 ||
+        !DlssNr::AmdBridge::NeuralHubFgServed())
+        return nullptr;
+    At<void* volatile>(h, L->*slot) = original;
+    if (armed && L->*armed)
+        At<volatile std::uint8_t>(h, L->*armed) = 1;
+    return reinterpret_cast<std::uint8_t*>(h) + L->*wrapper;
+}
+void* NgxHostDlssgSetOptions(void* original)
+{
+    return NgxHostDlssgWrapper(original, &AmdLayout::fgSetOptions, &AmdLayout::fgSetOptionsOriginal,
+                               &AmdLayout::fgSetOptionsArmed);
+}
+void* NgxHostDlssgGetState(void* original)
+{
+    return NgxHostDlssgWrapper(original, &AmdLayout::fgGetState, &AmdLayout::fgGetStateOriginal, nullptr);
+}
+
+void NgxHostFgSettingsChanged()
+{
+    HMODULE h = g_ngxHostModule.load(std::memory_order_acquire);
+    const AmdLayout* L = g_ngxLayout.load(std::memory_order_acquire);
+    if (!h || !L || !L->settingsVersion || g_ngxArm.load(std::memory_order_acquire) != 1)
+        return;
+    wchar_t path[MAX_PATH] {};
+    const DWORD length = GetModuleFileNameW(h, path, MAX_PATH);
+    if (!length || length >= MAX_PATH)
+        return;
+    const auto ini = std::filesystem::path(path).parent_path() / L"neuralhub.ini";
+    char provider[32] {};
+    GetPrivateProfileStringA("FrameGeneration", "Provider", "", provider, sizeof(provider), ini.string().c_str());
+    WriteHostFgSettings(ini, strcmp(provider, "DLSS-FG") == 0);
+    InterlockedIncrement(&At<volatile LONG>(h, L->settingsVersion));
+}
+
 namespace
 {
 ID3D12CommandList* MatchNgxPendingLists(HMODULE h, const AmdLayout* L, UINT n, ID3D12CommandList* const* lists,
@@ -444,6 +519,14 @@ void NgxSubmitted(ID3D12CommandQueue* queue, UINT n, ID3D12CommandList* const* l
         return;
     HMODULE h = g_ngxHostModule.load(std::memory_order_acquire);
     const AmdLayout* L = g_ngxLayout.load(std::memory_order_acquire);
+    // 0.9.0 on HIP (RX 6000): what its ExecuteCommandLists detour does after the game's submission, every time.
+    if (h && L && L->abi >= 3)
+    {
+        using HipNotifyFn = void (*)(UINT, ID3D12CommandList* const*);
+        if (auto notify = At<HipNotifyFn volatile>(h, L->ngxNotifyChain))
+            notify(n, lists);
+        return;
+    }
     NotifyNgxLists(h, L, queue, n, lists, false);
 }
 
@@ -622,7 +705,14 @@ bool ArmDlssNgx(HMODULE hostModule, const AmdLayout* L, const char* tag,
                 std::to_string(reinterpret_cast<std::uintptr_t>(state)) + " firstPresentFlag=" +
                 std::to_string(presentFlag) + " (" + RvaHex(L->ngxPresentFlag) + ")");
             // Step 1c: only a verified publish arms the gates.
-            if (state && presentFlag == 1)
+            // 0.9.0 maps no gate bytes: its CreateFeature-once functions pass on the published device alone and must
+            // run to open their engines.
+            if (state && presentFlag == 1 && !L->ngxGateSrInit)
+            {
+                log("AMD NGX arm: " + name + ": the feature gates open at each CreateFeature (engine self-tests)");
+                armed = true;
+            }
+            else if (state && presentFlag == 1)
             {
                 // Step 2: arm the SR/RR evaluate-gate bytes. init ("present published"), gpu
                 // (the CreateFeature-once functions run the module's own RDNA3/4 check afterwards)
@@ -700,6 +790,12 @@ bool ArmDlssNgx(HMODULE hostModule, const AmdLayout* L, const char* tag,
     State::Instance().NeuralHubArmOk = true;
     log("AMD NGX arm: " + name + ": DLSS-SR/DLSS-RR via NeuralHub host armed");
     return true;
+}
+// The hosted runtime's message boxes go to the log: a modal box would hold the game behind it.
+static int WINAPI HostMessageBox(HWND, LPCSTR text, LPCSTR caption, UINT)
+{
+    LOG_WARN("NeuralHub host message ({}): {}", caption ? caption : "", text ? text : "");
+    return IDOK;
 }
 struct Backend::Impl
 {
@@ -1309,19 +1405,6 @@ struct Backend::Impl
         // host's follows it whenever they differ. The game's own copies only fill a gap, and never replace a newer
         // one already beside the host.
         const auto library = DlssNr::AmdBridge::LibraryFolder();
-        if (L->abi >= 3)
-        {
-            // 0.9.0 serves only its NR here: every other add-on stays idle and the compute runtime is D3D12 (RX 7000
-            // and newer), which the host opens itself.
-            std::ofstream ini(folder / L"neuralhub.ini", std::ios::binary | std::ios::trunc);
-            ini << "; Written by OptiScaler on every load: the runtime is hosted, its own add-ons stay idle.\r\n"
-                   "[Upscaling]\r\nProvider=Passthrough\r\n[RayReconstruction]\r\nProvider=Passthrough\r\n"
-                   "[FrameGeneration]\r\nProvider=Off\r\n[Enhancement]\r\nProvider=Off\r\n"
-                   "[Compatibility]\r\nGpuSpoof=Off\r\nIgnoreHagsForFrameGeneration=Off\r\n";
-            if (!ini)
-                throw std::runtime_error("Could not write dlssnr_amd_host\\neuralhub.ini");
-            return folder;
-        }
         for (const auto& name : { L"nvngx_dlss.dll", L"nvngx_dlssd.dll", L"nvngx_dlssg.dll" })
         {
             const auto dst = folder / name;
@@ -1344,6 +1427,8 @@ struct Backend::Impl
                 Log("AMD runtime: dlssnr_amd_host\\" + HipRuntimeLoad::Utf8(name) + " copied from " +
                     (fromLibrary ? "OptiScaler's library folder" : "game folder"));
         }
+        if (L->abi >= 3)
+            return WriteHostIni090(folder);
         // NVIDIA's DLSS provider DLLs next to the host module arm the DLSS-SR/DLSS-RR
         // evaluate gates (GATE-REPORT-0.8.0.md): with them present this build's arm step
         // takes the game's NGX evaluates through DLSS's own network. Without them the
@@ -1415,6 +1500,31 @@ struct Backend::Impl
             ", [Debug] HipZeroCopy=" + (zeroCopy ? "1" : "0"));
         return folder;
     }
+    // 0.9.0 runs every network on one compute runtime (D3D12, or HIP on an RX 6000) and opens it itself, so its NR and
+    // its DLSS-FG run together. Each provider is on when NVIDIA's DLL it takes its weights from sits beside the host;
+    // its NR add-on stays off here (OptiScaler calls the NR stage itself), and the DLSS-FG options come from the INI.
+    std::filesystem::path WriteHostIni090(const std::filesystem::path& folder)
+    {
+        std::error_code ec;
+        const bool sr = std::filesystem::exists(folder / L"nvngx_dlss.dll", ec);
+        const bool rr = std::filesystem::exists(folder / L"nvngx_dlssd.dll", ec);
+        const LUID luid = device->GetAdapterLuid();
+        const bool fg = DlssNr::AmdBridge::NeuralHubFgInstalled() && DlssNr::AmdBridge::HostD3d12Supported(&luid);
+        {
+            std::ofstream ini(folder / L"neuralhub.ini", std::ios::binary | std::ios::trunc);
+            ini << "; Written by OptiScaler on every load: the runtime is hosted.\r\n[Upscaling]\r\nProvider="
+                << (sr ? "DLSS-SR" : "Passthrough") << "\r\n[DLSS-SR]\r\nModel=Auto\r\n[RayReconstruction]\r\nProvider="
+                << (rr ? "DLSS-RR" : "Passthrough") << "\r\n[Enhancement]\r\nProvider=Off\r\n[Compatibility]\r\n"
+                << "GpuSpoof=" << (fg ? "Streamline" : "Off")
+                << "\r\nIgnoreHagsForFrameGeneration=" << (fg ? "Auto" : "Off") << "\r\n";
+            if (!ini)
+                throw std::runtime_error("Could not write dlssnr_amd_host\\neuralhub.ini");
+        }
+        WriteHostFgSettings(folder / L"neuralhub.ini", fg);
+        Log(std::string("AMD runtime: neuralhub.ini: DLSS-SR ") + (sr ? "on" : "off (no nvngx_dlss.dll)") +
+            ", DLSS-RR " + (rr ? "on" : "off (no nvngx_dlssd.dll)") + ", DLSS-FG " + (fg ? "on" : "off"));
+        return folder;
+    }
     // abi 3: the runtime reads its weights from its own folder. Its network is CC (dlssnr_on_amd_weights_cc.bin) when the
     // nvngx_dlssnr.dll it is given has it (310.9.16 and later), HT (dlssnr_on_amd_weights.bin) otherwise, and with no
     // DLL at all whichever weights file is there, CC first. The DLL and the weights files come from beside the passes,
@@ -1445,6 +1555,13 @@ struct Backend::Impl
                 break;
             }
         }
+        // With nothing to build from, the runtime's own weights step stops the game with a message box: say it here.
+        if (!std::filesystem::exists(folder / L"nvngx_dlssnr.dll") &&
+            !std::filesystem::exists(folder / L"dlssnr_on_amd_weights_cc.bin") &&
+            !std::filesystem::exists(folder / L"dlssnr_on_amd_weights.bin"))
+            throw std::runtime_error("danielblnc " + std::string(L->name) +
+                                     " has no NR weights: put nvngx_dlssnr.dll (310.9.16 or later for the CC network) "
+                                     "or dlssnr_on_amd_weights.bin beside OptiScaler; DLSS-SR/RR/FG are not affected");
         At<int>(h, L->model) = 0;
         At<uint8_t>(h, L->weightsOnce) = 1;
         reinterpret_cast<void (*)(bool)>(reinterpret_cast<uintptr_t>(h) + L->modelResolve)(true);
@@ -1555,14 +1672,15 @@ struct Backend::Impl
             throw std::runtime_error("Mixed AMD runtime versions across passes");
         L = identified;
         Log(std::string("AMD runtime ") + L->name);
-        // From 0.9.0 the network runs on the host's D3D12 compute runtime, which has no code for a GPU before RDNA3 here.
+        // From 0.9.0 the networks run on the host's D3D12 compute runtime (RX 7000 and newer) or, on an RX 6000, on
+        // AMD's HIP runtime from the HIP SDK, which the host opens itself in place of D3D12 (no DLSS-FG there).
         if (L->abi >= 3)
         {
             const LUID luid = device->GetAdapterLuid();
-            if (!DlssNr::AmdBridge::HostD3d12Supported(&luid))
+            if (!DlssNr::AmdBridge::HostD3d12Supported(&luid) && !DlssNr::AmdBridge::HostHipSupported(&luid))
                 throw std::runtime_error("danielblnc " + std::string(L->name) +
-                                         " runs on RX 7000 and newer cards (its D3D12 runtime); pick mochizuki or an "
-                                         "earlier danielblnc on this GPU");
+                                         " runs on RX 6000 (HIP SDK) and newer cards; pick mochizuki or an earlier "
+                                         "danielblnc on this GPU");
         }
         else
             InitHip();
@@ -1577,11 +1695,19 @@ struct Backend::Impl
             hostFolder = PrepareHostModule(path);
             h = RuntimeHostLoad::LoadHost((hostFolder / L"neuralhub_host.dll").c_str(), L);
             runtime[i] = h;
+            if (L->messageBoxIat)
+            {
+                auto import = reinterpret_cast<void**>(reinterpret_cast<uintptr_t>(h) + L->messageBoxIat);
+                DWORD protection = 0;
+                if (VirtualProtect(import, sizeof(void*), PAGE_READWRITE, &protection))
+                {
+                    InterlockedExchangePointer(import, reinterpret_cast<void*>(&HostMessageBox));
+                    VirtualProtect(import, sizeof(void*), protection, &protection);
+                }
+            }
             Log("AMD runtime host mode: loaded as neuralhub_host.dll, its hooks and interceptors off; host owns "
                 "submission and configuration");
-            if (L->abi >= 3)
-                PrepareD3d12Weights(h, hostFolder);
-            else if (!std::filesystem::exists(weights))
+            if (L->abi < 3 && !std::filesystem::exists(weights))
                 weights = BuildHostWeights(h, hostFolder);
         }
         else
@@ -1647,6 +1773,9 @@ struct Backend::Impl
         // routed into this module pass the gates on an AMD GPU. Idempotent, once per process.
         if (L->ngxPublishSlot)
             ArmDlssNgx(h, L, L->name, [this](const std::string& s) { Log(s); });
+        // After the arm: without NR weights only the NR fails, DLSS-SR/RR/FG stay served.
+        if (L->abi >= 3)
+            PrepareD3d12Weights(h, hostFolder);
         if (L->configuredInline)
             At<uint8_t>(h, L->configuredInline) = 1;
         if (L->interop)
@@ -3125,6 +3254,7 @@ void Backend::Submitted(ID3D12CommandQueue* queue, UINT n, ID3D12CommandList* co
         sl.completion.store(value);
         sl.submission.Submit(GetTickCount64());
         p->RetireSubmission(false, "Submitted");
+        NgxSubmitted(queue, n, lists);
         return;
     }
     // Notify uses this slot's recorded pass count. 0 = the runtime refused (no HIP job).

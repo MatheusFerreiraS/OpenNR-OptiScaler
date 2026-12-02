@@ -225,6 +225,21 @@ struct AmdLayout
     // addons (stage 0 phase 4). Host mode has no such detour, and the game's swapchain under Streamline answers no
     // GetDevice(ID3D12CommandQueue), so every present was turned away ("not on our device") until the client called it.
     std::uint32_t swapchainCreated = 0;
+    // The settings version every option reader caches against (0.9.0: 0xed4248); its own setters bump it after writing
+    // neuralhub.ini, and so does a host that rewrites options there while the game runs.
+    std::uint32_t settingsVersion = 0;
+    // 0.9.0's DLSS-FG multiplier ([FrameGeneration] MultiplierMode / Multiplier) is applied by its wrappers of the game's
+    // slDLSSGSetOptions (fgSetOptions; the original in fgSetOptionsOriginal, fgSetOptionsArmed set) and slDLSSGGetState
+    // (fgGetState, original in fgGetStateOriginal), which it installs through a hook of sl.interposer's
+    // slGetFeatureFunction that host mode never places; the client hands its own calls through them instead.
+    std::uint32_t fgSetOptions = 0;
+    std::uint32_t fgSetOptionsOriginal = 0;
+    std::uint32_t fgSetOptionsArmed = 0;
+    std::uint32_t fgGetState = 0;
+    std::uint32_t fgGetStateOriginal = 0;
+    // The host module's MessageBoxA import: its fatal paths (no NR weights, compute failures) show a modal box, which in
+    // host mode would stop the game behind it; the client points it at a logger instead. 0 = not mapped.
+    std::uint32_t messageBoxIat = 0;
     // 0.9.0 and later (abi 3): RX 7000 / RX 9000 run every network on the host's D3D12 compute runtime, and the HIP
     // job builder behind Record is gone. The NR add-on's stage function (nrStage, int(int point, StageContext*))
     // records the network into the command list of the bundle it is given and hands back its own corrected copy of
@@ -881,6 +896,7 @@ inline constexpr AmdLayout kAmd080 {
     .stageDispatch = 0x849e0,
     .fgMultiFrameCountMax = 0x1a04654,
     .swapchainCreated = 0x11f10,
+    .messageBoxIat = 0x19cd830,
 };
 
 // 0.9.0 runtime (SHA 2a45c7cd), public since 2026-11-18. NeuralHub_v0.9.0_setup.exe (NSIS) holds neuralhub.exe, which
@@ -891,6 +907,13 @@ inline constexpr AmdLayout kAmd080 {
 // command list through the D3D12 compute runtime, which the host opens on its device (computeOpen). The bundle grew
 // by eight bytes (an upscaler context id at +0x70). Mapped by string anchors and the settings copy (0x13820) against
 // 0.8.0; the NR model CC needs nvngx_dlssnr.dll 310.9.16 or later beside the module.
+// NGX host (DLSS-SR, DLSS-RR, DLSS-FG): GetState (0x61f0, in the host table's slot 0xedca10) reports the seeded device
+// at state+0x10 (0xef09d8), which is all the CreateFeature-once functions (SR 0x270a0, RR 0x48fe0, FG 0x5c410) wait
+// for; they then open their engines themselves (EnsureCompute, the per-unit self-tests, SR's K/J check), so no gate
+// byte is written (writing SR 0xedcf70 / RR 0xede888 first would skip that). SR and RR record into the game's list.
+// On an RX 6000 the compute runtime is HIP: the ExecuteCommandLists detour then calls the function at ngxNotifyChain
+// (0xef09e0, void(UINT count, ID3D12CommandList* const*), set by the HIP open only) after the game's submission.
+// Present stage as in 0.8.0: presentBefore 0x9b40, counter 0xee09d0, dispatch 0x7e210, swapchainCreated 0x9550.
 inline constexpr AmdLayout kAmd090 {
     .name = "0.9.0",
     .size = 15692800,
@@ -928,9 +951,25 @@ inline constexpr AmdLayout kAmd090 {
     .passStructure = 0xedccf0,
     .passSkin = 0xedccfc,
     .passTone = 0xedcd08,
+    .ngxPublishSlot = 0xedca10,
+    .ngxPublishFn = 0x61f0,
+    .ngxPresentFlag = 0xef09d8,
     .nrStageCallback = 0x1fc30,
+    .ngxNotifyChain = 0xef09e0,
     .computeOpen = 0xcf960,
     .computeState = 0xef0a38,
+    .presentBefore = 0x9b40,
+    .presentCounter = 0xee09d0,
+    .stageDispatch = 0x7e210,
+    .fgMultiFrameCountMax = 0xedee94,
+    .swapchainCreated = 0x9550,
+    .settingsVersion = 0xed4248,
+    .fgSetOptions = 0x4ce90,
+    .fgSetOptionsOriginal = 0xefd8f8,
+    .fgSetOptionsArmed = 0xedecd2,
+    .fgGetState = 0x4d6d0,
+    .fgGetStateOriginal = 0xefd900,
+    .messageBoxIat = 0xe96878,
     .nrStage = 0x1e970,
     .model = 0xedcd28,
     .modelResolve = 0x14f70,

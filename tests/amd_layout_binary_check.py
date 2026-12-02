@@ -47,14 +47,15 @@ HOSTLOAD_H = ROOT / "OptiScaler/dlssnr/amd/RuntimeHostLoad.h"
 CODE = ("init", "record", "notify", "shutdown", "graphicsWaitBegin",
         "processInit", "detourAttachEx", "requestStage", "prepareWeights", "initCallbackFn",
         "computeOpen", "nrStageCallback", "presentBefore", "stageDispatch", "swapchainCreated", "nrStage",
-        "modelResolve")
+        "modelResolve", "fgSetOptions", "fgGetState")
 # Code members that are leaf functions: no .pdata entry of their own, so they are pinned by their
 # first bytes instead (formatEnum: add ecx,-2; cmp ecx,0x59, the DXGI_FORMAT range switch; ngxPublishFn:
-# mov rax,[rip+...], the publish leaf, whose address the services init also stores in the GetState slot).
-LEAF = {"formatEnum": "83 c1 fe 83 f9 59", "ngxPublishFn": "48 8b 05"}
+# mov rax,[rip+...] on 0.8.0, movabs rax,<size 0x18 version 1> on 0.9.0: the publish leaf, whose address the
+# services init also stores in the GetState slot). Alternatives are split by "|".
+LEAF = {"formatEnum": "83 c1 fe 83 f9 59", "ngxPublishFn": "48 8b 05|48 b8 18 00 00 00 01 00 00 00"}
 DISPATCH = ("waitDispatchInit", "waitDispatchFallback", "waitDispatchSlices", "waitDispatchFinish")
 NOT_DATA = set(CODE) | set(DISPATCH) | set(LEAF) | {"name", "size", "sha256", "d3dCompileIat", "graphicsWaitEnd",
-                                                     "abi"}
+                                                     "abi", "messageBoxIat"}
 # [DlssNrOnAmd] key -> layout member, for the options the runtime's INI reader stores directly.
 INI_KEYS = {
     "Enabled": "enabled", "Temporal": "temporal", "UseFsrInputs": "fsrInputs", "UseDepth": "depthPresent",
@@ -129,6 +130,21 @@ ANCHORS = {
         ('onceFlag', 0x5ed7a, '86 15', '', 0x5ed30, None),  # NeuralHub_HostStart: xchg byte [onceFlag],dl
         ('passCount', 0x13b74, '89 05', '', 0x13820, None),  # DLSS-NR.Passes clamped to 1..3
         ('quality', 0x14697, '89 05', '', 0x13820, None),  # DLSS-NR.Quality: 2 Superfast, 1 Fast, 0 Reference
+        # NGX host: the services init (0xb2b0) puts GetState in the host table's slot; the leaf writes "device seeded"
+        # into the state the SR / RR / FG once-functions read. Present stage, notify, FG ceiling and FG wrappers.
+        ('ngxPublishFn', 0xb400, '48 8d 05', '', 0xb2b0, None),  # lea rax,[ngxPublishFn]
+        ('ngxPublishSlot', 0xb407, '48 89 05', '', 0xb2b0, None),  # mov [ngxPublishSlot],rax
+        ('ngxPresentFlag', 0x6223, '89 0d', '', None, None),  # the leaf: mov [ngxPresentFlag],ecx after setne cl
+        ('ngxNotifyChain', 0x99e8, '48 8b 05', '', 0x99d0, None),  # ExecuteCommandLists detour: mov rax,[chain]
+        ('presentCounter', 0x9e5c, 'f0 48 0f c1 05', '', 'presentBefore', None),  # lock xadd [presentCounter],rax
+        ('fgMultiFrameCountMax', 0x56e1e, '8b 1d', '', 0x56ab0, None),  # 'FG addon registered ... MultiFrameCountMax'
+        ('settingsVersion', 0xcf199, 'f0 ff 05', '', 0xceef0, None),  # a setter: lock inc [settingsVersion]
+        ('settingsVersion', 0x1d02b, '3b 05', '', 0x1cfe0, None),  # NR's refresh compares with it
+        ('fgGetState', 0x4d89d, '48 8d 15', '', 0x4d820, None),  # slGetFeatureFunction hook: the GetState wrapper
+        ('fgGetStateOriginal', 0x4d8b7, '4c 89 35', '', 0x4d820, None),  # mov [fgGetStateOriginal],r14
+        ('fgSetOptions', 0x4d8c6, '48 8d 0d', '', 0x4d820, None),  # the SetOptions wrapper
+        ('fgSetOptionsOriginal', 0x4d8d8, '4c 89 35', '', 0x4d820, None),  # mov [fgSetOptionsOriginal],r14
+        ('fgSetOptionsArmed', 0x4d8e2, 'c6 05', '01', 0x4d820, None),  # mov byte [fgSetOptionsArmed],1
     ],
     "0.8.0": [
         ('device', 0x123c0, '48 83 3d', '00', 'notify', None),  # cmp qword [device],0 after call [trampoline]
@@ -687,7 +703,8 @@ def check_layout(image, layout, bootstrap, start_bytes, check):
                   f"{name} {f[name]:#x} is a .pdata function start in .text")
     for name, head in LEAF.items():
         if f[name]:
-            rva, head = f[name], bytes.fromhex(head)
+            rva, heads = f[name], [bytes.fromhex(h) for h in head.split("|")]
+            head = next((h for h in heads if image.img[rva:rva + len(h)] == h), heads[0])
             inside = [b for b, e in image.funcs.items() if b <= rva < e]
             check(image.section(rva) == ".text" and not inside and image.img[rva:rva + len(head)] == head,
                   f"{name} {rva:#x} is a leaf in .text outside every .pdata range, starting {head.hex(' ')}")
@@ -713,6 +730,9 @@ def check_layout(image, layout, bootstrap, start_bytes, check):
     check(not stray, f"{len(data)} data fields inside .data [{data_va:#x}..{data_va + data_size:#x})"
           + (f" -- outside: {', '.join(stray)}" if stray else ""))
 
+    if f["messageBoxIat"]:
+        check(image.imports.get(f["messageBoxIat"], "").endswith("!MessageBoxA"),
+              f"messageBoxIat {f['messageBoxIat']:#x} is the MessageBoxA slot")
     compile_slots = [rva for rva, name in image.imports.items() if name.endswith("!D3DCompile")]
     if f["d3dCompileIat"]:
         check(f["d3dCompileIat"] in compile_slots, f"d3dCompileIat {f['d3dCompileIat']:#x} is the D3DCompile slot")

@@ -644,6 +644,9 @@ bool Config::Reload(std::filesystem::path iniPath)
             NrBackend.set_from_config(readString("DlssNr", "NrBackend", true));
             HostComputeBackend.set_from_config(readString("DlssNr", "HostComputeBackend"));
             HostZeroCopy.set_from_config(readBool("DlssNr", "HostZeroCopy"));
+            HostFgMultiplier.set_from_config(readString("DlssNr", "HostFgMultiplier"));
+            HostFgPreset.set_from_config(readString("DlssNr", "HostFgPreset"));
+            HostFgQuality.set_from_config(readString("DlssNr", "HostFgQuality"));
             LmxxfDiagnostic.set_from_config(readString("DlssNr", "LmxxfDiagnostic", true));
             // true/false only; missing or "auto" => false (do not enable FitLarge by accident).
             {
@@ -2020,6 +2023,9 @@ bool Config::SaveIni()
         ini.SetValue("DlssNr", "HostComputeBackend",
                      Instance()->HostComputeBackend.value_for_config().value_or("auto").c_str());
         ini.SetValue("DlssNr", "HostZeroCopy", GetBoolValue(Instance()->HostZeroCopy.value_for_config()).c_str());
+        ini.SetValue("DlssNr", "HostFgMultiplier", Instance()->HostFgMultiplier.value_for_config().value_or("auto").c_str());
+        ini.SetValue("DlssNr", "HostFgPreset", Instance()->HostFgPreset.value_for_config().value_or("auto").c_str());
+        ini.SetValue("DlssNr", "HostFgQuality", Instance()->HostFgQuality.value_for_config().value_or("auto").c_str());
         ini.SetValue("DlssNr", "LmxxfDiagnostic",
                      Instance()->LmxxfDiagnostic.value_for_config().value_or("auto").c_str());
         ini.SetValue("DlssNr", "LmxxfFitLarge", GetBoolValue(Instance()->LmxxfFitLarge.value_for_config()).c_str());
