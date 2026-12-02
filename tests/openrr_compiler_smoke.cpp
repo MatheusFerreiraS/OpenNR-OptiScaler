@@ -6,10 +6,12 @@
 // another output size (5/6 of the scene's, and back), as a game does on a resolution change. Each phase runs until
 // GetInfo says the asked kernel set runs and the network is ready, then a few frames more. The process's local VRAM is
 // printed after each phase; the run fails when, 3 s after the last release, it is over 150 MB above the first phase's
-// (the runtime frees a destroyed feature 2 s after its Destroy).
+// (the runtime frees a destroyed feature 2 s after its Destroy). Then the Mode flips <modes> times between Legacy and
+// New (the menu's OpenNrRr::SetMode), live, without a new feature: with ACO, Legacy runs the LLPC kernels (GetInfo
+// compiler 2) and New the ACO ones.
 //
 //   openrr_compiler_smoke.exe <scene dir> <out dir> [frames after ready = 8] [max frames a phase = 600]
-//                             [switches = 2] [resizes = 0]
+//                             [switches = 2] [resizes = 0] [modes = 0]
 //
 // The folder holds OptiScaler.dll + .pdb, OptiScaler.ini ([OpenNR-RR] Enabled=true, NrOnDenoised=off), the runtime
 // (OpenNrRrRuntime.dll) and opennr-rr\ (shaders, shaders-aco, aco, nvngx_dlssd.dll). Exit code 0 when every phase
@@ -115,6 +117,7 @@ int main(int argc, char** argv)
         const std::string scene = argv[1], outdir = argv[2];
         const int after = argc > 3 ? atoi(argv[3]) : 8, maxFrames = argc > 4 ? atoi(argv[4]) : 600;
         const int switches = argc > 5 ? atoi(argv[5]) : 2, resizes = argc > 6 ? atoi(argv[6]) : 0;
+        const int modes = argc > 7 ? atoi(argv[7]) : 0;
         // the scene's sizes and frame count, from sequence.json (no JSON parser needed for three numbers)
         const std::string seq(reinterpret_cast<const char*>(read_file(scene + "/sequence.json").data()));
         auto pair = [&](const char* key, uint32_t& a, uint32_t& b)
@@ -144,6 +147,8 @@ int main(int argc, char** argv)
         auto setCompiler = (void (*)(uint32_t, unsigned int)) symbol(opti, L"OpenNrRr::SetCompiler");
         auto info = (bool (*)(OnrRrInfo&)) symbol(opti, L"OpenNrRr::Info");
         auto acoMissing = (const std::string& (*) ()) symbol(opti, L"OpenNrRr::AcoMissing");
+        auto setMode = modes ? (void (*)(const char*)) symbol(opti, L"OpenNrRr::SetMode") : nullptr;
+        auto fastState = (int (*)()) symbol(opti, L"OpenNrRr::FastModeState");
 
         IDXGIFactory6* f = nullptr;
         check(CreateDXGIFactory2(0, IID_PPV_ARGS(&f)), "CreateDXGIFactory2");
@@ -311,10 +316,13 @@ int main(int argc, char** argv)
         printf("feature created, handle %u; ACO files: %s\n", handle->Id, acoMissing().empty() ? "there" : acoMissing().c_str());
 
         uint32_t frame = 0;
-        auto run = [&](const char* phase, uint32_t want) -> bool
+        // want: 1 the ACO set (GetInfo compiler 1 or 2), 0 LLPC; mode: the fast mode state asked for (0 Legacy, 1 New),
+        // -1 any
+        auto run = [&](const char* phase, uint32_t want, int mode = -1) -> bool
         {
             int readyFrames = -1;
             uint32_t lastCompiler = 99, lastState = 99;
+            int lastFast = 99;
             const auto t0 = std::chrono::steady_clock::now();
             for (int i = 0; i < maxFrames; ++i, ++frame)
             {
@@ -358,15 +366,17 @@ int main(int argc, char** argv)
 
                 OnrRrInfo in {};
                 const bool have = info(in);
-                if (have && (in.compiler != lastCompiler || in.state != lastState))
+                const int fast = fastState();
+                if (have && (in.compiler != lastCompiler || in.state != lastState || fast != lastFast))
                 {
-                    printf("  %s frame %u (+%.1f s): state %u, kernels %s%s%s, %s\n", phase, frame,
+                    printf("  %s frame %u (+%.1f s): state %u, kernels %s%s%s, mode %d, %s\n", phase, frame,
                            std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(), in.state,
-                           in.compiler == 1 ? "ACO" : "LLPC", in.compiler_message[0] ? ", ACO not used: " : "",
-                           in.compiler_message, in.message);
-                    lastCompiler = in.compiler, lastState = in.state;
+                           in.compiler == 2 ? "ACO (Legacy: LLPC)" : in.compiler == 1 ? "ACO" : "LLPC",
+                           in.compiler_message[0] ? ", ACO not used: " : "", in.compiler_message, fast, in.message);
+                    lastCompiler = in.compiler, lastState = in.state, lastFast = fast;
                 }
-                if (readyFrames < 0 && have && in.state == ONR_RR_STATE_READY && in.compiler == want)
+                if (readyFrames < 0 && have && in.state == ONR_RR_STATE_READY && (in.compiler != 0) == (want != 0) &&
+                    (mode < 0 || fast == mode))
                     readyFrames = 0;
                 if (readyFrames >= 0 && ++readyFrames > after)
                 {
@@ -392,7 +402,8 @@ int main(int argc, char** argv)
                     return true;
                 }
             }
-            printf("%s: FAIL, the asked kernel set (%s) never ran in %d frames\n", phase, want ? "ACO" : "LLPC", maxFrames);
+            printf("%s: FAIL, the asked kernel set (%s, mode %d) never ran in %d frames\n", phase, want ? "ACO" : "LLPC",
+                   mode, maxFrames);
             return false;
         };
 
@@ -422,6 +433,14 @@ int main(int argc, char** argv)
             submit();
             snprintf(phase, sizeof phase, "r%02d_%ux%u", i + 1, ow, oh);
             ok = run(phase, want) && ok;
+            vramMax = std::max(vramMax, vramMb());
+        }
+        for (int i = 0; i < modes; ++i)
+        {
+            const bool legacy = (i & 1) == 0;
+            setMode(legacy ? "legacy" : "new");
+            snprintf(phase, sizeof phase, "m%02d_%s", i + 1, legacy ? "legacy" : "new");
+            ok = run(phase, want, legacy ? 0 : 1) && ok;
             vramMax = std::max(vramMax, vramMb());
         }
         printf("process VRAM: %.0f MB after the first phase, at most %.0f MB after the others\n", vram0, vramMax);
