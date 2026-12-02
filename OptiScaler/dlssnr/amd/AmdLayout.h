@@ -225,6 +225,17 @@ struct AmdLayout
     // addons (stage 0 phase 4). Host mode has no such detour, and the game's swapchain under Streamline answers no
     // GetDevice(ID3D12CommandQueue), so every present was turned away ("not on our device") until the client called it.
     std::uint32_t swapchainCreated = 0;
+    // 0.9.0 and later (abi 3): RX 7000 / RX 9000 run every network on the host's D3D12 compute runtime, and the HIP
+    // job builder behind Record is gone. The NR add-on's stage function (nrStage, int(int point, StageContext*))
+    // records the network into the command list of the bundle it is given and hands back its own corrected copy of
+    // the colour in the stage context; the host builds that bundle itself (BundleV3 in AmdPreSr.cpp). model is the
+    // [DLSS-NR] Model int (0 Auto, 1 HT, 2 CC), modelResolve (void(bool)) picks the network the weights come from,
+    // as the add-on's first present does before prepareWeights, and resetHistory is the byte the add-on reads as
+    // "Enabled -> 1: history reset" on its next job. quality is an int on abi 3: 0 Reference, 1 Fast, 2 Superfast.
+    std::uint32_t nrStage = 0;
+    std::uint32_t model = 0;
+    std::uint32_t modelResolve = 0;
+    std::uint32_t resetHistory = 0;
 };
 
 // 0.2.17 pass DLL, SHA256 bc97f3b0...
@@ -872,8 +883,62 @@ inline constexpr AmdLayout kAmd080 {
     .swapchainCreated = 0x11f10,
 };
 
+// 0.9.0 runtime (SHA 2a45c7cd), public since 2026-11-18. NeuralHub_v0.9.0_setup.exe (NSIS) holds neuralhub.exe, which
+// carries the runtime as a Windows-compression (LZMS) buffer in .rdata (file offset 0x13c5f30, 13,477,078 bytes) and
+// installs it as runtime\v0.9.0\neuralhub_host.dll. Same host-module contract as 0.8.0 (loaded as
+// neuralhub_host.dll, DetourAttachEx and RequestStage neutralised, process init run by the host), but there is no
+// Record, no HIP engine on RDNA3/RDNA4 and no [Compute] Backend: the NR add-on records its network into the given
+// command list through the D3D12 compute runtime, which the host opens on its device (computeOpen). The bundle grew
+// by eight bytes (an upscaler context id at +0x70). Mapped by string anchors and the settings copy (0x13820) against
+// 0.8.0; the NR model CC needs nvngx_dlssnr.dll 310.9.16 or later beside the module.
+inline constexpr AmdLayout kAmd090 {
+    .name = "0.9.0",
+    .size = 15692800,
+    .sha256 = Sha256FromHex("2a45c7cd9714af30314997574237547f83d58f3b1f0c9bfcec48331f01b40c53"),
+    .device = 0xef0978,
+    .queue = 0xef0980,
+    .nativeFailure = 0xedcbea,
+    .depthInverted = 0xedcc30,
+    .explicitDepth = 0xedcc34,
+    .enabled = 0xedcc3c,
+    .temporal = 0xedcc3d,
+    .depthPresent = 0xedcc3e,
+    .tonemap = 0xedcc40,
+    .tone = 0xedcc4c,
+    .structure = 0xedcc50,
+    .skin = 0xedcc54,
+    .charMask = 0xedcc5c,
+    .toneChannels = 0xedcc60,
+    .scale = 0xedcc58,
+    .style = 0xedcc64,
+    .toneCurve = 0xedcc68,
+    .toneLift = 0xedcc6c,
+    .useGameExposure = 0xedcc70,
+    .quality = 0xedcc74,
+    .abi = 3,
+    .processInit = 0x5edd0,
+    .onceFlag = 0xee0642,
+    .detourAttachEx = 0x1e5ec0,
+    .requestStage = 0x8e8f0,
+    .formatEnum = 0x4a00,
+    .prepareWeights = 0x16c80,
+    .weightsOnce = 0xedcbe9,
+    .passCount = 0xedcce0,
+    .passStyle = 0xedcce4,
+    .passStructure = 0xedccf0,
+    .passSkin = 0xedccfc,
+    .passTone = 0xedcd08,
+    .nrStageCallback = 0x1fc30,
+    .computeOpen = 0xcf960,
+    .computeState = 0xef0a38,
+    .nrStage = 0x1e970,
+    .model = 0xedcd28,
+    .modelResolve = 0x14f70,
+    .resetHistory = 0xedcc95,
+};
+
 inline constexpr const AmdLayout* kAmdLayouts[] = { &kAmd0217, &kAmd03,  &kAmd031, &kAmd040, &kAmd041, &kAmd042,
-                                                    &kAmd043,  &kAmd050, &kAmd051, &kAmd060, &kAmd080 };
+                                                    &kAmd043,  &kAmd050, &kAmd051, &kAmd060, &kAmd080, &kAmd090 };
 
 // Compile-time sanity: the hex helper must land on the first/last digest byte
 // of each known runtime. A wrong-length literal already fails Sha256FromHex;
@@ -889,4 +954,5 @@ static_assert(kAmd050.sha256.bytes[0] == 0xcd && kAmd050.sha256.bytes[31] == 0x1
 static_assert(kAmd051.sha256.bytes[0] == 0x49 && kAmd051.sha256.bytes[31] == 0xcd);
 static_assert(kAmd060.sha256.bytes[0] == 0x19 && kAmd060.sha256.bytes[31] == 0x21);
 static_assert(kAmd080.sha256.bytes[0] == 0xbe && kAmd080.sha256.bytes[31] == 0xb8);
+static_assert(kAmd090.sha256.bytes[0] == 0x2a && kAmd090.sha256.bytes[31] == 0x53);
 } // namespace AmdPreSr

@@ -476,7 +476,8 @@ AmdPreSr::Settings SettingsFromConfig(const Config& cfg, float modelScale)
     s.strength = cfg.DlssNrRenoComposition.value_or_default()
                      ? 1.f
                      : std::clamp(cfg.AmdEffectStrength.value_or_default(), 0.f, 2.f);
-    s.fast = cfg.AmdQuality.value_or_default() == 0;
+    s.fast = cfg.AmdQuality.value_or_default() != 1;
+    s.superfast = cfg.AmdQuality.value_or_default() == 2;
     s.toneCurve = UINT(std::clamp(cfg.AmdToneCurve.value_or_default(), 0, 1));
     s.toneLift = std::clamp(cfg.AmdToneLift.value_or_default(), 0.f, .25f);
     s.gameExposure = cfg.AmdUseGameExposure.value_or_default();

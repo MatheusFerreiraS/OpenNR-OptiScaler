@@ -100,8 +100,10 @@ struct Settings
     float tone = 0, structure = 1, skin = 1;
     // Share of the network's effect, 1 = the runtime's default Scale of 4/128.
     float strength = 1;
-    // The runtime's Quality: true = fast, false = reference (0.4.2 and later).
+    // The runtime's Quality: true = fast, false = reference (0.4.2 and later). superfast: 0.9.0's third level
+    // (RX 7000 and RX 6000; on RX 9000 the runtime runs Fast), Fast on every runtime before it.
     bool fast = true;
+    bool superfast = false;
     // The runtime's ToneCurve: 0 Reinhard, 1 ACES (0.4.0 and later).
     UINT toneCurve = 0;
     // The runtime's ToneLift (0-0.25) and UseGameExposure (false = its own auto-exposure), 0.4.0 and later.
