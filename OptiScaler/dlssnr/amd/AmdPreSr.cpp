@@ -1131,7 +1131,9 @@ struct Backend::Impl
             {
                 ++completedFrames;
                 lastCompleted = lastSubmitted;
-                status = "Completed AMD pre-SR passes=" + std::to_string(passCount) + " at " + std::to_string(width) +
+                // A hosted runtime (0.8.0 on) runs its passes inside one job: the count is the runtime's.
+                status = "Completed AMD pre-SR passes=" +
+                         std::to_string(L && L->abi >= 2 ? runtimePasses : passCount) + " at " + std::to_string(width) +
                          "x" + std::to_string(height);
                 if (completedFrames <= 3 || completedFrames % 120 == 0)
                     Log(status);
