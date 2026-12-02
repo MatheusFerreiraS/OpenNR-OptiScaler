@@ -676,11 +676,15 @@ const std::string& AcoMissing()
     return why;
 }
 
+bool CompilerIsAco()
+{
+    return _stricmp(Config::Instance()->OpenNrRrCompiler.value_or_default().c_str(), "llpc") != 0 && AcoMissing().empty();
+}
+
 uint32_t CompilerChoice()
 {
-    return _stricmp(Config::Instance()->OpenNrRrCompiler.value_or_default().c_str(), "aco") == 0 && AcoMissing().empty()
-               ? 1
-               : 0;
+    return _stricmp(Config::Instance()->OpenNrRrCompiler.value_or_default().c_str(), "llpc") == 0 ? ONR_RR_COMPILER_LLPC
+                                                                                                    : ONR_RR_COMPILER_DEFAULT;
 }
 
 // not inlined: tests\openrr_compiler_smoke.cpp calls it through the PDB, as the menu does

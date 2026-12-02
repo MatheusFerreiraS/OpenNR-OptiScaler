@@ -3601,16 +3601,16 @@ void MenuCommon::RenderOpenRrModeCombo(RenderMenuContext& ctx)
     if (!acoMissing.empty())
         ImGui::BeginDisabled();
     const char* compilers[] = { "LLPC", "ACO" };
-    int compiler = int(OpenNrRr::CompilerChoice());
-    if (ImGui::Combo("Compiler", &compiler, compilers, 2) && uint32_t(compiler) != OpenNrRr::CompilerChoice())
+    int compiler = OpenNrRr::CompilerIsAco() ? 1 : 0;
+    if (ImGui::Combo("Compiler", &compiler, compilers, 2) && (compiler == 1) != OpenNrRr::CompilerIsAco())
         OpenNrRr::SetCompiler(uint32_t(compiler), ctx.currentFeature->Handle()->Id);
     if (!acoMissing.empty())
         ImGui::EndDisabled();
     ShowTooltip(!acoMissing.empty() ? ("ACO not available: " + acoMissing + ".").c_str()
-                                    : "LLPC: the default kernels, compiled by the driver (as OpenRR 0.1.7).\n"
-                                      "ACO: TheAutomatic's kernel set with its offline ACO records. On a synthetic\n"
-                                      "test its New mode is closer to an RTX 50 card's output, and the default one\n"
-                                      "to an RTX 30's; New also costs about 5% less GPU time, Legacy about 7% more.\n"
+                                    : "ACO (default): TheAutomatic's kernel set with its offline ACO records. On a\n"
+                                      "synthetic test its New mode is closer to an RTX 50 card's output, LLPC's to an\n"
+                                      "RTX 30's; New also costs about 10% less GPU time, Legacy about 6% more.\n"
+                                      "LLPC: the kernels of OpenRR 0.1.7, compiled by the driver. Vulkan games run LLPC.\n"
                                       "Switching recreates OpenRR: a short hitch, the kernels are built again (a few\n"
                                       "seconds the first time) and the image starts over without history.\n"
                                       "RX 9000 only; saved with the INI.");

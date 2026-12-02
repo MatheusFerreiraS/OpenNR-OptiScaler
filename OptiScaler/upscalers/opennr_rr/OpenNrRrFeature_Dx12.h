@@ -44,7 +44,10 @@ int FastModeState();
 int Fp8State();
 // Why the ACO kernel set cannot be picked (its kernels or records are not in the opennr-rr folder); empty when it can.
 const std::string& AcoMissing();
-// [OpenNR-RR] Compiler as OnrRrCreateInfo.compiler: 1 for aco when its files are there, else 0 (llpc).
+// [OpenNR-RR] Compiler in the menu: aco (the default) when its files are there.
+bool CompilerIsAco();
+// [OpenNR-RR] Compiler as OnrRrCreateInfo.compiler: llpc asks for it, aco leaves the runtime's default (the ACO set on
+// D3D12 when its files are there, LLPC on Vulkan).
 uint32_t CompilerChoice();
 // The menu's Compiler choice: kept in the config and the feature recreated with it (as OpenSR's preset).
 void SetCompiler(uint32_t compiler, unsigned int handleId);

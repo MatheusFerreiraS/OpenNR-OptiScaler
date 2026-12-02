@@ -99,6 +99,13 @@ enum OnrRrBackendChoice {
     ONR_RR_BACKEND_CHOICE_VULKAN = 2,
 };
 
+// OnrRrCreateInfo.compiler: which kernel set the host wants on RX 9000.
+enum OnrRrCompilerChoice {
+    ONR_RR_COMPILER_DEFAULT = 0,  // the ACO set on D3D12 when its files are there, else the default set (LLPC)
+    ONR_RR_COMPILER_ACO = 1,      // the ACO set when its files are there (D3D12 and Vulkan), else the default set
+    ONR_RR_COMPILER_LLPC = 2,     // the default set through the driver's compiler, as 0.1.7
+};
+
 enum OnrRrFrameFlags {
     ONR_RR_FRAME_RESET = 1u << 0,          // drop the history (camera cut)
     ONR_RR_FRAME_HW_DEPTH = 1u << 1,       // depth is the hardware (NDC) depth, not linear view depth
@@ -135,9 +142,9 @@ typedef struct OnrRrCreateInfo {
     // Optional tail (size may be ONR_RR_CREATE_INFO_SIZE_V2 without it): the game's Vulkan device (ABI 5). With it
     // d3d12_device and backend are not read and the frames go through RecordVk.
     const struct OnrRrVkDevice* vk_device;
-    // Optional tail (size may be ONR_RR_CREATE_INFO_SIZE_V3 without it). 0: the default kernels through the driver's
-    // compiler (LLPC). 1: on RX 9000, the ACO set (data_dir\shaders-aco with its offline records in data_dir\aco) when both
-    // are there, else the default. Runtimes before 0.1.8 ignore it.
+    // Optional tail (size may be ONR_RR_CREATE_INFO_SIZE_V3 without it): OnrRrCompilerChoice. The ACO set is
+    // data_dir\shaders-aco with its offline records in data_dir\aco\<gfx1200|gfx1201>. Runtimes before 0.1.8 ignore it
+    // (LLPC).
     uint32_t compiler;
 } OnrRrCreateInfo;
 
