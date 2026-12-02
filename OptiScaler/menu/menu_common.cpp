@@ -3559,7 +3559,7 @@ void MenuCommon::RenderOpenRrModeCombo(RenderMenuContext& ctx)
     const std::string modeNow = config->OpenNrRrMode.value_or_default();
     int mode = modeNow == "legacy" ? 2 : modeNow == "fast" ? 1 : 0;
     if (ImGui::Combo("Mode", &mode, modes, 3))
-        config->OpenNrRrMode = mode == 2 ? "legacy" : mode == 1 ? "fast" : "new";
+        OpenNrRr::SetMode(mode == 2 ? "legacy" : mode == 1 ? "fast" : "new");
     if (fastState < 0)
         ImGui::EndDisabled();
     ShowTooltip(fastState < 0 ? "This OpenRR runtime does not have the New mode."
@@ -3577,20 +3577,31 @@ void MenuCommon::RenderOpenRrModeCombo(RenderMenuContext& ctx)
         ImGui::TextDisabled(fastState == 2 ? "building..." : "not available");
     }
 
-    // FP8 rides on the New/Fast kernels; Legacy has nothing for it to change (left checked there, it can still be cleared)
+    // FP8 rides on the New/Fast kernels; Legacy has nothing for it to change (left checked there, it can still be cleared).
+    // The ACO set's New/Fast kernels are FP8 already: the box only switches the LLPC set's
     const int fp8State = OpenNrRr::Fp8State();
-    const bool fp8Off = fastState < 0 || fp8State < 0 || (mode == 2 && !config->OpenNrRrFp8.value_or_default());
+    OnrRrInfo running {};
+    const bool acoRuns = OpenNrRr::Info(running) ? running.compiler != 0 : OpenNrRr::CompilerIsAco();
+    const bool fp8Off = fastState < 0 || fp8State < 0 || acoRuns ||
+                        (mode == 2 && !config->OpenNrRrFp8.value_or_default());
     if (fp8Off)
         ImGui::BeginDisabled();
     ConfigCheckbox("FP8 (experimental)", config->OpenNrRrFp8);
     if (fp8Off)
         ImGui::EndDisabled();
     ShowTooltip(fp8State < 0 ? "This OpenRR runtime does not have FP8."
+                : acoRuns    ? "The ACO kernels run New and Fast in FP8 already, so this box changes nothing\n"
+                               "with them (the same frames, measured). It switches the FP8 kernels of LLPC."
                              : "Runs part of the New/Fast network in FP8. Faster in some scenes; very bright\n"
                                "points (sparks, small lights) may look different. Only with New or Fast.\n"
                                "Flips live; the first time, its kernels are built in the background.\n"
                                "Experimental, off by default.");
-    if (fp8State >= 2 && fp8State <= 4)
+    if (acoRuns && fp8State >= 0)
+    {
+        ImGui::SameLine();
+        ImGui::TextDisabled("always on with ACO (New/Fast)");
+    }
+    else if (fp8State >= 2 && fp8State <= 4)
     {
         ImGui::SameLine();
         ImGui::TextDisabled(fp8State == 2 ? "building..." : fp8State == 3 ? "not available" : "only New/Fast");
@@ -3606,10 +3617,11 @@ void MenuCommon::RenderOpenRrModeCombo(RenderMenuContext& ctx)
         OpenNrRr::SetCompiler(uint32_t(compiler), ctx.currentFeature->Handle()->Id);
     if (!acoMissing.empty())
         ImGui::EndDisabled();
-    ShowTooltip(!acoMissing.empty() ? ("ACO not available: " + acoMissing + ".").c_str()
+    ShowTooltip(!acoMissing.empty() ? (MenuLocale::Text("ACO not available: ") + acoMissing + ".").c_str()
                                     : "ACO (default): TheAutomatic's kernel set with its offline ACO records. On a\n"
                                       "synthetic test its New mode is closer to an RTX 50 card's output, LLPC's to an\n"
-                                      "RTX 30's; New also costs about 10% less GPU time, Legacy about 6% more.\n"
+                                      "RTX 30's, and New and Fast cost about 10% less GPU time. Legacy runs the LLPC\n"
+                                      "kernels with either choice (the same image, and faster there).\n"
                                       "LLPC: the kernels of OpenRR 0.1.7, compiled by the driver. Vulkan games run LLPC.\n"
                                       "Switching recreates OpenRR: a short hitch, the kernels are built again (a few\n"
                                       "seconds the first time) and the image starts over without history.\n"
@@ -3955,7 +3967,9 @@ void MenuCommon::RenderActiveUpscalerSettings(RenderMenuContext& ctx)
                                                                                           : "Vulkan"));
                 if (info.backend == ONR_RR_BACKEND_VULKAN && info.backend_message[0] != 0)
                     ImGui::TextWrapped("D3D12 not used: %s", info.backend_message);
-                ImGui::Text("Kernels: %s", info.compiler == 1 ? "ACO" : "LLPC");
+                ImGui::Text("Kernels: %s", info.compiler == 2   ? MenuLocale::Text("ACO (Legacy: LLPC)")
+                                           : info.compiler == 1 ? "ACO"
+                                                                : "LLPC");
                 if (info.compiler_message[0] != 0)
                     ImGui::TextWrapped("ACO not used: %s", info.compiler_message);
 

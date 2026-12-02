@@ -99,7 +99,8 @@ enum OnrRrBackendChoice {
     ONR_RR_BACKEND_CHOICE_VULKAN = 2,
 };
 
-// OnrRrCreateInfo.compiler: which kernel set the host wants on RX 9000.
+// OnrRrCreateInfo.compiler: which kernel set the host wants on RX 9000. With the ACO set, Legacy (fast mode off) still
+// runs the default set through LLPC.
 enum OnrRrCompilerChoice {
     ONR_RR_COMPILER_DEFAULT = 0,  // the ACO set on D3D12 when its files are there, else the default set (LLPC)
     ONR_RR_COMPILER_ACO = 1,      // the ACO set when its files are there (D3D12 and Vulkan), else the default set
@@ -245,7 +246,8 @@ typedef struct OnrRrInfo {
     uint32_t backend;              // OnrRrBackend running now
     char backend_message[124];     // UTF-8: why D3D12 is not used (empty when it is, or when it was not asked for)
     // Optional tail (size may be ONR_RR_INFO_SIZE_V2; older runtimes leave it as it was)
-    uint32_t compiler;             // the kernels in use: 0 the default set (LLPC), 1 the ACO set
+    uint32_t compiler;             // the kernels in use: 0 the default set (LLPC), 1 the ACO set, 2 the ACO set with
+                                   // Legacy on the default set (LLPC, the same image and faster there)
     char compiler_message[124];    // UTF-8: why the ACO set was asked for and is not used (empty otherwise)
 } OnrRrInfo;
 

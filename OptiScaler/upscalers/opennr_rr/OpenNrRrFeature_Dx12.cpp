@@ -697,6 +697,9 @@ __declspec(noinline) void SetCompiler(uint32_t compiler, unsigned int handleId)
     state.changeBackend[handleId] = true;
 }
 
+// not inlined either, for the same smoke
+__declspec(noinline) void SetMode(const char* mode) { Config::Instance()->OpenNrRrMode = std::string(mode); }
+
 std::string DenoisedNrStatus()
 {
     std::string why;

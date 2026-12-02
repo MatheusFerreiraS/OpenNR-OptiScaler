@@ -51,6 +51,8 @@ bool CompilerIsAco();
 uint32_t CompilerChoice();
 // The menu's Compiler choice: kept in the config and the feature recreated with it (as OpenSR's preset).
 void SetCompiler(uint32_t compiler, unsigned int handleId);
+// The menu's Mode choice (new, fast or legacy): the runtime takes it on the next frame, histories kept.
+void SetMode(const char* mode);
 // The DLSS-D texture and scalar keys the inputs inventory in the log reads.
 std::vector<const char*> NgxTextureKeys();
 std::vector<const char*> NgxScalarKeys();
