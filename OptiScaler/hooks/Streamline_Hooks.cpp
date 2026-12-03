@@ -1,6 +1,7 @@
 ﻿#include <pch.h>
 
 #include "Streamline_Hooks.h"
+#include <dlssnr/amd/AmdPreSr.h>
 #include <framegen/openfg/OpenFG_Pacer.h>
 
 #include <Util.h>
@@ -2333,6 +2334,18 @@ bool StreamlineHooks::hkcommon_slOnPluginLoad(sl::param::IParameters* params, co
     return result;
 }
 
+// danielblnc 0.9.0 serving the game's DLSS-FG: its own wrappers apply its multiplier (the game's, fixed or dynamic)
+static decltype(&slDLSSGSetOptions) HostDlssgSetOptions(decltype(&slDLSSGSetOptions) original)
+{
+    auto wrapped = AmdPreSr::NgxHostDlssgSetOptions(reinterpret_cast<void*>(original));
+    return wrapped ? reinterpret_cast<decltype(&slDLSSGSetOptions)>(wrapped) : original;
+}
+static decltype(&slDLSSGGetState) HostDlssgGetState(decltype(&slDLSSGGetState) original)
+{
+    auto wrapped = AmdPreSr::NgxHostDlssgGetState(reinterpret_cast<void*>(original));
+    return wrapped ? reinterpret_cast<decltype(&slDLSSGGetState)>(wrapped) : original;
+}
+
 sl::Result StreamlineHooks::hkslDLSSGSetOptions(const sl::ViewportHandle& viewport, const sl::DLSSGOptions& options)
 {
     if (o_slDLSSGSetOptions == nullptr)
@@ -2481,7 +2494,7 @@ sl::Result StreamlineHooks::hkslDLSSGSetOptions(const sl::ViewportHandle& viewpo
     state.dlssgLastSetMode = newOptions.mode;
     state.dlssgLastSetFrames = newOptions.mode == sl::DLSSGMode::eOff ? 0 : (int) newOptions.numFramesToGenerate;
 
-    const auto result = o_slDLSSGSetOptions(viewport, newOptions);
+    const auto result = HostDlssgSetOptions(o_slDLSSGSetOptions)(viewport, newOptions);
     static thread_local int loggedMode = -1;
     static thread_local uint32_t loggedCount = ~0u;
     if (loggedMode != static_cast<int>(newOptions.mode) || loggedCount != newOptions.numFramesToGenerate ||
@@ -2513,7 +2526,7 @@ sl::Result StreamlineHooks::hkslDLSSGGetState(const sl::ViewportHandle& viewport
         sl::DLSSGState newState {};
 
         // We might be feeding a newer struct to an older SL but that seems to work just fine for this Get function
-        result = o_slDLSSGGetState(viewport, dynamic_cast<sl::DLSSGState&>(newState), options);
+        result = HostDlssgGetState(o_slDLSSGGetState)(viewport, dynamic_cast<sl::DLSSGState&>(newState), options);
         if (result != sl::Result::eOk)
             return result;
 
@@ -2545,7 +2558,7 @@ sl::Result StreamlineHooks::hkslDLSSGGetState(const sl::ViewportHandle& viewport
     }
     else
     {
-        result = o_slDLSSGGetState(viewport, state, options);
+        result = HostDlssgGetState(o_slDLSSGGetState)(viewport, state, options);
         if (result != sl::Result::eOk)
             return result;
         State::Instance().dlssgGameDMFGSupported = state.bIsDynamicMFGSupported == sl::eTrue;

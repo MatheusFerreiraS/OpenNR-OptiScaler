@@ -3,6 +3,7 @@
 #include "AwaitingListTracker.h"
 #include "../submission/SubmissionTls.h"
 #include "AmdPreSr.h"
+#include "AmdLayout.h"
 #include "StallWatch.h"
 #include "RenoComposition.h"
 #include "Foveation.h"
@@ -476,7 +477,8 @@ AmdPreSr::Settings SettingsFromConfig(const Config& cfg, float modelScale)
     s.strength = cfg.DlssNrRenoComposition.value_or_default()
                      ? 1.f
                      : std::clamp(cfg.AmdEffectStrength.value_or_default(), 0.f, 2.f);
-    s.fast = cfg.AmdQuality.value_or_default() == 0;
+    s.fast = cfg.AmdQuality.value_or_default() != 1;
+    s.superfast = cfg.AmdQuality.value_or_default() == 2;
     s.toneCurve = UINT(std::clamp(cfg.AmdToneCurve.value_or_default(), 0, 1));
     s.toneLift = std::clamp(cfg.AmdToneLift.value_or_default(), 0.f, .25f);
     s.gameExposure = cfg.AmdUseGameExposure.value_or_default();
@@ -496,34 +498,59 @@ std::filesystem::path LibraryFolder()
 }
 bool HostKeptOnHip(const std::string& backend) { return _stricmp(backend.c_str(), "HIP") == 0; }
 bool HostKeptOnHip() { return HostKeptOnHip(Config::Instance()->HostComputeBackend.value_or_default()); }
+const char* NgxHostBuild()
+{
+    // By size alone, cheap enough for DllMain and Config's load: the pass the host is copied from, then the copy.
+    std::error_code ec;
+    const auto dir = Directory();
+    for (const auto& file : { dir / L"dlssnr_amd_pass1.dll", dir / L"dlssnr_amd_host" / L"neuralhub_host.dll" })
+    {
+        const auto size = std::filesystem::file_size(file, ec);
+        if (ec)
+            continue;
+        for (const auto* layout : { &AmdPreSr::kAmd080, &AmdPreSr::kAmd090 })
+            if (size == layout->size)
+                return layout->name;
+        return nullptr;
+    }
+    return nullptr;
+}
 bool NeuralHubFgInstalled(const std::filesystem::path& library, const std::string& backend, bool dlssgOutput,
                           bool otherFgOutput, bool danielNr)
 {
     // Another FG picked as the output (XeFG, FSR FG): NeuralHub's DLSS-FG would take the game's frames from it
-    if (HostKeptOnHip(backend) || otherFgOutput)
+    if (otherFgOutput)
         return false;
+    const char* build = NgxHostBuild();
+    if (!build)
+        return false;
+    // 0.8.0 only: its compute runtime is HIP or D3D12 for the whole host, and its FG needs D3D12, where its NR is off.
     // With danielblnc's NR the game's own nvngx_dlssg.dll does not count: the FG would take its NR away.
-    if (danielNr && !dlssgOutput && _stricmp(backend.c_str(), "D3D12") != 0)
+    const bool v080 = std::strcmp(build, "0.8.0") == 0;
+    if (v080 && (HostKeptOnHip(backend) || (danielNr && !dlssgOutput && _stricmp(backend.c_str(), "D3D12") != 0)))
         return false;
     std::error_code ec;
     const auto dir = Directory();
     const auto host = dir / L"dlssnr_amd_host";
-    // dlssnr_amd_host\ is made when the host first loads: before that, danielblnc 0.8.0 beside OptiScaler is the host
-    const char* build = std::filesystem::exists(host / L"neuralhub_host.dll", ec) ? "0.8.0" : RuntimeName();
-    return build && std::strcmp(build, "0.8.0") == 0 &&
-           (std::filesystem::exists(host / L"nvngx_dlssg.dll", ec) ||
+    return (std::filesystem::exists(host / L"nvngx_dlssg.dll", ec) ||
             std::filesystem::exists(library / L"nvngx_dlssg.dll", ec) ||
             std::filesystem::exists(dir / L"nvngx_dlssg.dll", ec));
 }
-bool HostD3d12Supported(const LUID* luid)
+static device_info::HwGeneration Generation(const LUID* luid)
 {
     auto gen = IdentifyGpu::getPrimaryGpu().amdHwGeneration;
     if (luid)
         for (const auto& gpu : IdentifyGpu::getAllGpus())
             if (IsEqualLUID(gpu.luid, *luid))
                 gen = gpu.amdHwGeneration;
+    return gen;
+}
+bool HostD3d12Supported(const LUID* luid)
+{
+    const auto gen = Generation(luid);
     return gen == device_info::HwGeneration::kUndefinedGeneration || gen >= device_info::HwGeneration::kGfx11;
 }
+bool HostHipSupported(const LUID* luid) { return Generation(luid) == device_info::HwGeneration::kGfx10_3; }
 bool NeuralHubFgFilesInstalled()
 {
     // The INI's own FGOutput, read once: a volatile override or a menu change mid-game does not move the host.
@@ -606,8 +633,8 @@ bool EnsureNgxHost(ID3D12Device* device, ID3D12CommandQueue* q, bool wanted)
     if (Exiting() || !device)
         return false;
     const auto active = DlssNr::Backend::ActiveKindFromConfig();
-    // Another NR runtime (or none) is selected: danielblnc 0.8.0's host still provides DLSS-SR/DLSS-RR on its own,
-    // without its NR, as long as its pass file is installed.
+    // Another NR runtime (or none) is selected: danielblnc's host (0.8.0, 0.9.0) still provides DLSS-SR/DLSS-RR on its
+    // own, without its NR, as long as its pass file is installed.
     const bool hostOnly = active != DlssNr::Backend::Kind::Daniel;
     if (hostOnly)
     {
@@ -617,8 +644,8 @@ bool EnsureNgxHost(ID3D12Device* device, ID3D12CommandQueue* q, bool wanted)
     }
     else if (!HasFiles())
         return false;
-    const char* build = RuntimeName();
-    if (!build || std::strcmp(build, "0.8.0") != 0)
+    const char* build = NgxHostBuild();
+    if (!build)
         return false;
     if (!IsAmd(device))
         return false;
@@ -729,8 +756,7 @@ bool NgxHostInstalled()
         return true;
     if (IdentifyGpu::getPrimaryGpu().vendorId != VendorId::AMD)
         return false;
-    const char* build = RuntimeName();
-    return build && std::strcmp(build, "0.8.0") == 0;
+    return NgxHostBuild() != nullptr;
 }
 bool EnsureNgxHostForInterop()
 {

@@ -10,6 +10,7 @@
 
 #include <dlssnr/DlssNr.h>
 #include <dlssnr/amd/AmdBridge.h>
+#include <dlssnr/amd/AmdPreSr.h>
 #include <dlssnr/amd/ChildFgSettings.h>
 #include <dlssnr/backend/Selector.h>
 #include "PresentRateMeter.h"
@@ -6576,7 +6577,7 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
 
     // DLSSG output requirements
     auto constexpr dlssgOutputIndex = (uint32_t) FGOutput::DLSSG;
-    // NeuralHub 0.8.0 serves real DLSS-FG networks on AMD through the same Streamline path.
+    // NeuralHub (0.8.0, 0.9.0) serves real DLSS-FG networks on AMD through the same Streamline path.
     const bool neuralHubDlssg = DlssNr::AmdBridge::NeuralHubFgInstalled();
     const bool maySupportDlssg = primaryGpu.vendorId == VendorId::Nvidia || neuralHubDlssg;
     const bool hasDlssgReplacement =
@@ -6584,8 +6585,11 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
 
     if (neuralHubDlssg && primaryGpu.vendorId != VendorId::Nvidia)
     {
+        const char* hostBuild = DlssNr::AmdBridge::NgxHostBuild();
         outputOptions[dlssgOutputIndex].tooltip =
-            "DLSS-FG served by NeuralHub (danielblnc 0.8.0)\nNeeds OptiScaler\\streamline (sl.interposer.dll etc.)";
+            hostBuild && strcmp(hostBuild, "0.9.0") == 0
+                ? "DLSS-FG served by NeuralHub (danielblnc 0.9.0), up to 6X\nNeeds OptiScaler\\streamline (sl.interposer.dll etc.)"
+                : "DLSS-FG served by NeuralHub (danielblnc 0.8.0)\nNeeds OptiScaler\\streamline (sl.interposer.dll etc.)";
     }
     else if (!maySupportDlssg && hasDlssgReplacement)
     {
@@ -6994,6 +6998,46 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
         }
 
         ImGui::EndDisabled();
+
+        // danielblnc 0.9.0's DLSS-FG options, which the host reads from neuralhub.ini while the game runs
+        if (const char* hostBuild = DlssNr::AmdBridge::NgxHostBuild();
+            hostBuild && strcmp(hostBuild, "0.9.0") == 0 && DlssNr::AmdBridge::NeuralHubFgServed() &&
+            IdentifyGpu::getPrimaryGpu().vendorId != VendorId::Nvidia)
+        {
+            ImGui::Text("NeuralHub DLSS-FG (danielblnc 0.9.0)");
+            static const std::vector<MenuOption<std::string>> hostMultipliers = {
+                { "Game", "Game's choice", "The multiplier set in the game's menu" },
+                { "2x", "2X", "" }, { "3x", "3X", "" }, { "4x", "4X", "" },
+                { "5x", "5X", "Needs Streamline 2.14 or later" }, { "6x", "6X", "Needs Streamline 2.14 or later" },
+                { "Dynamic", "Dynamic", "The largest multiplier that fits the display's refresh rate" }
+            };
+            static const std::vector<MenuOption<std::string>> hostPresets = {
+                { "Auto", "Auto", "What the game asks for" },
+                { "A", "A", "" },
+                { "B", "B", "Needs the game's UI layers, otherwise it runs as A" },
+                { "C", "C (Lite)", "About twice as fast" }
+            };
+            static const std::vector<MenuOption<std::string>> hostQualities = {
+                { "Fast", "Fast", "Trades a little quality for speed" }, { "Reference", "Reference", "" }
+            };
+            const auto before = std::make_tuple(config->HostFgMultiplier.value_or_default(),
+                                                config->HostFgPreset.value_or_default(),
+                                                config->HostFgQuality.value_or_default());
+            std::string multiplier = std::get<0>(before), preset = std::get<1>(before), quality = std::get<2>(before);
+            ImGui::PushItemWidth(150.0f * menuResScale);
+            PopulateCombo("NeuralHub multiplier", multiplier, hostMultipliers);
+            ShowTooltip("Generated frames per rendered one; it changes while the game runs");
+            PopulateCombo("NeuralHub preset", preset, hostPresets);
+            PopulateCombo("NeuralHub quality", quality, hostQualities);
+            ImGui::PopItemWidth();
+            if (std::make_tuple(multiplier, preset, quality) != before)
+            {
+                config->HostFgMultiplier = multiplier;
+                config->HostFgPreset = preset;
+                config->HostFgQuality = quality;
+                AmdPreSr::NgxHostFgSettingsChanged();
+            }
+        }
 
         if (state.dlssgGameDMFGSupported && !dlssgInputOrOutput)
         {

@@ -426,6 +426,12 @@ class Config
     // network inline on the game's queue (the inline wait); false copies the inputs and runs the network
     // asynchronously (no inline wait, no same-frame result, but no spin/staging deadlock either). Restart.
     CustomOptional<bool> HostZeroCopy { true };
+    // danielblnc 0.9.0's DLSS-FG, written to the host's neuralhub.ini and read by the host while the game runs.
+    // Multiplier: Game (the game's own choice), 2x to 6x (fixed) or Dynamic (the largest that fits the display's refresh
+    // rate). Preset: Auto (what the game asks for), A, B or C (Lite). Quality: Fast or Reference.
+    CustomOptional<std::string> HostFgMultiplier { "Game" };
+    CustomOptional<std::string> HostFgPreset { "Auto" };
+    CustomOptional<std::string> HostFgQuality { "Fast" };
     // lmxxf diagnostics: original/copy-current/staging-current/staging-previous,
     // proxy-original/split-original (NO NR). off requires a same-frame boundary. Restart to change.
     CustomOptional<std::string> LmxxfDiagnostic { "off" };

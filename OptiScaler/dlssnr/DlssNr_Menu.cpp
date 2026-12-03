@@ -1852,12 +1852,13 @@ void RenderMenu(Config* config, float menuResScale)
             bool hasToneCurve = false;
             {
                 const char* runtime = DlssNr::AmdBridge::RuntimeName();
-                bool hasScale = false, hasQuality = false;
+                bool hasScale = false, hasQuality = false, hasSuperfast = false;
                 for (const auto* layout : AmdPreSr::kAmdLayouts)
                     if (runtime && std::strcmp(layout->name, runtime) == 0)
                     {
                         hasScale = layout->scale != 0;
                         hasQuality = layout->quality != 0;
+                        hasSuperfast = layout->abi >= 3;
                         hasToneCurve = layout->toneCurve != 0;
                     }
                 // One strength for both ways of putting the network back: the runtime's Scale, or with the RenoDX
@@ -1883,14 +1884,22 @@ void RenderMenu(Config* config, float menuResScale)
                            "\nstrength and every change restarts the model's history."
                            "\n\nNeeds the danielblnc runtime 0.3.1 or later without the composition.");
                 ImGui::BeginDisabled(!hasQuality);
-                int quality = std::clamp(config->AmdQuality.value_or_default(), 0, 1);
-                if (ImGui::Combo("DLSS 5 mode", &quality, "Fast\0Quality\0"))
+                // Superfast is Fast on a runtime before 0.9.0.
+                int quality = config->AmdQuality.value_or_default();
+                quality = !hasSuperfast && quality == 2 ? 0 : std::clamp(quality, 0, hasSuperfast ? 2 : 1);
+                if (ImGui::Combo("DLSS 5 mode", &quality, hasSuperfast ? "Fast\0Quality\0Superfast\0" : "Fast\0Quality\0"))
                     config->AmdQuality = quality;
                 ImGui::EndDisabled();
-                HelpMarker("Fast: cheaper arithmetic where the difference is barely visible, about 13%"
-                           "\nfaster (RX 9000; on other GPUs only the colour conversion changes)."
-                           "\nQuality: NVIDIA's own arithmetic."
-                           "\n\nNeeds the danielblnc runtime 0.4.2 or later.");
+                if (hasSuperfast)
+                    HelpMarker("Fast: cheaper arithmetic where the difference is barely visible.\nQuality: NVIDIA's "
+                               "own arithmetic.\nSuperfast: faster than Fast on RX 7000 and RX 6000, with a slight "
+                               "brightness\nshift in some scenes (fog can look a little lighter). An RX 9000 runs "
+                               "Fast instead.");
+                else
+                    HelpMarker("Fast: cheaper arithmetic where the difference is barely visible, about 13%"
+                               "\nfaster (RX 9000; on other GPUs only the colour conversion changes)."
+                               "\nQuality: NVIDIA's own arithmetic."
+                               "\n\nNeeds the danielblnc runtime 0.4.2 or later.");
             }
             static int passes = 1;
             static bool editingPasses = false;
