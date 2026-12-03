@@ -1484,6 +1484,9 @@ class Config
     // OpenFG with final-image NR in a Vulkan game (OpenFGFinalImage too): a D3D12 child window over the game's, its
     // frames presented and paced by the OpenFG pacer (2X..6X with OpenFGMultiplier)
     CustomOptional<bool> OpenFGVulkanFinalImage { false };
+    // OpenFG on the game's own Vulkan swapchain without an upscaler: FSR FG's swapchain from the game's
+    // vkCreateSwapchainKHR, fed by Vulkan optical-flow guides; wins over OpenFGVulkanFinalImage
+    CustomOptional<bool> OpenFGVulkanNative { false };
     CustomOptional<bool> FGUseMutexForSwapchain { true };
     CustomOptional<bool> FGMakeMVCopy { true };
     CustomOptional<bool> FGMakeDepthCopy { true };

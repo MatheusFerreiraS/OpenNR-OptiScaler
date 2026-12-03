@@ -560,7 +560,8 @@ bool OpenFgWanted()
 {
     const auto& state = State::Instance();
     const auto* config = Config::Instance();
-    return config->OpenFGVulkanFinalImage.value_or_default() && state.openFgActive &&
+    return config->OpenFGVulkanFinalImage.value_or_default() && !config->OpenFGVulkanNative.value_or_default() &&
+           state.openFgActive &&
            state.activeFgOutput == FGOutput::FSRFG && state.activeFgInput == FGInput::Upscaler &&
            config->OpenFGEnabled.value_or_default();
 }
@@ -1396,7 +1397,8 @@ struct Bridge
         static bool loggedGuides = false;
         if (fgGuides.motion && fgGuides.depth && !loggedGuides)
         {
-            LOG_INFO("Vulkan XeFG inputs ready: D3D12 colour, motion and depth at {}x{}",
+            // the optical flow is NR's own motion and depth; the D3D12 FG window takes them as its guides
+            LOG_INFO("Vulkan final-image NR: optical flow motion and depth at {}x{} (also the D3D12 FG window's guides)",
                      fgGuides.width, fgGuides.height);
             loggedGuides = true;
         }

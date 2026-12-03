@@ -2,13 +2,16 @@
 # ffx_opticalflow_shaderblobs.cpp includes; OptiScaler.vcxproj runs it before ClCompile on x64. Taken from the Magpie fork
 # (SAOG0721/Magpie@3841698, scripts/Generate-FidelityFXOpticalFlowShaders.ps1, GPLv3), so the flow is
 # compiled exactly as the reference build compiles it: cs_6_2, FP32, wave64 and 16-bit as aliases.
+# -Spirv: the same sources as SPIR-V for the Vulkan backend (OpenFG_VkGuides), with the Vulkan SDK's dxc, plus the
+# guide shaders of the D3D12 final image (densify taken from PresentExperimental.h) in opti_vk_guides_spirv.h.
 
 param(
     [Parameter(Mandatory = $true)]
     [string]$SdkDirectory,
     [Parameter(Mandatory = $true)]
     [string]$OutputDirectory,
-    [string]$DxcPath = ''
+    [string]$DxcPath = '',
+    [switch]$Spirv
 )
 
 $ErrorActionPreference = "Stop"
@@ -16,6 +19,11 @@ Set-StrictMode -Version Latest
 
 $sdk = [System.IO.Path]::GetFullPath($SdkDirectory)
 $output = [System.IO.Path]::GetFullPath($OutputDirectory)
+if ($Spirv) {
+    if (-not $env:VULKAN_SDK) { throw 'VULKAN_SDK is not set: the SPIR-V shaders need its dxc' }
+    if (-not $DxcPath) { $DxcPath = Join-Path $env:VULKAN_SDK 'Bin\dxc.exe' }
+    $SpirvDis = Join-Path $env:VULKAN_SDK 'Bin\spirv-dis.exe'
+}
 if (-not $DxcPath) {
     # vcvars names the SDK it found, which is not always under Program Files (x86).
     $kitRoot = if ($env:WindowsSdkDir) { $env:WindowsSdkDir } else { Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10' }
@@ -55,6 +63,8 @@ function Get-Sha256([string]$path) {
 # Hash the generator (including its compiler options), SDK includes, and the
 # actual compiler/runtime. Timestamps alone miss restored or switched SDKs.
 $inputs = @($PSCommandPath, $DxcPath)
+$guides = Join-Path $PSScriptRoot '..\OptiScaler\dlssnr\amd\PresentExperimental.h'
+if ($Spirv) { $inputs += $guides }
 foreach ($dll in @('dxcompiler.dll', 'dxil.dll')) {
     $path = Join-Path (Split-Path $DxcPath) $dll
     if (Test-Path -LiteralPath $path) { $inputs += $path }
@@ -77,7 +87,7 @@ $stampPath = Join-Path $output 'generation.json'
 if (Test-Path -LiteralPath $stampPath) {
     try {
         $stamp = Get-Content -LiteralPath $stampPath -Raw | ConvertFrom-Json
-        $current = $stamp.fingerprint -ceq $fingerprint -and $stamp.outputs.Count -eq 28
+        $current = $stamp.fingerprint -ceq $fingerprint -and $stamp.outputs.Count -eq $(if ($Spirv) { 29 } else { 28 })
         foreach ($item in $stamp.outputs) {
             $path = Join-Path $output $item.name
             if (-not (Test-Path -LiteralPath $path) -or
@@ -143,6 +153,28 @@ function Get-ResourceMetadata([string]$assemblyPath) {
     return $groups
 }
 
+# SPIR-V bindings: b at 0, t from 32, u from 64 (one descriptor set, as the FidelityFX Vulkan backend builds it)
+$SpirvShifts = @('-fvk-t-shift', '32', '0', '-fvk-u-shift', '64', '0')
+function Get-SpirvMetadata([string]$spv) {
+    $names = @{}
+    $bindings = @()
+    foreach ($line in (& $SpirvDis $spv)) {
+        if ($line -match '^\s*OpName (%\S+) "(.+)"$') { $names[$Matches[1]] = $Matches[2] }
+        elseif ($line -match '^\s*OpDecorate (%\S+) Binding (\d+)$') {
+            $bindings += [pscustomobject]@{ Id = $Matches[1]; Binding = [int]$Matches[2] }
+        }
+    }
+    $groups = @{}
+    foreach ($kind in @('cb','srvTexture','uavTexture','srvBuffer','uavBuffer','sampler')) {
+        $groups[$kind] = [System.Collections.Generic.List[object]]::new()
+    }
+    foreach ($b in ($bindings | Sort-Object Binding)) {
+        $kind = if ($b.Binding -lt 32) { 'cb' } elseif ($b.Binding -lt 64) { 'srvTexture' } else { 'uavTexture' }
+        $groups[$kind].Add([pscustomobject]@{ Name = $names[$b.Id]; Binding = $b.Binding; Count = 1; Space = 0 })
+    }
+    return $groups
+}
+
 function Format-ByteArray([byte[]]$bytes) {
     $parts = for ($i = 0; $i -lt $bytes.Length; ++$i) {
         if (($i % 20) -eq 0) { "`n    0x{0:x2}" -f $bytes[$i] }
@@ -165,6 +197,26 @@ static const uint32_t ${prefix}Spaces[] = { $spaces };
 "@
 }
 
+if ($Spirv) {
+    # A SPIR-V storage image states its format, from the HLSL type unless told: the SDK's uint UAVs on R8_UINT and
+    # int2 UAVs on R16G16_SINT get theirs here, on a copy of its shader headers (D3D12 typed UAVs need none).
+    # (the headers include api\internal\gpu by relative paths, so both keep their place in the copy)
+    foreach ($directory in @('Kits\FidelityFX\api\internal\gpu', 'Kits\FidelityFX\framegeneration\fsr3\include\gpu')) {
+        $copyDir = Join-Path $output "sdk\$directory"
+        New-Item -ItemType Directory -Force -Path $copyDir | Out-Null
+        Copy-Item -Recurse -Force (Join-Path $sdk "$directory\*") $copyDir
+    }
+    $patchedGpu = Join-Path $output 'sdk\Kits\FidelityFX\framegeneration\fsr3\include\gpu'
+    $callbacks = Join-Path $patchedGpu 'opticalflow\ffx_opticalflow_callbacks_hlsl.h'
+    $text = [System.IO.File]::ReadAllText($callbacks)
+    $text = [regex]::Replace($text, '((?:globallycoherent\s+)?RWTexture2D<FfxUInt32>\s+rw_optical_flow_input(?:_level_\d)?\s)',
+        '[[vk::image_format("r8ui")]] $1')
+    $text = [regex]::Replace($text, '(RWTexture2D<FfxInt32x2>\s+rw_optical_flow(?:_next_level)?\s)',
+        '[[vk::image_format("rg16i")]] $1')
+    if (([regex]::Matches($text, 'vk::image_format')).Count -ne 9) { throw 'Optical Flow UAV declarations changed' }
+    [System.IO.File]::WriteAllText($callbacks, $text)
+}
+
 foreach ($pass in $passes) {
     $compiled = @()
     for ($hdr = 0; $hdr -le 1; ++$hdr) {
@@ -183,11 +235,17 @@ foreach ($pass in $passes) {
             '-I', (Join-Path $sdk 'Kits\FidelityFX\framegeneration\fsr3\include\gpu'),
             '-Fo', $dxil, '-Fc', $assembly, $shader
         )
+        if ($Spirv) {
+            # Vulkan quad ops in compute would need compute shader derivatives on the game's device; SPD's LDS path
+            # makes the same averages. The patched headers come first (below).
+            $arguments = @('-spirv', '-fspv-target-env=vulkan1.1', '-I', $patchedGpu) + $SpirvShifts +
+                @('-D', 'FFX_SPD_NO_WAVE_OPERATIONS=1') + ($arguments | Where-Object { $_ -ne '-Fc' -and $_ -ne $assembly })
+        }
         & $DxcPath @arguments
         if ($LASTEXITCODE -ne 0) { throw "DXC failed for $pass HDR=$hdr" }
         $compiled += [pscustomobject]@{
             Bytes = [System.IO.File]::ReadAllBytes($dxil)
-            Resources = Get-ResourceMetadata $assembly
+            Resources = if ($Spirv) { Get-SpirvMetadata $dxil } else { Get-ResourceMetadata $assembly }
         }
     }
 
@@ -270,12 +328,38 @@ typedef struct ${symbol}_PermutationInfo {
     }
 }
 
+if ($Spirv) {
+    # The final image's guide shaders as Vulkan compute: densify exactly as PresentExperimental.h has it, its root
+    # constants as push constants; flowInput is the D3D12 compose shader's copy into RGBA8.
+    $source = [System.IO.File]::ReadAllText($guides)
+    $densify = [regex]::Match($source, 'const char\* shader = R"\((Texture2D<int2>[\s\S]*?)\)";').Groups[1].Value
+    $cbuffer = 'cbuffer C:register(b0){uint w,h,useDepth,hold;}'
+    if (-not $densify.Contains($cbuffer)) { throw 'Optical Flow densify shader not found in PresentExperimental.h' }
+    $densify = 'struct C{uint w,h,useDepth,hold;};[[vk::push_constant]] C c;' + "`n" +
+        $densify.Replace($cbuffer, "`n" + '#define w c.w' + "`n" + '#define h c.h' + "`n" + '#define useDepth c.useDepth' +
+            "`n" + '#define hold c.hold' + "`n").Replace('RWTexture2D<float2> dst', '[[vk::image_format("rg16f")]] RWTexture2D<float2> dst')
+    $copy = 'struct C{uint w,h;};[[vk::push_constant]] C c; Texture2D<float4> src:register(t0);' +
+        '[[vk::image_format("rgba8")]] RWTexture2D<float4> dst:register(u0); [numthreads(8,8,1)] void main(uint3 ' +
+        'p:SV_DispatchThreadID){if(p.x<c.w&&p.y<c.h)dst[p.xy]=src.Load(int3(p.xy,0));}'
+    $body = "#pragma once`n#include <stdint.h>`n"
+    foreach ($item in @(@{ Name = 'densify'; Text = $densify }, @{ Name = 'copy'; Text = $copy })) {
+        $hlsl = Join-Path $output "opti_vk_$($item.Name).hlsl"
+        $spv = Join-Path $output "opti_vk_$($item.Name).spv"
+        [System.IO.File]::WriteAllText($hlsl, $item.Text)
+        & $DxcPath -spirv '-fspv-target-env=vulkan1.1' @SpirvShifts -E main -T cs_6_2 -O3 -Fo $spv $hlsl
+        if ($LASTEXITCODE -ne 0) { throw "DXC failed for $($item.Name)" }
+        $body += "static const uint8_t g_optiVk_$($item.Name)[] = {" + (Format-ByteArray ([System.IO.File]::ReadAllBytes($spv))) + "};`n"
+    }
+    Write-IfChanged (Join-Path $output 'opti_vk_guides_spirv.h') $body
+}
+
 $generated = foreach ($pass in $passes) {
     foreach ($suffix in @('', '_wave64', '_16bit', '_wave64_16bit')) {
         $name = "$pass$suffix`_permutations.h"
         @{ name = $name; hash = (Get-Sha256 (Join-Path $output $name)) }
     }
 }
+if ($Spirv) { $generated += @{ name = 'opti_vk_guides_spirv.h'; hash = (Get-Sha256 (Join-Path $output 'opti_vk_guides_spirv.h')) } }
 Write-IfChanged $stampPath (@{ fingerprint = $fingerprint; outputs = @($generated) } | ConvertTo-Json -Depth 4)
 
-Write-Host "Generated FidelityFX Optical Flow DXIL headers in $output"
+Write-Host "Generated FidelityFX Optical Flow $(if ($Spirv) { 'SPIR-V' } else { 'DXIL' }) headers in $output"

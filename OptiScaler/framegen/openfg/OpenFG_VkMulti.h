@@ -9,8 +9,9 @@
 //   frames 2..N from the same thread, spaced over the real frame interval, and its real present waits for its time
 //   (FFX's own waits before a present are tuned to zero: they count from before ours and pushed the next frame late).
 //   Generated or real is told by the count of that thread's presents (FFX's acquires do not reach OptiScaler's hook;
-//   an acquire FFX fails skips its present and swaps the two until the swapchain is made again).
-// - Our copies into the swapchain run on a graphics queue of ours (never on FFX's compute present queue); the image is
+//   an acquire FFX fails skips its present and swaps the two until FG is switched on again or the swapchain is made
+//   again: each starts a new presenter thread, whose count starts over).
+// - Our copies into the swapchain run on a graphics queue of ours (FFX presents from another one); the image is
 //   handed to FFX's present queue (queue family ownership) and presented there, so every present keeps one queue
 //   and its order.
 // - The game's thread never waits on any of this. A newer real frame done on the GPU skips the waits (catch-up);
@@ -36,6 +37,8 @@ void VkMultiRelease(bool device);
 bool VkMultiReady();
 // On the current FFX swapchain: FFX's own present waits are tuned away (FSRFG_Vk), the presents are paced here
 bool VkMultiOn();
+// Generated frames presented with the last real frame (1 at 2X, N - 1 at NX)
+uint32_t VkMultiGenerated();
 
 // Frame generation callback, on the command buffer the generation goes to: how many frames to generate now (1..5)
 // and, for frames 2..count, images in VK_IMAGE_LAYOUT_GENERAL. Then VkMultiEnd with the frames written (0: none).

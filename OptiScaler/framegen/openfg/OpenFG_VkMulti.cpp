@@ -85,7 +85,7 @@ uint32_t s_seqAtStart = 0;                        // last finished job then (cat
 uint32_t s_currentEntries[kMaxExtra] {};
 uint32_t s_currentPresented = 0;
 uint32_t s_entryCount = 1; // generated frames of the entry whose real frame comes next
-uint32_t s_lastCount = 1;  // and of the last real frame presented
+std::atomic<uint32_t> s_lastCount { 1 }; // and of the last real frame presented
 VkSwapchainKHR s_imagesOf = VK_NULL_HANDLE;
 std::vector<VkImage> s_swapchainImages;
 
@@ -109,6 +109,13 @@ bool OnPresenterThread()
 
         if (name != nullptr)
             LocalFree(name);
+
+        // FFX makes a new one each time FG is switched on: it starts with a generated present
+        if (known == 1)
+        {
+            s_presents = 0;
+            LOG_INFO("OpenFG Vulkan: FFX presenter thread {}, its presents counted from here", GetCurrentThreadId());
+        }
     }
 
     return known == 1;
@@ -362,7 +369,7 @@ void Report()
     LOG_INFO("OpenFG Vulkan pacing: {}X now, {} real, {} generated presented (expected {}: frames per real as made), "
              "{} of ours ({} failed), catch-up {}, skipped {}, real present late avg {:.2f} / max {:.2f} ms, real "
              "interval {:.2f} ms, no free set {}, no images {}",
-             s_lastCount + 1, c.reals, c.generated,
+             s_lastCount.load() + 1, c.reals, c.generated,
              c.expected, c.extras, c.extraFailed, c.catchUps, c.skipped, c.lateSum / (double) c.reals, c.lateMax,
              interval, slotBusy, noImages);
     c = {};
@@ -373,7 +380,8 @@ void Report()
 
 bool VkMultiWanted()
 {
-    return VkWanted() && Config::Instance()->OpenFGMultiplier.value_or_default() >= 3;
+    // the native route keeps the queue at 2X too: its multiplier is changed live from any start
+    return VkWanted() && (Config::Instance()->OpenFGMultiplier.value_or_default() >= 3 || VkNative());
 }
 
 void VkMultiDevice(VkPhysicalDevice physicalDevice, VkDevice device, VkQueue queue, uint32_t family,
@@ -553,6 +561,8 @@ bool VkMultiReady() { return s_queue != VK_NULL_HANDLE; }
 
 bool VkMultiOn() { return s_on; }
 
+uint32_t VkMultiGenerated() { return s_lastCount; }
+
 uint32_t VkMultiBegin(VkCommandBuffer cmd, VkImage* extras)
 {
     if (!s_on)
@@ -690,7 +700,7 @@ VkResult VkMultiPresent(VkQueue queue, const VkPresentInfoKHR* info, PFN_vkQueue
 
         c.reals++;
         s_lastCount = std::exchange(s_entryCount, 1);
-        c.expected += s_lastCount;
+        c.expected += s_lastCount.load();
         const VkResult result = present(queue, info);
         Report();
         return result;

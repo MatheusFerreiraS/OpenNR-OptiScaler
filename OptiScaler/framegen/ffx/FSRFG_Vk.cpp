@@ -6,6 +6,7 @@
 #include <fsr4/FSR4DriverProviderVk.h>
 #include <framegen/openfg/OpenFG_Bridge.h>
 #include <framegen/openfg/OpenFG_VkMulti.h>
+#include <framegen/openfg/OpenFG_VkNative.h>
 
 #include <magic_enum.hpp>
 
@@ -165,6 +166,11 @@ FSRFG_Vk::FSRFG_Vk() : IFGFeature_Vk(), IFGFeature()
     _extraQueues[PresentQueue].present = true;
     _extraQueues[AsyncComputeQueue].flags = VK_QUEUE_COMPUTE_BIT;
 
+    // Overlays hooked into the driver's present (RTSS) draw on the queue FFX presents from: on a compute-only queue that
+    // crashed the driver. OpenFG (with an upscaler or native) presents from a graphics queue.
+    if (OpenFG::VkWanted())
+        _extraQueues[PresentQueue].flags = VK_QUEUE_GRAPHICS_BIT;
+
     // Copies into the swapchain only on a graphics queue
     if (OpenFG::VkMultiWanted())
     {
@@ -186,6 +192,8 @@ void FSRFG_Vk::OnDeviceCreated(VkDevice device)
         const auto& queue = _extraQueues[OpenFGCopyQueue];
         OpenFG::VkMultiDevice(_physicalDevice, device, queue.queue, queue.family, _gameQueueFamily);
     }
+
+    OpenFG::VkNativeDevice(_physicalDevice, device, _gameQueue, _gameQueueFamily);
 }
 
 FSRFG_Vk::~FSRFG_Vk() { Shutdown(); }
@@ -197,18 +205,25 @@ bool FSRFG_Vk::CreateSwapchain(VkDevice device, const VkSwapchainCreateInfoKHR* 
     auto& acquireQueue = _extraQueues[ImageAcquireQueue];
     auto& asyncQueue = _extraQueues[AsyncComputeQueue];
 
+    if (_nativeOff)
+        return false;
+
     if (device != _device || _gameQueue == VK_NULL_HANDLE || presentQueue.queue == VK_NULL_HANDLE ||
         acquireQueue.queue == VK_NULL_HANDLE)
     {
         LOG_WARN("Queues for the FG swapchain are missing");
-        return false;
+        return Refuse("the queues for the FG swapchain are missing");
     }
 
     if (pCreateInfo->oldSwapchain != VK_NULL_HANDLE && !OwnsSwapchain(pCreateInfo->oldSwapchain))
     {
         LOG_WARN("Old swapchain isn't an FG one");
-        return false;
+        return Refuse("the game's old swapchain isn't an FG one");
     }
+
+    // the final image smoke ("failswap") proves the native route's fall back with it
+    if (GetEnvironmentVariableA("OPENFG_TEST_SWAPCHAIN_FAIL", nullptr, 0) != 0)
+        return Refuse("FG swapchain failure forced by OPENFG_TEST_SWAPCHAIN_FAIL");
 
     // FFX handles a single swapchain, taking another window's would destroy the one the game still renders to
     if (_swapchain != VK_NULL_HANDLE && pCreateInfo->surface != _surface)
@@ -278,10 +293,10 @@ bool FSRFG_Vk::CreateSwapchain(VkDevice device, const VkSwapchainCreateInfoKHR* 
     if (_ffxSwapchain->CreateContext == nullptr)
     {
         LOG_WARN("No FFX swapchain provider");
-        return false;
+        return Refuse("no FFX swapchain provider");
     }
 
-    LOG_INFO("Using {} FG swapchain", UsesDriver() ? "driver" : "SDK");
+    LOG_INFO("Using {} FG swapchain, present queue family {}", UsesDriver() ? "driver" : "SDK", presentQueue.family);
 
     ffxCreateContextDescFrameGenerationSwapChainVersionVKV2 swapchainVersion {};
     swapchainVersion.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_FGSWAPCHAIN_VERSION_VK_V2;
@@ -313,7 +328,7 @@ bool FSRFG_Vk::CreateSwapchain(VkDevice device, const VkSwapchainCreateInfoKHR* 
     {
         _swapChainContext = nullptr;
         _swapchain = VK_NULL_HANDLE;
-        return false;
+        return Refuse("FFX's swapchain context was not made");
     }
 
     _functions = {};
@@ -332,6 +347,18 @@ bool FSRFG_Vk::CreateSwapchain(VkDevice device, const VkSwapchainCreateInfoKHR* 
                                  pCreateInfo->imageSharingMode == VK_SHARING_MODE_CONCURRENT);
 
     return true;
+}
+
+// The native route ([FrameGen] OpenFGVulkanNative) never leaves OpenFG waiting for a swapchain it can't get
+bool FSRFG_Vk::Refuse(const char* reason)
+{
+    if (OpenFG::VkNative())
+    {
+        _nativeOff = true;
+        OpenFG::VkNativeFallback(reason);
+    }
+
+    return false;
 }
 
 bool FSRFG_Vk::DestroySwapchain(VkDevice device, VkSwapchainKHR swapchain, const VkAllocationCallbacks* pAllocator)
@@ -392,6 +419,8 @@ void FSRFG_Vk::ReleaseSwapchainContext()
     OwnedLockGuard lock(Mutex, 1);
 
     DestroyFGContext();
+    // its views are of FFX's images
+    OpenFG::VkNativeRelease(false);
 
     if (_swapChainContext != nullptr)
     {
@@ -423,6 +452,7 @@ bool FSRFG_Vk::Shutdown()
 {
     ReleaseSwapchainContext();
     OpenFG::VkMultiRelease(true);
+    OpenFG::VkNativeRelease(true);
     DestroyCommandBuffers();
 
     for (auto& copy : _hudlessCopies)
@@ -750,6 +780,9 @@ void FSRFG_Vk::EvaluateState(FG_Constants& fgConstants)
 bool FSRFG_Vk::Present()
 {
     OwnedLockGuard lock(Mutex, 2);
+
+    // OpenFG 3X+ presents more than FFX's one generated frame: the counter, frame limit and latency read this
+    _framesToInterpolate = OpenFG::VkMultiOn() ? (int) OpenFG::VkMultiGenerated() : -1;
 
     // Game stopped sending new frames, menus and such
     if ((_fgFramePresentId - _lastFGFramePresentId) > 3 && IsActive() && !_waitingNewFrameData)

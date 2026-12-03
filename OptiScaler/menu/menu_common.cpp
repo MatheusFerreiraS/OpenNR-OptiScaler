@@ -2583,7 +2583,7 @@ void MenuCommon::UpdateFrameTimeAverages(RenderMenuContext& ctx)
         frameRate = 1000.0 / frameTime;
         frameTimesCalculated = true;
 
-        // Vulkan FG output timing is already averaged across the last 125 ms.
+        // Vulkan FG output timing is already averaged across the last 500 ms.
         // Use it directly for the current FPS readout; preserve the shared
         // history for the separately labelled average and frame-time graph.
         if (ctx.fgOutputFrameTimeMs > 0.0)
@@ -2965,6 +2965,9 @@ void MenuCommon::RenderPerformanceOverlay(RenderMenuContext& ctx)
                 if (activeNvngxFg == FGNvngxReplacement::OpenFG && Nvngx_OpenFG::RealFps() > 0.0f)
                     baseFps = Nvngx_OpenFG::RealFps();
 
+                shownFps = (float) frameRate;
+                shownBaseFps = (float) baseFps;
+
                 switch (overlayType)
                 {
                 case FpsOverlay_JustFPS:
@@ -2983,7 +2986,9 @@ void MenuCommon::RenderPerformanceOverlay(RenderMenuContext& ctx)
             else if (childGenerated > 0)
             {
                 const float measured = AmdPresentExperimental::childFgOutputFps;
-                const double shownFps = measured > 0 ? measured : frameRate * (childGenerated + 1);
+                const double childFps = measured > 0 ? measured : frameRate * (childGenerated + 1);
+                shownFps = (float) childFps;
+                shownBaseFps = (float) frameRate;
 
                 switch (overlayType)
                 {
@@ -3003,6 +3008,8 @@ void MenuCommon::RenderPerformanceOverlay(RenderMenuContext& ctx)
             }
             else
             {
+                shownFps = shownBaseFps = (float) frameRate;
+
                 switch (overlayType)
                 {
                 case FpsOverlay_JustFPS:
@@ -6633,7 +6640,8 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
     // [FrameGen] OpenFGVulkan (experimental)
     auto constexpr openfgOutputIndex = (uint32_t) FGOutput::OpenFG;
     const bool openFgVulkan = state.swapchainApi == API::Vulkan && (config->OpenFGVulkan.value_or_default() ||
-                                                                    config->OpenFGVulkanFinalImage.value_or_default());
+                                                                    config->OpenFGVulkanFinalImage.value_or_default() ||
+                                                                    config->OpenFGVulkanNative.value_or_default());
     const bool openFgDx11 =
         state.swapchainApi == API::DX11 || state.swapchainInteropApi == SwapchainInteropApi::Dx11wDx12;
     outputOptions[openfgOutputIndex].set_disabled(
@@ -6646,12 +6654,14 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
         const std::string xefgOnly = "With NR without upscaling, OptiFG runs on XeFG or DLSSG only";
         outputOptions[fsrfgOutputIndex].set_disabled(true, xefgOnly);
         // OpenFG takes the same guides on D3D12 and on the D3D11 -> D3D12 bridge with [FrameGen] OpenFGFinalImage
-        // (experimental), and on Vulkan in the D3D12 child window with OpenFGVulkanFinalImage
+        // (experimental), and on Vulkan in the D3D12 child window with OpenFGVulkanFinalImage or on the game's swapchain
+        // with OpenFGVulkanNative
         const bool openFgFinalImage =
-            config->OpenFGFinalImage.value_or_default() &&
-            ((state.swapchainApi == API::DX12 && state.swapchainInteropApi == SwapchainInteropApi::None) ||
-             state.swapchainInteropApi == SwapchainInteropApi::Dx11wDx12 ||
-             (state.swapchainApi == API::Vulkan && config->OpenFGVulkanFinalImage.value_or_default()));
+            (config->OpenFGFinalImage.value_or_default() &&
+             ((state.swapchainApi == API::DX12 && state.swapchainInteropApi == SwapchainInteropApi::None) ||
+              state.swapchainInteropApi == SwapchainInteropApi::Dx11wDx12 ||
+              (state.swapchainApi == API::Vulkan && config->OpenFGVulkanFinalImage.value_or_default()))) ||
+            (state.swapchainApi == API::Vulkan && config->OpenFGVulkanNative.value_or_default());
         outputOptions[openfgOutputIndex].set_disabled(!openFgFinalImage, xefgOnly);
 
         const auto output = config->FGOutput.value_or_default();

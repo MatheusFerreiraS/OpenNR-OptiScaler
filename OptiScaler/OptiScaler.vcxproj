@@ -330,6 +330,8 @@ copy NUL "$(SolutionDir)x64\Release\a\!! EXTRACT ALL FILES TO GAME FOLDER !!" /Y
     <ClInclude Include="framegen\openfg\OpenFG_Pacer.h" />
     <ClInclude Include="framegen\openfg\OpenFG_StallWatch.h" />
     <ClInclude Include="framegen\openfg\OpenFG_VkMulti.h" />
+    <ClInclude Include="framegen\openfg\OpenFG_VkGuides.h" />
+    <ClInclude Include="framegen\openfg\OpenFG_VkNative.h" />
     <ClInclude Include="framegen\nvngx\Nvngx_OpenFG.h" />
     <ClInclude Include="framegen\openfg\openfg_api.h" />
     <ClInclude Include="upscalers\opennr_rr\OpenNrRrOutputNr.h" />
@@ -686,6 +688,7 @@ copy NUL "$(SolutionDir)x64\Release\a\!! EXTRACT ALL FILES TO GAME FOLDER !!" /Y
     <ClCompile Include="framegen\openfg\OpenFG_Pacer.cpp" />
     <ClCompile Include="framegen\openfg\OpenFG_StallWatch.cpp" />
     <ClCompile Include="framegen\openfg\OpenFG_VkMulti.cpp" />
+    <ClCompile Include="framegen\openfg\OpenFG_VkNative.cpp" />
     <ClCompile Include="framegen\nvngx\Nvngx_OpenFG.cpp" />
     <ClCompile Include="upscalers\opensr\OpenSrFeature_Dx12.cpp" />
     <ClCompile Include="upscalers\opennr_rr\OpenNrRrFeature_Vk.cpp" />
@@ -979,6 +982,19 @@ copy NUL "$(SolutionDir)x64\Release\a\!! EXTRACT ALL FILES TO GAME FOLDER !!" /Y
       <AdditionalIncludeDirectories>$(ProjectDir)..\external\FidelityFX-SDK-v2\Kits\FidelityFX\api\include;$(ProjectDir)..\external\FidelityFX-SDK-v2\Kits\FidelityFX\api\internal;$(ProjectDir)..\external\FidelityFX-SDK-v2\Kits\FidelityFX\backend\dx12;$(ProjectDir)..\external\FidelityFX-SDK-v2\Kits\FidelityFX\framegeneration\fsr3\include;$(ProjectDir)..\external\FidelityFX-SDK-v2\Kits\FidelityFX\framegeneration\fsr3\internal;$(ProjectDir)..\external\FidelityFX-SDK\sdk\libs\pix;$(IntDir)ffx-of;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
   </ItemGroup>
+  <ItemGroup Condition="'$(Platform)'=='x64'">
+    <ClCompile Include="$(ProjectDir)..\external\FidelityFX-SDK-v2.4\Kits\FidelityFX\api\internal\ffx_assert.cpp;$(ProjectDir)..\external\FidelityFX-SDK-v2.4\Kits\FidelityFX\api\internal\ffx_object_management.cpp;$(ProjectDir)..\external\FidelityFX-SDK-v2.4\Kits\FidelityFX\backend\vk\ffx_vk.cpp;$(ProjectDir)..\external\FidelityFX-SDK-v2.4\Kits\FidelityFX\framegeneration\fsr3\internal\ffx_opticalflow.cpp;$(ProjectDir)..\external\FidelityFX-SDK-v2.4\Kits\FidelityFX\framegeneration\fsr3\internal\ffx_opticalflow_shaderblobs.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <ObjectFileName>$(IntDir)ffx-vk\</ObjectFileName>
+      <ForcedIncludeFiles>$(ProjectDir)framegen\openfg\OpenFG_VkFfxNames.h</ForcedIncludeFiles>
+      <PreprocessorDefinitions>NOMINMAX;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <AdditionalIncludeDirectories>$(ProjectDir)framegen\openfg\vkffx;$(ProjectDir)..\external\FidelityFX-SDK-v2.4\Kits\FidelityFX\api\include;$(ProjectDir)..\external\FidelityFX-SDK-v2.4\Kits\FidelityFX\api\internal;$(ProjectDir)..\external\FidelityFX-SDK-v2.4\Kits\FidelityFX\backend\vk;$(ProjectDir)..\external\FidelityFX-SDK-v2.4\Kits\FidelityFX\framegeneration\fsr3\include;$(ProjectDir)..\external\FidelityFX-SDK-v2.4\Kits\FidelityFX\framegeneration\fsr3\internal;$(IntDir)ffx-of-vk;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+    <ClCompile Include="framegen\openfg\OpenFG_VkGuides.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <AdditionalIncludeDirectories>$(IntDir)ffx-of-vk;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+  </ItemGroup>
   <ItemGroup>
     <None Include="shaders\magnifier\precompile\Magnifier_Shader_Vk.spv" />
     <None Include="shaders\fsrd_preprocess\precompile\FSRDPreprocessCommon.hlsli" />
@@ -994,6 +1010,9 @@ copy NUL "$(SolutionDir)x64\Release\a\!! EXTRACT ALL FILES TO GAME FOLDER !!" /Y
   </Target>
   <Target Name="GenerateAmdOpticalFlowShaders" BeforeTargets="ClCompile" Condition="'$(Platform)'=='x64'">
     <Exec WorkingDirectory="$(ProjectDir)" Command="powershell -NoProfile -ExecutionPolicy Bypass -File &quot;$(ProjectDir)..\tools\gen_ffx_opticalflow.ps1&quot; -SdkDirectory &quot;$(ProjectDir)..\external\FidelityFX-SDK-v2&quot; -OutputDirectory &quot;$(IntDir)ffx-of&quot;" />
+  </Target>
+  <Target Name="GenerateAmdOpticalFlowShadersVk" BeforeTargets="ClCompile" Condition="'$(Platform)'=='x64'">
+    <Exec WorkingDirectory="$(ProjectDir)" Command="powershell -NoProfile -ExecutionPolicy Bypass -File &quot;$(ProjectDir)..\tools\gen_ffx_opticalflow.ps1&quot; -SdkDirectory &quot;$(ProjectDir)..\external\FidelityFX-SDK-v2&quot; -OutputDirectory &quot;$(IntDir)ffx-of-vk&quot; -Spirv" />
   </Target>
   <ImportGroup Label="ExtensionTargets">
   </ImportGroup>
