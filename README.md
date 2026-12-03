@@ -16,13 +16,13 @@ Ko-fi: <https://ko-fi.com/T6T213OVFE>
 | Feature | Radeon cards |
 |---|---|
 | NR, danielblnc 0.6.0 (HIP) | RX 6000, RX 7000, RX 9000 with HIP 7 (RX 6000 needs AMD's HIP SDK 7.2) |
-| NR, danielblnc 0.8.0 (NeuralHub host) | RX 7000, RX 9000 |
+| NR, danielblnc 0.9.0 and 0.8.0 (NeuralHub host) | RX 7000, RX 9000 |
 | NR, lmxxf 0.45 | RX 9070 and RX 9060 series |
 | NR, mochizuki 0.1.0 (Vulkan) | RX 9000; RX 7000, RDNA3 APUs and RX 6000 (INT8) on experimental networks |
-| Ray Reconstruction, OpenRR 0.1.7 | RX 9000 (RX 7000 and RDNA 3.5 experimental), D3D12 and Vulkan games |
+| Ray Reconstruction, OpenRR 0.1.8 | RX 9000 (RX 7000 and RDNA 3.5 experimental), D3D12 and Vulkan games |
 | Ray Reconstruction, FSR-RR (AMD Ray Regeneration) | RX 9000 |
 | Super Resolution, OpenSR 0.1.1 (DLSS SR presets K, L, M) | RX 9000 (RX 7000 and RDNA 3.5 experimental), D3D12 games |
-| Frame generation, OpenFG 0.1.0 (DLSS-FG presets C and A) | RX 9000 (RX 7000 and RDNA 3.5 experimental), D3D12 games |
+| Frame generation, OpenFG 0.1.0 (DLSS-FG presets C and A) | RX 9000 (RX 7000 and RDNA 3.5 experimental), D3D12 games; D3D11, Vulkan and 32-bit games experimental |
 
 ## Install
 
@@ -46,18 +46,18 @@ or downloaded by the installer.
 ## Features
 
 - **Three NR runtimes**, picked per game with `NrBackend` in `[DlssNr]`: danielblnc's
-  [DLSS-NR-on-AMD](https://github.com/danielblnc/DLSS-NR-on-AMD) (0.6.0 on HIP, or 0.8.0 as NeuralHub's host, which
+  [DLSS-NR-on-AMD](https://github.com/danielblnc/DLSS-NR-on-AMD) (0.6.0 on HIP, or 0.9.0 and 0.8.0 as NeuralHub's host, which
   also brings its DLSS-SR, DLSS-RR and DLSS-FG to AMD), [lmxxf's HIP port](https://github.com/lmxxf/dlss5-on-amd-9070xt-porting)
   and [mochizuki0323's Vulkan port](https://gitlab.com/mochizuki0323/DLSSNR-AMD).
 - **NR before upscaling, or on the final image** in games without an upscaler (D3D9, D3D11, D3D12, Vulkan, OpenGL).
 - **OpenSR**: our own DLSS Super Resolution runtime (GPL-3.0-or-later), presets K, L and M built from the game's
   `nvngx_dlss.dll` 310.5 or newer (310.2 and 310.3 carry K alone). Off by default; settings in `[OpenSR]`.
 - **OpenFG**: our own DLSS Frame Generation runtime (GPL-3.0-or-later), built from the game's `nvngx_dlssg.dll`, up to
-  6X (`FGOutput=openfg`). Settings beside `FGOutput` in `[FrameGen]`; D3D11 through the D3D12 bridge, Vulkan and
-  final image are experimental and off by default.
-- **OpenRR**: our own DLSS Ray Reconstruction runtime (0.1.7, MIT), built from the game's `nvngx_dlssd.dll` 310.9.1. When it
-  can't run, Ray Reconstruction falls back to FSR-RR. In D3D12 games mochizuki runs on its denoised image by default. `Mode` picks New (default, cheaper kernels, about 8% faster at a small measured loss of precision) or Legacy. Settings in
-  `[OpenNR-RR]`.
+  6X (`FGOutput=openfg`). Settings beside `FGOutput` in `[FrameGen]`; D3D11 through the D3D12 bridge, Vulkan (on the
+  game's own swapchain with `OpenFGVulkanNative`), final image and 32-bit games are experimental and off by default.
+- **OpenRR**: our own DLSS Ray Reconstruction runtime (0.1.8, GPL-3.0-or-later), built from the game's `nvngx_dlssd.dll` 310.9.1. When it
+  can't run, Ray Reconstruction falls back to FSR-RR. In D3D12 games mochizuki runs on its denoised image by default. `Mode` picks New (default, cheaper kernels, about 8% faster at a small measured loss of precision) or Legacy. On RX 9000
+  in D3D12 New runs TheAutomatic's ACO kernels by default and Legacy 0.1.7's (`Compiler`). Settings in `[OpenNR-RR]`.
 - **Foveated NR** (experimental, off by default, `Foveation`): the network runs at full density in the centre and lower
   toward the edges, about 15 to 35% less neural pass time. mochizuki before the upscaler, also with OpenRR in D3D12
   games; mochizuki and danielblnc on the final image in D3D11 and D3D12.
@@ -66,6 +66,7 @@ or downloaded by the installer.
 - **XeSS multi frame generation** up to 8X on AMD cards (`FGOutput=xefg`).
 - **RenoDX colour composition** after the runtime (`RenoComposition`, off by default) and **person protection**
   (`NrPersonPartition`, off by default).
+- **Hardware lines in the FPS overlay** (GPU, CPU and RAM, off by default, `FpsOverlayGpu/Cpu/Ram` in `[Menu]`).
 - **32-bit games**: D3D9, D3D10, D3D11 and OpenGL through the proxies in `x86\` and a 64-bit host
   ([tools/dx9-x86/README.md](tools/dx9-x86/README.md)).
 - An NR toggle key (Numpad 5), a neural pass timer on the FPS overlay, an optional "NR ON" badge, and a screenshot key
