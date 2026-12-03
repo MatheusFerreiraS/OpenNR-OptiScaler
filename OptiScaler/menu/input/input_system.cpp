@@ -1009,6 +1009,7 @@ void ResetStateAfterShutdown()
     _state.ExternalRawInputSinkPumpUsedThisFrame = false;
 
     _state.OriginalWndProc = nullptr;
+    _state.InnerWndProc = nullptr;
 
     _state.Initialized = false;
     _state.HooksInstalled = false;

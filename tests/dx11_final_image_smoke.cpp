@@ -8,7 +8,7 @@
 // present count, the RivaTuner Statistics Server shared memory when RTSS runs, and the screen (Desktop Duplication
 // counts what the compositor shows).
 //
-//   dx11_final_image_smoke.exe fg|nr|keys|focus|fgoff|resize|recreate|overlap|multi|menu|pace|artefacts|bars
+//   dx11_final_image_smoke.exe fg|nr|keys|takeover|focus|fgoff|resize|recreate|overlap|multi|menu|pace|artefacts|bars
 //   [seconds per phase] [log level] [Section/Key=Value ...] [sync=1] [bgra=1] [tearing=1] [full=1] [blt=1] [srgb=1]
 //   [r10=1] [d12debug=1]
 #define NOMINMAX
@@ -392,8 +392,14 @@ static HWND window = nullptr, decoy = nullptr;
 static UINT width = 1280, height = 720;
 static bool resized = false;
 
+static unsigned gameProbes = 0, otherProbes = 0;
+static WNDPROC otherPrevious = nullptr;
+static constexpr UINT probe = WM_APP + 7;
+
 static LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM w, LPARAM l)
 {
+    if (message == probe)
+        return ++gameProbes;
     if (message == WM_SIZE && hwnd == window && LOWORD(l) && HIWORD(l))
     {
         width = LOWORD(l);
@@ -742,6 +748,27 @@ static Stats Run(const char* name, double seconds, bool quiet = false)
                     name, s.frames, s.average, s.p99, s.worst, s.appFps, s.presentsPerFrame, s.rtss, s.nr, s.slow);
     return s;
 }
+// takeover: another mod's WndProc put on top of OptiScaler's (Dalamud, Assetto Corsa's mods), which keeps keyboard
+// and mouse for itself and passes everything else to the proc it replaced.
+static LRESULT CALLBACK OtherWndProc(HWND hwnd, UINT message, WPARAM w, LPARAM l)
+{
+    if (message == probe)
+        ++otherProbes;
+    if ((message >= WM_KEYFIRST && message <= WM_KEYLAST) || (message >= WM_MOUSEFIRST && message <= WM_MOUSELAST) ||
+        message == WM_INPUT)
+        return DefWindowProcW(hwnd, message, w, l);
+    return CallWindowProcW(otherPrevious, hwnd, message, w, l);
+}
+// A key the window procedure gets and the message queue never sees, as in a game whose own loop OptiScaler's queue
+// hooks miss (FFXIV): only a WndProc OptiScaler holds sees it.
+static void SendKey(WORD vk)
+{
+    const LPARAM scan = (LPARAM) MapVirtualKeyW(vk, MAPVK_VK_TO_VSC) << 16 | 1 << 24;
+    SendMessageW(window, WM_KEYDOWN, vk, scan | 1);
+    Run("key down", 0.15, true);
+    SendMessageW(window, WM_KEYUP, vk, scan | 1 | 3ull << 30);
+    Run("key up", 0.25, true);
+}
 static void Press(WORD vk)
 {
     Foreground(window);
@@ -989,6 +1016,28 @@ int wmain(int argc, wchar_t** argv)
                 expect(*opti.menuVisible, "Insert opens the menu");
                 Run("menu open", 1, true);
                 Press(VK_INSERT);
+                expect(!*opti.menuVisible, "Insert closes the menu");
+                Run("menu closed", 1, true);
+            }
+            std::printf("%s: %d failure(s)\n", failures ? "FAIL" : "PASS", failures);
+            return failures ? 1 : 0;
+        }
+        if (mode == L"takeover")
+        {
+            Run("warm-up", 4);
+            otherPrevious = (WNDPROC) SetWindowLongPtrW(window, GWLP_WNDPROC, (LONG_PTR) OtherWndProc);
+            Run("taken over", 2);
+            expect((WNDPROC) GetWindowLongPtrW(window, GWLP_WNDPROC) != OtherWndProc,
+                   "OptiScaler is back on top of the other WndProc");
+            for (int i = 0; i < 3; ++i)
+            {
+                gameProbes = otherProbes = 0;
+                expect(SendMessageW(window, probe, 0, 0) == 1 && gameProbes == 1 && otherProbes == 1,
+                       "a message reaches the other WndProc and the game once each");
+                SendKey(VK_INSERT);
+                expect(*opti.menuVisible, "Insert opens the menu");
+                Run("menu open", 1, true);
+                SendKey(VK_INSERT);
                 expect(!*opti.menuVisible, "Insert closes the menu");
                 Run("menu closed", 1, true);
             }
