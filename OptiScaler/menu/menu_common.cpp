@@ -14,6 +14,7 @@
 #include <dlssnr/amd/ChildFgSettings.h>
 #include <dlssnr/backend/Selector.h>
 #include "PresentRateMeter.h"
+#include "HwMonitor.h"
 #include <inputs/FG/XeFG_Inputs_Dx12.h>
 
 #include "input/input_system.h"
@@ -3097,6 +3098,11 @@ void MenuCommon::RenderPerformanceOverlay(RenderMenuContext& ctx)
 
                 lines.push_back(std::move(line));
             }
+
+            for (auto& text : HwMonitor::Lines(config->FpsOverlayGpu.value_or_default(),
+                                               config->FpsOverlayCpu.value_or_default(),
+                                               config->FpsOverlayRam.value_or_default()))
+                lines.push_back({ std::move(text) });
 
             const bool horizontal = config->FpsOverlayHorizontal.value_or_default();
 
@@ -10645,6 +10651,16 @@ void MenuCommon::RenderFpsOverlaySettings(RenderMenuContext& ctx)
         if (ImGui::Checkbox("Upscale Ratio", &fpsShowRatio))
             config->FpsOverlayShowRatio = fpsShowRatio;
         ShowTooltip("Shows the current render -> output resolution and upscale ratio in the overlay");
+
+        ImGui::TextUnformatted("Hardware");
+        ImGui::SameLine(0.0f, 6.0f);
+        ConfigCheckbox("GPU", config->FpsOverlayGpu,
+                       "GPU load, clocks, temperatures (edge, hotspot, memory), power, fan and VRAM\n"
+                       "Read from the AMD driver, not shown on other GPUs");
+        ImGui::SameLine(0.0f, 6.0f);
+        ConfigCheckbox("CPU", config->FpsOverlayCpu, "Total CPU load and clock");
+        ImGui::SameLine(0.0f, 6.0f);
+        ConfigCheckbox("RAM", config->FpsOverlayRam, "System memory in use and the game's own");
 
         const char* fpsPosition[] = { "Top Left", "Top Right", "Bottom Left", "Bottom Right" };
         const char* selectedPosition = fpsPosition[config->FpsOverlayPosition.value_or_default()];
