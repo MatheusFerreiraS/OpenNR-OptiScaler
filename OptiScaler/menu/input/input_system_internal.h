@@ -125,6 +125,9 @@ struct InputState
     HWND InputRootHwnd = nullptr;
 
     WNDPROC OriginalWndProc = nullptr;
+    // Set after hooking back in on top of a WndProc that took the window from us (Dalamud, Assetto mods): the proc
+    // we wrapped first, where that WndProc's call back into our stale entry goes.
+    WNDPROC InnerWndProc = nullptr;
 
     bool Initialized = false;
     bool HooksInstalled = false;
