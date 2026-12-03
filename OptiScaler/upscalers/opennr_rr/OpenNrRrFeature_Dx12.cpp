@@ -676,11 +676,15 @@ const std::string& AcoMissing()
     return why;
 }
 
+bool CompilerIsAco()
+{
+    return _stricmp(Config::Instance()->OpenNrRrCompiler.value_or_default().c_str(), "llpc") != 0 && AcoMissing().empty();
+}
+
 uint32_t CompilerChoice()
 {
-    return _stricmp(Config::Instance()->OpenNrRrCompiler.value_or_default().c_str(), "aco") == 0 && AcoMissing().empty()
-               ? 1
-               : 0;
+    return _stricmp(Config::Instance()->OpenNrRrCompiler.value_or_default().c_str(), "llpc") == 0 ? ONR_RR_COMPILER_LLPC
+                                                                                                    : ONR_RR_COMPILER_DEFAULT;
 }
 
 // not inlined: tests\openrr_compiler_smoke.cpp calls it through the PDB, as the menu does
@@ -692,6 +696,9 @@ __declspec(noinline) void SetCompiler(uint32_t compiler, unsigned int handleId)
     state.newBackend = Upscaler::OpenNrRr;
     state.changeBackend[handleId] = true;
 }
+
+// not inlined either, for the same smoke
+__declspec(noinline) void SetMode(const char* mode) { Config::Instance()->OpenNrRrMode = std::string(mode); }
 
 std::string DenoisedNrStatus()
 {
