@@ -308,8 +308,9 @@ bool Load()
 }
 
 // Where an nvngx_dlssd.dll to build the weights from may be, in order: a copy kept for them alone, OptiScaler's own
-// lookup, the one the game loaded, the one beside the game's exe. Usable takes the first the runtime accepts: OptiScaler's
-// lookup can name danielblnc's host copy, another version, while the game has the right one.
+// lookup, the one the game loaded, the one beside the game's exe, OptiScaler's streamline folder. Usable takes the first
+// the runtime accepts: OptiScaler's lookup can name danielblnc's host copy, another version, while the game has the right
+// one.
 std::vector<std::pair<const char*, std::wstring>> DlssdCandidates()
 {
     std::vector<std::pair<const char*, std::wstring>> found;
@@ -339,6 +340,10 @@ std::vector<std::pair<const char*, std::wstring>> DlssdCandidates()
         add("beside the game's exe", beside.wstring());
     else if (auto deeper = Util::FindFilePath(Util::ExePath().remove_filename(), "nvngx_dlssd.dll"); deeper.has_value())
         add("under the game's exe", deeper->wstring());
+
+    // OptiScaler's streamline folder, which the lookup above leaves out: a newer copy when the game's is too old
+    if (const auto sl = Util::DllPath().parent_path() / L"streamline" / L"nvngx_dlssd.dll"; std::filesystem::exists(sl, ec))
+        add("OptiScaler's streamline folder", sl.wstring());
 
     return found;
 }
