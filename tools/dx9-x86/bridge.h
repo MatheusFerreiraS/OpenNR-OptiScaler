@@ -73,6 +73,18 @@ bool Replace(void** slot, void* replacement, void** original)
     VirtualProtect(slot, sizeof(void*), old, &old);
     return true;
 }
+// Patches a vtable slot once. Objects of a class share one table; a slot that holds something else than the original
+// taken the first time is left alone: another table, or another hook put over ours (Steam's overlay, FusionFix),
+// whose original is ours, so taking it as ours would call each other until the stack runs out (GTA IV).
+void Hook(void** slot, void* replacement, void** original)
+{
+    if (*original && *slot != *original)
+    {
+        Native("a vtable slot holds %p, not the original %p: left as it is", *slot, *original);
+        return;
+    }
+    Replace(slot, replacement, original);
+}
 
 // [Section] in OptiScaler.ini beside the host: true, false, 1 or 0; anything else is the default.
 bool Setting(const wchar_t* key, bool fallback)

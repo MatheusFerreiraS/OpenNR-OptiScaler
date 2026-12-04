@@ -361,18 +361,18 @@ void HookDevice(IDirect3DDevice9* device, UINT interval)
     Log("device %p created, its Present hooked", device);
     bridge.SetInterval(device, interval);
     auto table = *reinterpret_cast<void***>(device);
-    Replace(&table[17], reinterpret_cast<void*>(HookPresent), reinterpret_cast<void**>(&present9));
-    Replace(&table[16], reinterpret_cast<void*>(HookReset), reinterpret_cast<void**>(&reset9));
+    Hook(&table[17], reinterpret_cast<void*>(HookPresent), reinterpret_cast<void**>(&present9));
+    Hook(&table[16], reinterpret_cast<void*>(HookReset), reinterpret_cast<void**>(&reset9));
     ComPtr<IDirect3DSwapChain9> chain;
     if (SUCCEEDED(device->GetSwapChain(0, &chain)))
-        Replace(&(*reinterpret_cast<void***>(chain.Get()))[3], reinterpret_cast<void*>(HookChain),
+        Hook(&(*reinterpret_cast<void***>(chain.Get()))[3], reinterpret_cast<void*>(HookChain),
                 reinterpret_cast<void**>(&presentChain));
     ComPtr<IDirect3DDevice9Ex> ex;
     if (SUCCEEDED(device->QueryInterface(IID_PPV_ARGS(&ex))))
     {
         auto entries = *reinterpret_cast<void***>(ex.Get());
-        Replace(&entries[121], reinterpret_cast<void*>(HookPresentEx), reinterpret_cast<void**>(&present9Ex));
-        Replace(&entries[132], reinterpret_cast<void*>(HookResetEx), reinterpret_cast<void**>(&reset9Ex));
+        Hook(&entries[121], reinterpret_cast<void*>(HookPresentEx), reinterpret_cast<void**>(&present9Ex));
+        Hook(&entries[132], reinterpret_cast<void*>(HookResetEx), reinterpret_cast<void**>(&reset9Ex));
     }
 }
 // The window a new device presents to becomes borderless when the game asked for fullscreen.
@@ -414,10 +414,10 @@ void HookApi(IDirect3D9* api)
         return;
     }
     auto table = *reinterpret_cast<void***>(api);
-    Replace(&table[16], reinterpret_cast<void*>(HookCreate), reinterpret_cast<void**>(&create9));
+    Hook(&table[16], reinterpret_cast<void*>(HookCreate), reinterpret_cast<void**>(&create9));
     ComPtr<IDirect3D9Ex> ex;
     if (SUCCEEDED(api->QueryInterface(IID_PPV_ARGS(&ex))))
-        Replace(&(*reinterpret_cast<void***>(ex.Get()))[20], reinterpret_cast<void*>(HookCreateEx),
+        Hook(&(*reinterpret_cast<void***>(ex.Get()))[20], reinterpret_cast<void*>(HookCreateEx),
                 reinterpret_cast<void**>(&create9Ex));
 }
 } // namespace
