@@ -77,16 +77,6 @@ HMODULE LibraryLoadHooks::LoadLibraryCheckW(std::wstring libName, LPCWSTR lpLibF
     auto normalizedPath = path.wstring();
     to_lower_in_place(normalizedPath);
 
-    if (State::Instance().externalFrameGeneration)
-    {
-        const auto filename = std::filesystem::path(normalizedPath).filename().wstring();
-        const bool streamline = filename.starts_with(L"sl.") && filename.ends_with(L".dll");
-        const bool otaFg = normalizedPath.contains(L"\\versions\\") &&
-                           (normalizedPath.contains(L"\\sl_") || normalizedPath.contains(L"\\dlssg\\"));
-        if (streamline || otaFg || filename == L"nvngx_dlssg.dll")
-            return nullptr; // not handled: preserve the original loader/unlocker's path
-    }
-
     // Before the path checks below, which touch the file system: some callers load this dll every frame.
     if ((State::Instance().workingMode != WorkingMode::Dxgi || !State::Instance().skipDxgiLoadChecks) &&
         CheckDllNameW(&libName, &dllNamesW))
@@ -890,23 +880,6 @@ HMODULE LibraryLoadHooks::LoadNvApi()
         LOG_WARN("Using fakenvapi on Nvidia as the main nvapi");
         nvapi = dllModule;
         fakenvapi::setUsingAsMainNvapi(true);
-    }
-
-    // External frame generation turns fakenvapi off, and off NVIDIA that leaves no nvapi at all. Most games take the
-    // answer. One that keeps asking gets fakenvapi, as it does without External, instead of spinning here.
-    if (nvapi == nullptr && State::Instance().externalFrameGeneration)
-    {
-        static std::atomic_uint failedLoads = 0;
-
-        if (++failedLoads >= 1024)
-        {
-            static std::atomic_bool warned = false;
-            if (!warned.exchange(true))
-                LOG_WARN("External FG: no nvapi64.dll here and the game keeps asking, using fakenvapi");
-
-            nvapi = dllModule;
-            fakenvapi::setUsingAsMainNvapi(true);
-        }
     }
 
     if (nvapi != nullptr)

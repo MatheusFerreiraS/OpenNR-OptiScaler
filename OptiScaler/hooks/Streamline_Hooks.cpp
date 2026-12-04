@@ -3215,8 +3215,6 @@ void StreamlineHooks::unhookInterposer()
 // Call it just after sl.interposer's load or if sl.interposer is already loaded
 void StreamlineHooks::hookInterposer(HMODULE slInterposer)
 {
-    if (State::Instance().externalFrameGeneration)
-        return;
     LOG_FUNC();
 
     if (!slInterposer)
@@ -3835,10 +3833,6 @@ void StreamlineHooks::unhookDlss()
 
 void StreamlineHooks::hookDlss(HMODULE slDlss)
 {
-    // The external FG owner keeps Streamline to itself
-    if (State::Instance().externalFrameGeneration)
-        return;
-
     LOG_FUNC();
     hookPlugin(SlPlugin::Dlss, slDlss);
 }
@@ -3853,10 +3847,6 @@ void StreamlineHooks::unhookDlssg()
 
 void StreamlineHooks::hookDlssg(HMODULE slDlssg)
 {
-    // The external FG owner keeps Streamline to itself
-    if (State::Instance().externalFrameGeneration)
-        return;
-
     LOG_FUNC();
     hookPlugin(SlPlugin::Dlssg, slDlssg);
 }
@@ -3871,10 +3861,6 @@ void StreamlineHooks::unhookLocalDlssg()
 
 void StreamlineHooks::hookLocalDlssg(HMODULE slDlssg)
 {
-    // The external FG owner keeps Streamline to itself
-    if (State::Instance().externalFrameGeneration)
-        return;
-
     LOG_FUNC();
     hookPlugin(SlPlugin::LocalDlssg, slDlssg);
 }
@@ -3889,10 +3875,6 @@ void StreamlineHooks::unhookReflex()
 
 void StreamlineHooks::hookReflex(HMODULE slReflex)
 {
-    // The external FG owner keeps Streamline to itself
-    if (State::Instance().externalFrameGeneration)
-        return;
-
     LOG_FUNC();
     hookPlugin(SlPlugin::Reflex, slReflex);
 }
@@ -3907,10 +3889,6 @@ void StreamlineHooks::unhookPcl()
 
 void StreamlineHooks::hookPcl(HMODULE slPcl)
 {
-    // The external FG owner keeps Streamline to itself
-    if (State::Instance().externalFrameGeneration)
-        return;
-
     LOG_FUNC();
     hookPlugin(SlPlugin::Pcl, slPcl);
 }
@@ -3928,10 +3906,6 @@ void StreamlineHooks::unhookCommon()
 
 void StreamlineHooks::hookCommon(HMODULE slCommon)
 {
-    // The external FG owner keeps Streamline to itself
-    if (State::Instance().externalFrameGeneration)
-        return;
-
     LOG_FUNC();
     hookPlugin(SlPlugin::Common, slCommon);
 }

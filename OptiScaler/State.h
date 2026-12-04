@@ -212,7 +212,6 @@ class State
 
     // Frame Generation
     FGInput activeFgInput = FGInput::NoFG;
-    bool externalFrameGeneration = false; // startup-only: do not switch hook ownership live
     FGOutput activeFgOutput = FGOutput::NoFG;
     // OpenFG generates: in the FSR FG callback (activeFgOutput FSRFG) or as the DLSS-FG provider (activeFgNvngx OpenFG)
     bool openFgActive = false;
