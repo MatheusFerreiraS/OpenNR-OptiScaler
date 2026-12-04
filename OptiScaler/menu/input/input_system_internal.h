@@ -377,6 +377,7 @@ struct InputState
     HHOOK ExternalLowLevelMouseHook = nullptr;
     HWND ExternalRawInputSinkHwnd = nullptr;
     DWORD ExternalRawInputSinkThreadId = 0;
+    ULONGLONG ExternalRawInputSinkPumpTick = 0;
 
     float MouseWheel = 0.0f;
 
