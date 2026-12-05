@@ -126,7 +126,8 @@ static bool IsRunningOnWine()
 
     if (pWineGetVersion)
     {
-        LOG_INFO("Running on Wine {0}!", pWineGetVersion());
+        const char* build = Util::WineBuildId();
+        LOG_INFO("Running under Wine/Proton {} (build {})", pWineGetVersion(), build ? build : "unknown");
         return true;
     }
 

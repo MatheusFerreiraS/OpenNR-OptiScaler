@@ -1143,3 +1143,60 @@ void Util::SetFlagEnvVar(const wchar_t* name, bool enabled)
             ucrtPutenv(name, crtValue);
     }
 }
+
+static void* NtdllExport(const char* name)
+{
+    auto module = reinterpret_cast<BYTE*>(GetModuleHandleW(L"ntdll.dll"));
+    if (module == nullptr)
+        return nullptr;
+
+    auto dos = reinterpret_cast<IMAGE_DOS_HEADER*>(module);
+    if (dos->e_magic != IMAGE_DOS_SIGNATURE)
+        return nullptr;
+
+    auto nt = reinterpret_cast<IMAGE_NT_HEADERS*>(module + dos->e_lfanew);
+    if (nt->Signature != IMAGE_NT_SIGNATURE)
+        return nullptr;
+
+    const auto& dir = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXPORT];
+    if (dir.VirtualAddress == 0)
+        return nullptr;
+
+    auto exports = reinterpret_cast<IMAGE_EXPORT_DIRECTORY*>(module + dir.VirtualAddress);
+    auto names = reinterpret_cast<DWORD*>(module + exports->AddressOfNames);
+    auto ordinals = reinterpret_cast<WORD*>(module + exports->AddressOfNameOrdinals);
+    auto functions = reinterpret_cast<DWORD*>(module + exports->AddressOfFunctions);
+
+    for (DWORD i = 0; i < exports->NumberOfNames; i++)
+    {
+        if (std::strcmp(reinterpret_cast<const char*>(module + names[i]), name) == 0)
+            return module + functions[ordinals[i]];
+    }
+
+    return nullptr;
+}
+
+const char* Util::WineVersion()
+{
+    static const char* version = []() -> const char*
+    {
+        auto get = reinterpret_cast<const char*(CDECL*)()>(NtdllExport("wine_get_version"));
+        return get ? get() : nullptr;
+    }();
+
+    return version;
+}
+
+const char* Util::WineBuildId()
+{
+    static const char* build = []() -> const char*
+    {
+        if (!IsWine())
+            return nullptr;
+
+        auto get = reinterpret_cast<const char*(CDECL*)()>(NtdllExport("wine_get_build_id"));
+        return get ? get() : nullptr;
+    }();
+
+    return build;
+}

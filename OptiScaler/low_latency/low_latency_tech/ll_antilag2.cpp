@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "ll_antilag2.h"
 #include <nvapi/fakenvapi/log.h>
+#include <Util.h>
 #include <hooks/Amdxc64_Hooks.h>
 #include <hooks/Reflex_Hooks.h>
 #include <chrono>
@@ -170,6 +171,10 @@ bool AntiLag2::init(IUnknown* pDevice)
             else
             {
                 LOG_INFO("FSR Anti-Lag 2.0 DX12 initialization failed");
+
+                if (Util::IsWine())
+                    LOG_WARN("Anti-Lag 2 under Wine/Proton: Proton's amdxc64 gave no Anti-Lag interface (needs a "
+                             "vkd3d-proton with VK_AMD_anti_lag; PROTON_FSR4_UPGRADE turns it off), LatencyFlex instead");
             }
         }
         else

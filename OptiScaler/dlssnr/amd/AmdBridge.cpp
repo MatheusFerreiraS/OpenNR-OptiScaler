@@ -348,6 +348,12 @@ bool IsAmd(ID3D12Device* d)
                             amd = SUCCEEDED(a->GetDesc1(&desc)) && desc.VendorId == 0x1002;
                             LOG_INFO("AMD pre-SR physical adapter vendor: {:04X}, AMD: {}", desc.VendorId, amd);
                         });
+    // Under Wine DXGI's vendor can be spoofed by DXVK itself; IdentifyGpu took it from the Vulkan driver
+    if (!amd && Util::IsWine() && IdentifyGpu::isAmdAdapter(d->GetAdapterLuid()))
+    {
+        LOG_INFO("AMD pre-SR: Wine, the Vulkan driver says AMD");
+        amd = true;
+    }
     return amd;
 }
 // This process's share of the adapter's local memory. Logged at every resolution change, because
@@ -500,6 +506,9 @@ bool HostKeptOnHip(const std::string& backend) { return _stricmp(backend.c_str()
 bool HostKeptOnHip() { return HostKeptOnHip(Config::Instance()->HostComputeBackend.value_or_default()); }
 const char* NgxHostBuild()
 {
+    // danielblnc's host is the danielblnc runtime: HIP, not available under Wine
+    if (Util::IsWine())
+        return nullptr;
     // By size alone, cheap enough for DllMain and Config's load: the pass the host is copied from, then the copy.
     std::error_code ec;
     const auto dir = Directory();
@@ -916,6 +925,9 @@ static bool Run(ID3D12GraphicsCommandList* cmd, NVSDK_NGX_Parameter* params, ID3
         {
             b = new DlssNr::Backend::LmxxfBackend(device, q, Directory(), L"MochizukiNrRuntime.dll");
             label = "mochizuki";
+            if (Util::IsWine())
+                LOG_WARN("AMD neural: mochizuki under Wine/Proton {}: untested on Linux; its log says how far it got",
+                         Util::WineVersion());
         }
         else
         {

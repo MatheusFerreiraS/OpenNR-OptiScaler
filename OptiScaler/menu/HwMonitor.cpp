@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "HwMonitor.h"
 
+#include <Util.h>
 #include <misc/SkipSpoof.h>
 
 #include <dxgi1_6.h>
@@ -190,8 +191,11 @@ void Run()
     }
 
     Adl adl;
-    const bool adlOk = vramTotal > 0 && adl.Open(BusOf(luid));
-    LOG_INFO("Hardware monitor: GPU sensors {}", adlOk ? "from ADL" : "not available (no AMD driver or ADL)");
+    // Wine's atiadlxx.dll is a stub for games, without the sensors
+    const bool adlOk = vramTotal > 0 && !Util::IsWine() && adl.Open(BusOf(luid));
+    LOG_INFO("Hardware monitor: GPU sensors {}", adlOk            ? "from ADL"
+                                                 : Util::IsWine() ? "not available on Linux (no AMD driver ADL)"
+                                                                  : "not available (no AMD driver or ADL)");
 
     // English names: counter names are translated on non-English Windows.
     PDH_HQUERY pdh = nullptr;

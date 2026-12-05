@@ -828,6 +828,12 @@ static void RuntimeCombo(Config* config)
     const auto dir = Util::DllPath().parent_path();
     bool installed[std::size(runtimes)] {};
     int count = 0;
+    if (const char* note = DlssNr::Backend::LinuxUnavailableNote())
+    {
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.f, .45f, .35f, 1.f));
+        ImGui::TextWrapped("%s", note);
+        ImGui::PopStyleColor();
+    }
     for (size_t i = 0; i < std::size(runtimes); ++i)
         count += installed[i] = std::filesystem::exists(dir / runtimes[i].file, ec);
     if (count < 2)
