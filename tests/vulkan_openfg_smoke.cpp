@@ -94,8 +94,7 @@ uint16_t Half(float f)
 }
 
 using PFN_Init = NVSDK_NGX_Result (*)(unsigned long long, const wchar_t*, VkInstance, VkPhysicalDevice, VkDevice,
-                                      PFN_vkGetInstanceProcAddr, PFN_vkGetDeviceProcAddr,
-                                      const NVSDK_NGX_FeatureCommonInfo*, NVSDK_NGX_Version);
+                                      NVSDK_NGX_Version);
 using PFN_GetCapability = NVSDK_NGX_Result (*)(NVSDK_NGX_Parameter**);
 using PFN_Create = NVSDK_NGX_Result (*)(VkDevice, VkCommandBuffer, NVSDK_NGX_Feature, NVSDK_NGX_Parameter*,
                                         NVSDK_NGX_Handle**);
@@ -403,8 +402,7 @@ bool Setup()
         return false;
     wchar_t here[MAX_PATH];
     GetCurrentDirectoryW(MAX_PATH, here);
-    if (init(0x5eed, here, game.instance, game.physical, game.device, vkGetInstanceProcAddr, vkGetDeviceProcAddr,
-             nullptr, NVSDK_NGX_Version_API) != NVSDK_NGX_Result_Success ||
+    if (init(0x5eed, here, game.instance, game.physical, game.device, NVSDK_NGX_Version_API) != NVSDK_NGX_Result_Success ||
         capability(&game.params) != NVSDK_NGX_Result_Success || !game.params)
         return false;
     auto* p = game.params;

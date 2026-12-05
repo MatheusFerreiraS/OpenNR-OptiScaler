@@ -431,6 +431,9 @@ typedef NVSDK_NGX_Result (*PFN_Nvngx_D3D11_Init)(unsigned long long InApplicatio
                                                  ID3D11Device* InDevice, NVSDK_NGX_Version InSDKVersion);
 typedef NVSDK_NGX_Result (*PFN_Nvngx_D3D12_Init)(unsigned long long InApplicationId, const wchar_t* InApplicationDataPath,
                                                  ID3D12Device* InDevice, NVSDK_NGX_Version InSDKVersion);
+typedef NVSDK_NGX_Result (*PFN_Nvngx_VULKAN_Init)(unsigned long long InApplicationId, const wchar_t* InApplicationDataPath,
+                                                  VkInstance InInstance, VkPhysicalDevice InPD, VkDevice InDevice,
+                                                  NVSDK_NGX_Version InSDKVersion);
 
 struct NvngxModule
 {
@@ -480,7 +483,7 @@ struct NvngxModule
     PFN_D3D12_EvaluateFeature D3D12_EvaluateFeature = nullptr;
 
     PFN_VULKAN_RequiredExtensions VULKAN_RequiredExtensions = nullptr;
-    PFN_VULKAN_Init VULKAN_Init = nullptr;
+    PFN_Nvngx_VULKAN_Init VULKAN_Init = nullptr;
     PFN_VULKAN_Init_ProjectID VULKAN_Init_ProjectID = nullptr;
     PFN_VULKAN_Init_Ext VULKAN_Init_Ext = nullptr;
     PFN_VULKAN_Init_Ext2 VULKAN_Init_Ext2 = nullptr;
@@ -659,7 +662,7 @@ class NVNGXProxy
             _module.VULKAN_RequiredExtensions = (PFN_VULKAN_RequiredExtensions) KernelBaseProxy::GetProcAddress_()(
                 _module.dll, "NVSDK_NGX_VULKAN_RequiredExtensions");
             _module.VULKAN_Init =
-                (PFN_VULKAN_Init) KernelBaseProxy::GetProcAddress_()(_module.dll, "NVSDK_NGX_VULKAN_Init");
+                (PFN_Nvngx_VULKAN_Init) KernelBaseProxy::GetProcAddress_()(_module.dll, "NVSDK_NGX_VULKAN_Init");
             _module.VULKAN_Init_Ext =
                 (PFN_VULKAN_Init_Ext) KernelBaseProxy::GetProcAddress_()(_module.dll, "NVSDK_NGX_VULKAN_Init_Ext");
             _module.VULKAN_Init_Ext2 =
@@ -1014,7 +1017,7 @@ class NVNGXProxy
 
     static PFN_VULKAN_Init_Ext2 VULKAN_Init_Ext2() { return _module.VULKAN_Init_Ext2; }
 
-    static PFN_VULKAN_Init VULKAN_Init() { return _module.VULKAN_Init; }
+    static PFN_Nvngx_VULKAN_Init VULKAN_Init() { return _module.VULKAN_Init; }
 
     static PFN_VULKAN_GetFeatureDeviceExtensionRequirements VULKAN_GetFeatureDeviceExtensionRequirements()
     {

@@ -349,19 +349,15 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_VULKAN_Init_ProjectID_Ext(
     return result;
 }
 
-NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_VULKAN_Init(unsigned long long InApplicationId,
-                                                     const wchar_t* InApplicationDataPath, VkInstance InInstance,
-                                                     VkPhysicalDevice InPD, VkDevice InDevice,
-                                                     PFN_vkGetInstanceProcAddr InGIPA, PFN_vkGetDeviceProcAddr InGDPA,
-                                                     const NVSDK_NGX_FeatureCommonInfo* InFeatureInfo,
-                                                     NVSDK_NGX_Version InSDKVersion)
+// The runtime export takes 6 args, the header only declares the 9-arg SDK form
+#pragma comment(linker, "/EXPORT:NVSDK_NGX_VULKAN_Init=Nvngx_VULKAN_Init")
+extern "C" NVSDK_NGX_Result Nvngx_VULKAN_Init(unsigned long long InApplicationId, const wchar_t* InApplicationDataPath,
+                                              VkInstance InInstance, VkPhysicalDevice InPD, VkDevice InDevice,
+                                              NVSDK_NGX_Version InSDKVersion)
 {
     LOG_FUNC();
 
     NVSDK_NGX_FeatureCommonInfo localFeatureInfo = {};
-
-    if (InFeatureInfo != nullptr)
-        std::memcpy(&localFeatureInfo, InFeatureInfo, sizeof(NVSDK_NGX_FeatureCommonInfo));
 
     if (!_skipInit)
         UpdateInitPaths(&localFeatureInfo);
@@ -377,8 +373,8 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_VULKAN_Init(unsigned long long InApplic
         if (NVNGXProxy::NVNGXModule() != nullptr && NVNGXProxy::VULKAN_Init() != nullptr)
         {
             LOG_INFO("calling NVNGXProxy::VULKAN_Init");
-            auto result = NVNGXProxy::VULKAN_Init()(InApplicationId, InApplicationDataPath, InInstance, InPD, InDevice,
-                                                    InGIPA, InGDPA, &localFeatureInfo, InSDKVersion);
+            auto result =
+                NVNGXProxy::VULKAN_Init()(InApplicationId, InApplicationDataPath, InInstance, InPD, InDevice, InSDKVersion);
             LOG_INFO("NVNGXProxy::VULKAN_Init result: {0:X}", (UINT) result);
 
             if (result == NVSDK_NGX_Result_Success)
@@ -386,12 +382,12 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_VULKAN_Init(unsigned long long InApplic
         }
     }
 
-    Nvngx_FG::VULKAN_Init(InApplicationId, InApplicationDataPath, InInstance, InPD, InDevice, InGIPA, InGDPA,
+    Nvngx_FG::VULKAN_Init(InApplicationId, InApplicationDataPath, InInstance, InPD, InDevice, nullptr, nullptr,
                           &localFeatureInfo, InSDKVersion);
 
     ScopedInitVk scopedInit {};
-    return NVSDK_NGX_VULKAN_Init_Ext2(InApplicationId, InApplicationDataPath, InInstance, InPD, InDevice, InGIPA,
-                                      InGDPA, InSDKVersion, InFeatureInfo);
+    return NVSDK_NGX_VULKAN_Init_Ext2(InApplicationId, InApplicationDataPath, InInstance, InPD, InDevice, nullptr,
+                                      nullptr, InSDKVersion, nullptr);
 }
 
 NVSDK_NGX_API NVSDK_NGX_Result
