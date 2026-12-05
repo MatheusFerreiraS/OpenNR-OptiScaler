@@ -393,8 +393,8 @@ extern "C" NVSDK_NGX_Result Nvngx_VULKAN_Init(unsigned long long InApplicationId
 NVSDK_NGX_API NVSDK_NGX_Result
 NVSDK_NGX_VULKAN_Init_ProjectID(const char* InProjectId, NVSDK_NGX_EngineType InEngineType, const char* InEngineVersion,
                                 const wchar_t* InApplicationDataPath, VkInstance InInstance, VkPhysicalDevice InPD,
-                                VkDevice InDevice, PFN_vkGetInstanceProcAddr InGIPA, PFN_vkGetDeviceProcAddr InGDPA,
-                                NVSDK_NGX_Version InSDKVersion, const NVSDK_NGX_FeatureCommonInfo* InFeatureInfo)
+                                VkDevice InDevice, NVSDK_NGX_Version InSDKVersion,
+                                const NVSDK_NGX_FeatureCommonInfo* InFeatureInfo)
 {
     LOG_FUNC();
 
@@ -418,8 +418,8 @@ NVSDK_NGX_VULKAN_Init_ProjectID(const char* InProjectId, NVSDK_NGX_EngineType In
         {
             LOG_INFO("calling NVNGXProxy::VULKAN_Init_ProjectID");
             auto result = NVNGXProxy::VULKAN_Init_ProjectID()(InProjectId, InEngineType, InEngineVersion,
-                                                              InApplicationDataPath, InInstance, InPD, InDevice, InGIPA,
-                                                              InGDPA, InSDKVersion, &localFeatureInfo);
+                                                              InApplicationDataPath, InInstance, InPD, InDevice,
+                                                              InSDKVersion, &localFeatureInfo);
             LOG_INFO("NVNGXProxy::VULKAN_Init_ProjectID result: {0:X}", (UINT) result);
 
             if (result == NVSDK_NGX_Result_Success)
@@ -429,7 +429,7 @@ NVSDK_NGX_VULKAN_Init_ProjectID(const char* InProjectId, NVSDK_NGX_EngineType In
 
     ScopedInitVk scopedInit {};
     return NVSDK_NGX_VULKAN_Init_ProjectID_Ext(InProjectId, InEngineType, InEngineVersion, InApplicationDataPath,
-                                               InInstance, InPD, InDevice, InGIPA, InGDPA, InSDKVersion,
+                                               InInstance, InPD, InDevice, nullptr, nullptr, InSDKVersion,
                                                &localFeatureInfo);
 }
 

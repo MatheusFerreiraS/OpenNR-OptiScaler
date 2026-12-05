@@ -390,7 +390,6 @@ typedef NVSDK_NGX_Result (*PFN_VULKAN_Init_ProjectID_Ext)(
 typedef NVSDK_NGX_Result (*PFN_VULKAN_Init_ProjectID)(const char* InProjectId, NVSDK_NGX_EngineType InEngineType,
                                                       const char* InEngineVersion, const wchar_t* InApplicationDataPath,
                                                       VkInstance InInstance, VkPhysicalDevice InPD, VkDevice InDevice,
-                                                      PFN_vkGetInstanceProcAddr InGIPA, PFN_vkGetDeviceProcAddr InGDPA,
                                                       NVSDK_NGX_Version InSDKVersion,
                                                       const NVSDK_NGX_FeatureCommonInfo* InFeatureInfo);
 typedef NVSDK_NGX_Result (*PFN_VULKAN_Shutdown)(void);
@@ -988,7 +987,7 @@ class NVNGXProxy
             nvResult = _module.VULKAN_Init_ProjectID(
                 State::Instance().NVNGX_ProjectId.c_str(), State::Instance().NVNGX_Engine,
                 State::Instance().NVNGX_EngineVersion.c_str(), State::Instance().NVNGX_ApplicationDataPath.c_str(),
-                InInstance, InPD, InDevice, InGIPA, InGDPA, State::Instance().NVNGX_Version, &fcInfo);
+                InInstance, InPD, InDevice, State::Instance().NVNGX_Version, &fcInfo);
         }
         else if (_module.VULKAN_Init_Ext != nullptr)
         {
