@@ -156,7 +156,7 @@ int main(int argc, char** argv)
         HMODULE opti = GetModuleHandleW(L"dxgi.dll");
         if (!opti || !GetProcAddress(opti, "NVSDK_NGX_D3D12_Init"))
             throw std::runtime_error("dxgi.dll beside the test is not OptiScaler");
-        auto init = (decltype(&NVSDK_NGX_D3D12_Init)) GetProcAddress(opti, "NVSDK_NGX_D3D12_Init");
+        auto init = (NVSDK_NGX_Result (*)(unsigned long long, const wchar_t*, ID3D12Device*, NVSDK_NGX_Version)) GetProcAddress(opti, "NVSDK_NGX_D3D12_Init");
         auto alloc = (decltype(&NVSDK_NGX_D3D12_AllocateParameters)) GetProcAddress(opti, "NVSDK_NGX_D3D12_AllocateParameters");
         auto caps = (decltype(&NVSDK_NGX_D3D12_GetCapabilityParameters)) GetProcAddress(opti, "NVSDK_NGX_D3D12_GetCapabilityParameters");
         auto create = (decltype(&NVSDK_NGX_D3D12_CreateFeature)) GetProcAddress(opti, "NVSDK_NGX_D3D12_CreateFeature");
@@ -385,7 +385,7 @@ int main(int argc, char** argv)
 
         for (int i = 0; i < 3; ++i)
             present();
-        ngx(init(0x5e5e, L".", dev, nullptr, NVSDK_NGX_Version_API), "NVSDK_NGX_D3D12_Init");
+        ngx(init(0x5e5e, L".", dev, NVSDK_NGX_Version_API), "NVSDK_NGX_D3D12_Init");
         NVSDK_NGX_Parameter* cap = nullptr;
         ngx(caps(&cap), "GetCapabilityParameters");
         int srAvail = -1, rrAvail = -1, fgAvail = -1, fgMax = -1;

@@ -136,7 +136,7 @@ int main(int argc, char** argv)
         HMODULE opti = LoadLibraryW(L"OptiScaler.dll");
         if (!opti)
             throw std::runtime_error("OptiScaler.dll did not load");
-        auto init = (decltype(&NVSDK_NGX_D3D12_Init)) GetProcAddress(opti, "NVSDK_NGX_D3D12_Init");
+        auto init = (NVSDK_NGX_Result (*)(unsigned long long, const wchar_t*, ID3D12Device*, NVSDK_NGX_Version)) GetProcAddress(opti, "NVSDK_NGX_D3D12_Init");
         auto alloc = (decltype(&NVSDK_NGX_D3D12_AllocateParameters)) GetProcAddress(opti, "NVSDK_NGX_D3D12_AllocateParameters");
         auto create = (decltype(&NVSDK_NGX_D3D12_CreateFeature)) GetProcAddress(opti, "NVSDK_NGX_D3D12_CreateFeature");
         auto evaluate = (decltype(&NVSDK_NGX_D3D12_EvaluateFeature)) GetProcAddress(opti, "NVSDK_NGX_D3D12_EvaluateFeature");
@@ -297,7 +297,7 @@ int main(int argc, char** argv)
             cl->ResourceBarrier(1, &b);
         };
 
-        ngx(init(0x5e5e, L".", dev, nullptr, NVSDK_NGX_Version_API), "NVSDK_NGX_D3D12_Init");
+        ngx(init(0x5e5e, L".", dev, NVSDK_NGX_Version_API), "NVSDK_NGX_D3D12_Init");
         NVSDK_NGX_Parameter* p = nullptr;
         ngx(alloc(&p), "AllocateParameters");
         p->Set(NVSDK_NGX_Parameter_Width, rw);

@@ -327,17 +327,14 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_Init_Ext(unsigned long long InApp
     return NVSDK_NGX_Result_Success;
 }
 
-NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_Init(unsigned long long InApplicationId,
-                                                    const wchar_t* InApplicationDataPath, ID3D12Device* InDevice,
-                                                    const NVSDK_NGX_FeatureCommonInfo* InFeatureInfo,
-                                                    NVSDK_NGX_Version InSDKVersion)
+// The runtime export takes 4 args, the header only declares the 5-arg SDK form
+#pragma comment(linker, "/EXPORT:NVSDK_NGX_D3D12_Init=Nvngx_D3D12_Init")
+extern "C" NVSDK_NGX_Result Nvngx_D3D12_Init(unsigned long long InApplicationId, const wchar_t* InApplicationDataPath,
+                                             ID3D12Device* InDevice, NVSDK_NGX_Version InSDKVersion)
 {
     LOG_FUNC();
 
     NVSDK_NGX_FeatureCommonInfo localFeatureInfo = {};
-
-    if (InFeatureInfo != nullptr)
-        std::memcpy(&localFeatureInfo, InFeatureInfo, sizeof(NVSDK_NGX_FeatureCommonInfo));
 
     if (!_skipInit)
         UpdateInitPaths(&localFeatureInfo);
@@ -355,8 +352,7 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_Init(unsigned long long InApplica
         {
             LOG_INFO("calling NVNGXProxy::D3D12_Init");
 
-            auto result = NVNGXProxy::D3D12_Init()(InApplicationId, InApplicationDataPath, InDevice, &localFeatureInfo,
-                                                   InSDKVersion);
+            auto result = NVNGXProxy::D3D12_Init()(InApplicationId, InApplicationDataPath, InDevice, InSDKVersion);
 
             LOG_INFO("calling NVNGXProxy::D3D12_Init result: {0:X}", (UINT) result);
 

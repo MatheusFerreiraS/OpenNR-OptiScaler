@@ -427,6 +427,10 @@ typedef NVSDK_NGX_Result (*PFN_VULKAN_PopulateParameters_Impl)(NVSDK_NGX_Paramet
 typedef NVSDK_NGX_Result (*PFN_Nvngx_D3D11_Shutdown1)(ID3D11Device* InDevice, unsigned int* OutRemaining);
 typedef NVSDK_NGX_Result (*PFN_Nvngx_D3D12_Shutdown1)(ID3D12Device* InDevice, unsigned int* OutRemaining);
 typedef NVSDK_NGX_Result (*PFN_Nvngx_VULKAN_Shutdown1)(VkDevice InDevice, unsigned int* OutRemaining);
+typedef NVSDK_NGX_Result (*PFN_Nvngx_D3D11_Init)(unsigned long long InApplicationId, const wchar_t* InApplicationDataPath,
+                                                 ID3D11Device* InDevice, NVSDK_NGX_Version InSDKVersion);
+typedef NVSDK_NGX_Result (*PFN_Nvngx_D3D12_Init)(unsigned long long InApplicationId, const wchar_t* InApplicationDataPath,
+                                                 ID3D12Device* InDevice, NVSDK_NGX_Version InSDKVersion);
 
 struct NvngxModule
 {
@@ -445,7 +449,7 @@ struct NvngxModule
     PFN_CUDA_EvaluateFeature CUDA_EvaluateFeature = nullptr;
     PFN_CUDA_ReleaseFeature CUDA_ReleaseFeature = nullptr;
 
-    PFN_D3D11_Init D3D11_Init = nullptr;
+    PFN_Nvngx_D3D11_Init D3D11_Init = nullptr;
     PFN_D3D11_Init_ProjectID D3D11_Init_ProjectID = nullptr;
     PFN_D3D11_Init_Ext D3D11_Init_Ext = nullptr;
     PFN_D3D11_Shutdown D3D11_Shutdown = nullptr;
@@ -460,7 +464,7 @@ struct NvngxModule
     PFN_D3D11_GetFeatureRequirements D3D11_GetFeatureRequirements = nullptr;
     PFN_D3D11_EvaluateFeature D3D11_EvaluateFeature = nullptr;
 
-    PFN_D3D12_Init D3D12_Init = nullptr;
+    PFN_Nvngx_D3D12_Init D3D12_Init = nullptr;
     PFN_D3D12_Init_ProjectID D3D12_Init_ProjectID = nullptr;
     PFN_D3D12_Init_Ext D3D12_Init_Ext = nullptr;
     PFN_D3D12_Shutdown D3D12_Shutdown = nullptr;
@@ -591,7 +595,7 @@ class NVNGXProxy
             HookNgxApi(_module.dll);
 
             _module.D3D11_Init =
-                (PFN_D3D11_Init) KernelBaseProxy::GetProcAddress_()(_module.dll, "NVSDK_NGX_D3D11_Init");
+                (PFN_Nvngx_D3D11_Init) KernelBaseProxy::GetProcAddress_()(_module.dll, "NVSDK_NGX_D3D11_Init");
             _module.D3D11_Init_ProjectID = (PFN_D3D11_Init_ProjectID) KernelBaseProxy::GetProcAddress_()(
                 _module.dll, "NVSDK_NGX_D3D11_Init_ProjectID");
             _module.D3D11_Init_Ext =
@@ -622,7 +626,7 @@ class NVNGXProxy
                 _module.dll, "NVSDK_NGX_D3D11_EvaluateFeature");
 
             _module.D3D12_Init =
-                (PFN_D3D12_Init) KernelBaseProxy::GetProcAddress_()(_module.dll, "NVSDK_NGX_D3D12_Init");
+                (PFN_Nvngx_D3D12_Init) KernelBaseProxy::GetProcAddress_()(_module.dll, "NVSDK_NGX_D3D12_Init");
             _module.D3D12_Init_ProjectID = (PFN_D3D12_Init_ProjectID) KernelBaseProxy::GetProcAddress_()(
                 _module.dll, "NVSDK_NGX_D3D12_Init_ProjectID");
             _module.D3D12_Init_Ext =
@@ -783,7 +787,7 @@ class NVNGXProxy
 
     static PFN_D3D11_Init_ProjectID D3D11_Init_ProjectID() { return _module.D3D11_Init_ProjectID; }
 
-    static PFN_D3D11_Init D3D11_Init() { return _module.D3D11_Init; }
+    static PFN_Nvngx_D3D11_Init D3D11_Init() { return _module.D3D11_Init; }
 
     static PFN_D3D11_Init_Ext D3D11_Init_Ext() { return _module.D3D11_Init_Ext; }
 
@@ -893,7 +897,7 @@ class NVNGXProxy
 
     static PFN_D3D12_Init_ProjectID D3D12_Init_ProjectID() { return _module.D3D12_Init_ProjectID; }
 
-    static PFN_D3D12_Init D3D12_Init() { return _module.D3D12_Init; }
+    static PFN_Nvngx_D3D12_Init D3D12_Init() { return _module.D3D12_Init; }
 
     static PFN_D3D12_Init_Ext D3D12_Init_Ext() { return _module.D3D12_Init_Ext; }
 
