@@ -152,6 +152,9 @@ try {
         param($text)
         if ($text -notmatch 'transport=2') { 'the shared-memory transport was not used' }
     }
+    # Another module's hooks over the proxy's Present and CreateDevice, then a second device (Steam's overlay and
+    # FusionFix in GTA IV): the proxy must not take them for the originals and call itself until the stack runs out.
+    Run-Case 'foreign-hook' @() (@('--foreign-hook', '--frames', '300', '--expect-bridged') + $screenArg) $null
     $nr = @('[DlssNr]', 'Enabled=true', 'PresentWithoutUpscaler=true', 'NrBackend=daniel')
     Run-Case 'nr' $nr (@('--frames', '500', '--expect-bridged', '--key-at', '250', '0x65', '--key-at', '350', '0x65') + $screenArg) {
         param($text)
