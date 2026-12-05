@@ -13,10 +13,12 @@
 #include <dlssnr/backend/Selector.h>
 #include <dlssnr/amd/AmdBridge.h>
 #include <dlssnr/amd/AmdPreSr.h>
+#include <dlssnr/amd/PresentExperimental.h>
 #include <dlssnr/submission/SubmissionHooks.h>
 #include <with_dx12/dx11_with_dx12_sync.h>
 
 #include <menu/menu_overlay_dx.h>
+#include <menu/menu_overlay_base.h>
 
 #include <misc/FrameLimit.h>
 #include <misc/DeferredRelease.h>
@@ -179,6 +181,25 @@ static void UpdateOutputColorSpace(DXGI_COLOR_SPACE_TYPE colorSpace)
              magic_enum::enum_name(info.dxgiColorSpace), magic_enum::enum_name(info.transfer),
              magic_enum::enum_name(info.primaries), magic_enum::enum_name(info.range),
              magic_enum::enum_name(info.model), info.valid);
+}
+
+// Menu draws on the last presenting window, other windows' swapchains must not tear it down.
+// Without the overlay menu the cleanup only stops FG, which the game's swapchain still needs
+static bool HasMenu(IDXGISwapChain* swapchain, HWND hwnd)
+{
+    auto& state = State::Instance();
+    return MenuOverlayBase::Handle() == hwnd ||
+           (!Config::Instance()->OverlayMenu.value_or_default() &&
+            (state.currentSwapchain == swapchain || state.currentWrappedSwapchain == swapchain));
+}
+
+// NR without upscaling still lets go of the backbuffer it holds on any resize, as before
+static void CleanupMenu(IDXGISwapChain* swapchain, HWND hwnd)
+{
+    if (HasMenu(swapchain, hwnd))
+        MenuOverlayDx::CleanupRenderTarget(true, hwnd);
+    else
+        AmdPresentExperimental::BeforeResize();
 }
 
 // References to each buffer held outside the swapchain (" 3 3 3") and their sum
@@ -1020,7 +1041,7 @@ ULONG STDMETHODCALLTYPE WrappedIDXGISwapChain4::Release()
         std::string before;
         BufferReferences(_real, before);
 
-        MenuOverlayDx::CleanupRenderTarget(true, _handle);
+        CleanupMenu(this, _handle);
 
         if (State::Instance().currentSwapchain == this)
             State::Instance().currentSwapchain = nullptr;
@@ -1292,7 +1313,7 @@ HRESULT STDMETHODCALLTYPE WrappedIDXGISwapChain4::ResizeBuffers(UINT BufferCount
         State::Instance().fgChanged = true;
     }
 
-    MenuOverlayDx::CleanupRenderTarget(true, _handle);
+    CleanupMenu(this, _handle);
 
     State::Instance().scChanged = true;
 
@@ -1743,7 +1764,7 @@ HRESULT STDMETHODCALLTYPE WrappedIDXGISwapChain4::ResizeBuffers1(UINT BufferCoun
         State::Instance().fgChanged = true;
     }
 
-    MenuOverlayDx::CleanupRenderTarget(true, _handle);
+    CleanupMenu(this, _handle);
 
     State::Instance().scChanged = true;
 
