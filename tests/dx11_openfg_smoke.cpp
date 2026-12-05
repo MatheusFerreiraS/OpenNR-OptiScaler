@@ -71,7 +71,7 @@ LRESULT CALLBACK Proc(HWND hwnd, UINT message, WPARAM w, LPARAM l)
     return DefWindowProcW(hwnd, message, w, l);
 }
 
-using PFN_Init = decltype(&NVSDK_NGX_D3D11_Init);
+using PFN_Init = NVSDK_NGX_Result (*)(unsigned long long, const wchar_t*, ID3D11Device*, NVSDK_NGX_Version);
 using PFN_Params = decltype(&NVSDK_NGX_D3D11_GetCapabilityParameters);
 using PFN_Create = decltype(&NVSDK_NGX_D3D11_CreateFeature);
 using PFN_Evaluate = decltype(&NVSDK_NGX_D3D11_EvaluateFeature);
@@ -176,7 +176,7 @@ bool Setup()
     }
     wchar_t here[MAX_PATH];
     GetCurrentDirectoryW(MAX_PATH, here);
-    if (init(0x5eed, here, game.device, nullptr, NVSDK_NGX_Version_API) != NVSDK_NGX_Result_Success ||
+    if (init(0x5eed, here, game.device, NVSDK_NGX_Version_API) != NVSDK_NGX_Result_Success ||
         params(&game.params) != NVSDK_NGX_Result_Success || !game.params)
         return false;
     auto* p = game.params;
