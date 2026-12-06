@@ -42,7 +42,8 @@ using Microsoft::WRL::ComPtr;
 
 namespace
 {
-constexpr uint32_t W = 1280, H = 720, FRAMES = 48;
+uint32_t W = 1280, H = 720;
+constexpr uint32_t FRAMES = 48;
 int failures = 0;
 
 void Check(HRESULT h, const char* what)
@@ -855,7 +856,7 @@ int main(int argc, char** argv)
 {
     if (argc < 2)
     {
-        std::printf("usage: vulkan_guides_compare <PresentExperimental.h> [bgra] [validate] [time] [dump folder]\n");
+        std::printf("usage: vulkan_guides_compare <PresentExperimental.h> [bgra] [validate] [time] [WxH] [dump folder]\n");
         return 2;
     }
     bool bgra = false, validate = false;
@@ -867,6 +868,8 @@ int main(int argc, char** argv)
             timing = true;
         else if (!std::strcmp(argv[i], "validate"))
             validate = true;
+        else if (std::sscanf(argv[i], "%ux%u", &W, &H) == 2)
+            ;
         else
             dump = argv[i];
     try

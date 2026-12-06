@@ -11,7 +11,10 @@ param(
     [Parameter(Mandatory = $true)]
     [string]$OutputDirectory,
     [string]$DxcPath = '',
-    [switch]$Spirv
+    [switch]$Spirv,
+    # SPIR-V only: masked SAD that RADV/ACO turns into v_msad_u8. AMD's Windows Vulkan driver does not, and runs it
+    # ~15% slower than the software SAD, so it is for the Linux builds.
+    [switch]$VkMsad
 )
 
 $ErrorActionPreference = "Stop"
@@ -78,6 +81,7 @@ foreach ($directory in @('Kits\FidelityFX\api\internal\gpu',
 $fingerprintText = ($inputs | Sort-Object -Unique | ForEach-Object {
     "$_|$(Get-Sha256 $_)"
 }) -join "`n"
+$fingerprintText += "`nVkMsad=$VkMsad"
 $hasher = [System.Security.Cryptography.SHA256]::Create()
 try {
     $fingerprint = [Convert]::ToBase64String($hasher.ComputeHash(
@@ -214,6 +218,31 @@ if ($Spirv) {
     $text = [regex]::Replace($text, '(RWTexture2D<FfxInt32x2>\s+rw_optical_flow(?:_next_level)?\s)',
         '[[vk::image_format("rg16i")]] $1')
     if (([regex]::Matches($text, 'vk::image_format')).Count -ne 9) { throw 'Optical Flow UAV declarations changed' }
+    # SPIR-V has no msad4 and dxc's emulation shifts the source bytes the wrong way. Each masked SAD is spelled the
+    # way vkd3d-proton spells DXIL's Msad (byte extract, ref == 0 test, iabs, select, the four summed, then the
+    # accumulator), the pattern Mesa's nir_opt_algebraic turns into msad_4x8, v_msad_u8 on RADV/ACO.
+    $msad = @'
+[[vk::ext_instruction(/* OpBitFieldUExtract */ 203)]] FfxUInt32 OptiUbfe(FfxUInt32 base, FfxUInt32 offset, FfxUInt32 count);
+FfxUInt32 OptiMsadByte(FfxUInt32 r, FfxUInt32 s, FfxUInt32 i)
+{
+    FfxUInt32 a = OptiUbfe(r, i * 8u, 8u), b = OptiUbfe(s, i * 8u, 8u);
+    return select(a == 0u, 0u, FfxUInt32(abs(FfxInt32(a) - FfxInt32(b))));
+}
+FfxUInt32 OptiMsad(FfxUInt32 r, FfxUInt32 s)
+{
+    return OptiMsadByte(r, s, 0u) + OptiMsadByte(r, s, 1u) + OptiMsadByte(r, s, 2u) + OptiMsadByte(r, s, 3u);
+}
+FfxUInt32x4 OptiMsad4(FfxUInt32 r, FfxUInt32x2 s, FfxUInt32x4 acc)
+{
+    return FfxUInt32x4(OptiMsad(r, s.x), OptiMsad(r, (s.x >> 8u) | (s.y << 24u)),
+                       OptiMsad(r, (s.x >> 16u) | (s.y << 16u)), OptiMsad(r, (s.x >> 24u) | (s.y << 8u))) + acc;
+}
+#define msad4 OptiMsad4
+
+'@
+    $include = '#include "opticalflow/ffx_opticalflow_common.h"'
+    if (-not $text.Contains($include)) { throw 'Optical Flow common include changed' }
+    if ($VkMsad) { $text = $text.Replace($include, $msad + $include) }
     [System.IO.File]::WriteAllText($callbacks, $text)
 }
 
@@ -240,6 +269,10 @@ foreach ($pass in $passes) {
             # makes the same averages. The patched headers come first (below).
             $arguments = @('-spirv', '-fspv-target-env=vulkan1.1', '-I', $patchedGpu) + $SpirvShifts +
                 @('-D', 'FFX_SPD_NO_WAVE_OPERATIONS=1') + ($arguments | Where-Object { $_ -ne '-Fc' -and $_ -ne $assembly })
+        }
+        if (-not $Spirv -or $VkMsad) {
+            # Defined (empty) so the SDK keeps msad4 on, as its wave64 build does; the wave size stays as it was.
+            $arguments = @('-D', 'FFX_PREFER_WAVE64=') + $arguments
         }
         & $DxcPath @arguments
         if ($LASTEXITCODE -ne 0) { throw "DXC failed for $pass HDR=$hdr" }
