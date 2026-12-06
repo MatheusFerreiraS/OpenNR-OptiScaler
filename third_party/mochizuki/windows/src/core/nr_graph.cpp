@@ -181,6 +181,36 @@ static std::vector<size_t> g_tc_err;   // error words, as indices into g_tc_word
 static size_t g_tc_base = 0;
 static bool g_fp16 = false;   // this build's Context::fp16(): the RDNA3 or the RDNA2 network
 static bool g_rdna2 = false;  // this build's network is RDNA2's
+// WGPs of the device the build runs on. The persistent runs' workgroup counts were sized on a 9070 XT
+// (32 WGPs, 64 CUs) and scale with it, so that card keeps its numbers and an RX 9060 XT (16) gets half.
+// VK_AMD_shader_core_properties2's active CU count, else VK_AMD_shader_core_properties' layout, else 32.
+// NR_WGPS=<n> forces the count (testing: what a smaller card would build, on this one).
+static uint32_t g_wgps = 32;
+static uint32_t device_wgps(VkPhysicalDevice physical, const char*& from) {
+    if (const char* e = std::getenv("NR_WGPS"); e && std::atoi(e) > 0) { from = "NR_WGPS"; return uint32_t(std::atoi(e)); }
+    from = "default";
+    if (!physical) return 32;
+    uint32_t ne = 0;
+    vkEnumerateDeviceExtensionProperties(physical, nullptr, &ne, nullptr);
+    std::vector<VkExtensionProperties> have(ne);
+    vkEnumerateDeviceExtensionProperties(physical, nullptr, &ne, have.data());
+    auto has = [&](const char* n) {
+        for (const auto& x : have) if (std::strcmp(x.extensionName, n) == 0) return true;
+        return false;
+    };
+    VkPhysicalDeviceShaderCoreProperties2AMD c2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_CORE_PROPERTIES_2_AMD};
+    VkPhysicalDeviceShaderCorePropertiesAMD c1{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_CORE_PROPERTIES_AMD};
+    VkPhysicalDeviceProperties2 p{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
+    const bool h2 = has(VK_AMD_SHADER_CORE_PROPERTIES_2_EXTENSION_NAME), h1 = has(VK_AMD_SHADER_CORE_PROPERTIES_EXTENSION_NAME);
+    if (h2) { c2.pNext = p.pNext; p.pNext = &c2; }
+    if (h1) { c1.pNext = p.pNext; p.pNext = &c1; }
+    if (!h1 && !h2) return 32;
+    vkGetPhysicalDeviceProperties2(physical, &p);
+    if (h2 && c2.activeComputeUnitCount >= 2) { from = "activeComputeUnitCount"; return c2.activeComputeUnitCount / 2; }
+    const uint32_t cus = c1.shaderEngineCount * c1.shaderArraysPerEngineCount * c1.computeUnitsPerShaderArray;
+    if (h1 && cus >= 2) { from = "shader engines x arrays x CUs"; return cus / 2; }
+    return 32;
+}
 // RDNA2's INT8 kernels (linux/shaders/rdna2/include/i8.glsl): shader-constants.txt `int8 <roles>` names the weight
 // matrices they read as int8 (bits below, kI8*). Those matrices go into the FP16 weight twin, at the twin's byte
 // offset of the matrix, as int8 in the plain tile-blocked [row/16][k/16][16 row][16 k] order, followed by one fp32
@@ -1734,6 +1764,16 @@ int NrSession::build(int argc, char** argv, const std::vector<Step>* prepared_pl
     g_chain_epoch_word = 0xFFFFFFFFu;
     g_fp16 = ctx.fp16();
     g_rdna2 = ctx.arch == nr::Arch::rdna2;
+    {
+        static uint32_t logged = 0;
+        const char* from = "";
+        g_wgps = std::max(1u, device_wgps(ctx.physical, from));
+        if (logged != g_wgps)
+            nr::logf("[nr] %u WGPs (%s): persistent-run workgroups C=32/64 %u, C=128 %u, C=256 %u; one per item "
+                     "for %u..%u windows", g_wgps, from, 16u * g_wgps, 8u * g_wgps, 4u * g_wgps, 2u * g_wgps + 1u,
+                     uint32_t(NR_PERSIST_ONE_MAX) * g_wgps / 32u);
+        logged = g_wgps;
+    }
     // Where the build's seconds go. Closed phase by phase and logged once at the
     // end through nr::logf, which is the only route that reaches a game's log.
     nr::PhaseTimer timer;
@@ -4789,8 +4829,11 @@ int NrSession::build(int argc, char** argv, const std::vector<Step>* prepared_pl
                 // workgroups a WGP. C=32 is 10/SIMD at two waves a workgroup =
                 // 20, capped to 16 -> 512; C=64 8/SIMD at two waves = 16 ->
                 // 512; C=128 8/SIMD at four waves = 8 -> 256; C=256 8/SIMD at
-                // eight waves = 4 -> 128.
-                const uint32_t cap = C == 32 ? 512u : C == 64 ? 512u : C == 128 ? 256u : 128u;
+                // eight waves = 4 -> 128. Per WGP, times the device's WGPs (g_wgps).
+                // NR_YOUNG_CUS (the straggler queue's old workgroups, 128) stays compiled in: ACO's
+                // records are named by the SPIR-V's hash. With 16 WGPs the C=128 runs launch 128, all
+                // of them old, which only lets every workgroup take stragglers.
+                const uint32_t cap = (C == 32 || C == 64 ? 16u : C == 128 ? 8u : 4u) * g_wgps;
                 uint32_t wgo = wg_override;
                 // Diagnostic: per-width override NR_PERSIST_WG_<C>.
                 if (const char* e = std::getenv(("NR_PERSIST_WG_" + std::to_string(C)).c_str())) wgo = uint32_t(std::atoi(e));
@@ -4810,7 +4853,7 @@ int NrSession::build(int argc, char** argv, const std::vector<Step>* prepared_pl
                 // -22, 1440x810 (336) -20, 1707x960 (448) and 1080p (558) tie, 4K
                 // (2135) +20.
                 const bool one = (uint32_t(NR_PERSIST_ONE_MASK) & ds_bit) && (ds_fold || up_fold) &&
-                                 most > 64u && most <= uint32_t(NR_PERSIST_ONE_MAX) && !wgo;
+                                 most > 2u * g_wgps && most <= uint32_t(NR_PERSIST_ONE_MAX) * g_wgps / 32u && !wgo;
                 if (one) wg = windows;
                 // Launched one per item there are no old workgroups for the straggler
                 // queue to prefer: a pipeline that has one (blocking, NR_STRAG=2) gets
