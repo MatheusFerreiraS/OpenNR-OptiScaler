@@ -235,6 +235,16 @@ bool Load()
         return false;
     }
 
+    // the runtime reads its capture settings from the environment when it loads (static CRT)
+    if (const auto dir = Config::Instance()->OpenNrRrCaptureDir.value_or_default(); !dir.empty())
+    {
+        const int frames = Config::Instance()->OpenNrRrCaptureFrames.value_or_default();
+        SetEnvironmentVariableA("ONR_RR_CAPTURE_DIR", dir.c_str());
+        SetEnvironmentVariableA("ONR_RR_CAPTURE_FRAMES", std::to_string(frames).c_str());
+        SetEnvironmentVariableA("ONR_RR_CAPTURE_REF", std::to_string(Config::Instance()->OpenNrRrCaptureRef.value_or_default()).c_str());
+        LOG_INFO("OpenRR: frame capture on (Ctrl+Shift+F9), {} frames into {}", frames, dir);
+    }
+
     HMODULE module = LoadLibraryExW(path.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
 
     if (module == nullptr)

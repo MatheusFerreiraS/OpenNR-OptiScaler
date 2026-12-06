@@ -524,6 +524,9 @@ bool Config::Reload(std::filesystem::path iniPath)
             OpenNrRrUseDepthOfFieldGuide.set_from_config(readBool("OpenNR-RR", "UseDepthOfFieldGuide"));
             OpenNrRrUseReflectionMotionVectors.set_from_config(readBool("OpenNR-RR", "UseReflectionMotionVectors"));
             OpenNrRrUseLayerOpacityAndMotion.set_from_config(readBool("OpenNR-RR", "UseLayerOpacityAndMotion"));
+            OpenNrRrCaptureDir.set_from_config(readString("OpenNR-RR", "CaptureDir"));
+            OpenNrRrCaptureFrames.set_from_config(readInt("OpenNR-RR", "CaptureFrames"));
+            OpenNrRrCaptureRef.set_from_config(readInt("OpenNR-RR", "CaptureRef"));
         }
 
         // XeSS
