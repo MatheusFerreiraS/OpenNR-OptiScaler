@@ -844,6 +844,18 @@ void MenuOverlayDx::Present(IDXGISwapChain* pSwapChain, UINT SyncInterval, UINT 
             _fgLongestGapMs = now - last;
         _fgOutputPresents++;
     }
+    // [DlssNr] ReserveAtStart: once, at the game's first native D3D12 Present.
+    static bool reserveTried = false;
+    if (!reserveTried && !_dx10Target && !(Flags & DXGI_PRESENT_TEST) && pDevice &&
+        State::Instance().swapchainInteropApi == SwapchainInteropApi::None)
+    {
+        Microsoft::WRL::ComPtr<ID3D12CommandQueue> queue;
+        if (SUCCEEDED(pDevice->QueryInterface(IID_PPV_ARGS(&queue))))
+        {
+            reserveTried = true;
+            DlssNr::AmdBridge::ReserveAtStart(pSwapChain, queue.Get());
+        }
+    }
     // mochizuki's Present placement: on the finished picture of a game whose upscaler runs too.
     const bool mochizukiPresent = DlssNr::Backend::MochizukiPlacementNow() == DlssNr::Backend::MochizukiPlace::Present;
     if (!_dx10Target && (mochizukiPresent || (AmdPresentExperimental::IsTarget() && !State::Instance().currentFeature)) &&

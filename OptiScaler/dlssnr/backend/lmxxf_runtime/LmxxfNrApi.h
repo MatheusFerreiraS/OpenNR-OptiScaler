@@ -118,6 +118,12 @@ extern "C"
    310.9's new model made faster, the picture somewhat different, at MochizukiNrControls::small_optimized_layers (needs
    dlssnr-amd\aco\small-optimized*; its weights are made from dlssnr-small.bin on first use). Anything missing: the new model, and the log says why. A change rebuilds the network, as INT4. */
 #define LMXXF_NR_FRAME_FLAG_EXPERIMENTAL (1u << 16)
+/* mochizuki only: no job. The network for this frame, and its buffers, are built now under the usual VRAM check, so
+   that a later frame like it runs at once. Only the colour's format and size are read (no command list, nothing
+   recorded); the dynamic-resolution bucket and the float-format switch do not count it. OK once it is ready or its
+   build has started; UNAVAILABLE when refused, which, unlike a frame's refusal, holds nothing back from the next
+   frame. */
+#define LMXXF_NR_FRAME_FLAG_RESERVE (1u << 17)
 
     typedef struct LmxxfNrFrameInfo
     {

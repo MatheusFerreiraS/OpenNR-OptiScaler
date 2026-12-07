@@ -37,6 +37,7 @@ struct LmxxfBackend::Api
     // MOCHIZUKI_NR_FEATURE_ANY_QUEUE: the runtime follows whichever queue executes the list, so a queue change
     // needs no new session.
     bool anyQueue = false;
+    bool reserve = false; // MOCHIZUKI_NR_FEATURE_RESERVE
     // The runtime's defaults, which every frame's controls start from, and what the session last took: SetControls
     // runs only when the controls change or the session is new. Render thread only.
     MochizukiNrControls controlDefaults {};
@@ -387,6 +388,7 @@ bool LmxxfBackend::EnsureRuntime()
             reinterpret_cast<PFN_MochizukiNrGetControlDefaults>(GetProcAddress(dll, "MochizukiNrGetControlDefaults"));
         const uint32_t features = api->getFeatures ? api->getFeatures() : 0u;
         api->anyQueue = (features & MOCHIZUKI_NR_FEATURE_ANY_QUEUE) != 0;
+        api->reserve = (features & MOCHIZUKI_NR_FEATURE_RESERVE) != 0;
         // The runtime's own defaults under the fields the keys fill, so a field this host does not know stays at
         // what the runtime would use without it.
         api->controlDefaults = {};
@@ -1255,6 +1257,73 @@ ID3D12Resource* LmxxfBackend::Record(ID3D12GraphicsCommandList* cmd, const AmdPr
                   DlssNr::Submission::g_continuationSubmissions.load(std::memory_order_relaxed), submitFails);
     }
     return result;
+}
+
+// mochizuki: PrepareFrame with LMXXF_NR_FRAME_FLAG_RESERVE on a stand-in colour (and vectors, with the history on) of
+// the guessed size and format, with the flags and controls a frame gets. The runtime reads their descriptions only.
+bool LmxxfBackend::Reserve(UINT width, UINT height, DXGI_FORMAT format)
+{
+    std::lock_guard recordLock(recordMutex);
+    if (Lmxxf() || exiting.load(std::memory_order_acquire) || !width || !height || !EnsureSession())
+        return false;
+    if (!api->reserve)
+    {
+        LOG_INFO("mochizuki: the runtime takes no reservation (older than this OptiScaler); NR starts at its first "
+                 "frame");
+        return false;
+    }
+    SendControls();
+    const auto& cfg = *Config::Instance();
+    const auto texture = [&](DXGI_FORMAT f)
+    {
+        D3D12_HEAP_PROPERTIES hp { D3D12_HEAP_TYPE_DEFAULT };
+        D3D12_RESOURCE_DESC rd {};
+        rd.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+        rd.Width = width;
+        rd.Height = height;
+        rd.DepthOrArraySize = 1;
+        rd.MipLevels = 1;
+        rd.Format = f;
+        rd.SampleDesc = { 1, 0 };
+        Microsoft::WRL::ComPtr<ID3D12Resource> r;
+        device->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &rd, D3D12_RESOURCE_STATE_COMMON, nullptr,
+                                        IID_PPV_ARGS(&r));
+        return r;
+    };
+    const auto colour = texture(format);
+    if (!colour)
+        return false;
+    const MochizukiFrameSettings mz = MochizukiFrame(cfg);
+    LmxxfNrFrameInfo fi {};
+    fi.struct_size = FrameInfoSize();
+    fi.color_width = width;
+    fi.color_height = height;
+    fi.color = colour.Get();
+    fi.flags = LMXXF_NR_FRAME_FLAG_STRENGTH | LMXXF_NR_FRAME_FLAG_DEBUG_VIEW | LMXXF_NR_FRAME_FLAG_RESERVE | mz.flags;
+    fi.transfer_strength = fi.color_strength = fi.model_scale = 1.0f;
+    fi.passes = mz.passes;
+    // The vectors as Record hands them: the game's (most are RG16F at the render size), or the jitter shift's RG32F.
+    Microsoft::WRL::ComPtr<ID3D12Resource> motion;
+    const bool temporal = cfg.MochizukiTemporal.has_value() ? cfg.MochizukiTemporal.value()
+                                                             : cfg.LmxxfTemporal.value_or_default();
+    if (temporal && (motion = texture(cfg.MochizukiJitterHistory.value_or_default() ? DXGI_FORMAT_R32G32_FLOAT
+                                                                                    : DXGI_FORMAT_R16G16_FLOAT)))
+    {
+        fi.flags |= LMXXF_NR_FRAME_FLAG_TEMPORAL;
+        fi.motion = motion.Get();
+    }
+    LmxxfNrJob job {};
+    job.struct_size = uint32_t(offsetof(LmxxfNrJob, first_pass_output));
+    const int32_t rc = api->table.PrepareFrame(session, &fi, &job);
+    if (rc != LMXXF_NR_OK)
+    {
+        char err[256] {};
+        api->table.GetLastError(err, sizeof err);
+        LOG_INFO("mochizuki: reserve at start for {}x{} DXGI {} refused: {}", width, height, UINT(format), err);
+        return false;
+    }
+    LOG_INFO("mochizuki: reserved at start for {}x{} DXGI {}", width, height, UINT(format));
+    return true;
 }
 
 ID3D12Resource* LmxxfBackend::RecordDiagnostic(ID3D12GraphicsCommandList* cmd, const AmdPreSr::Frame& frame)

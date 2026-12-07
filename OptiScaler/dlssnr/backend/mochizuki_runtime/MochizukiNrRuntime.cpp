@@ -3674,7 +3674,9 @@ struct Session
     // is running, the last one for this key failed (buildHold) or the VRAM check refuses it; `why` then says why there
     // is none. g is the frame's geometry, `colour` its colour: buffers made for another one are retired before a build,
     // and the build makes the new ones beside the network.
-    bool EnsureNetwork(const NetworkKey& key, const Geometry& g, ID3D12Resource* colour, std::string& why)
+    // `reserve` (Reserve): a refusal is left to the caller, and holds nothing back from the frames.
+    bool EnsureNetwork(const NetworkKey& key, const Geometry& g, ID3D12Resource* colour, std::string& why,
+                       bool reserve = false)
     {
         static const char* const kBuilding = "building the network (the first time takes about half a minute)";
         bool finished = false;
@@ -3716,9 +3718,15 @@ struct Session
         }
         // With a queue of their own for the builds, the frames keep a network for their extent and format meanwhile.
         const bool serve = Serves(key) && vk.buildQueue != vk.queue;
-        // Buffers for another frame go now, unless the frames keep running on them.
+        // Buffers for another frame go now, unless the frames keep running on them; so do the ones a build made for a
+        // frame that came otherwise (a reservation's guess), before the check counts them.
         if (!serve && geometry.width && !(geometry == g))
             RetireGeometry();
+        if (prepared && !(prepared->geometry == g))
+        {
+            prepared->Release(vk.device); // no GPU work has used them
+            prepared.reset();
+        }
         // The network, and the frame's buffers unless they are made already, beside what the frames still hold.
         const UINT64 need = NetworkBytes(key) + (geometry == g ? 0 : FrameBytes(g)) + kVramMarginBytes;
         bool admitted = VramAdmits(need, key.width, key.height, "the network", why, &buildBaseUsage);
@@ -3759,8 +3767,11 @@ struct Session
         }
         if (!admitted)
         {
-            buildHold.Refused(key, why.c_str());
-            NoteError(why.c_str());
+            if (!reserve)
+            {
+                buildHold.Refused(key, why.c_str());
+                NoteError(why.c_str());
+            }
             return false;
         }
         const bool keep = serve && runtime;
@@ -3786,6 +3797,29 @@ struct Session
         StartBuild(std::move(old), oldFinished, std::move(buffers), keep);
         why = kBuilding;
         return keep;
+    }
+
+    // A frame like g before it comes (LMXXF_NR_FRAME_FLAG_RESERVE): its network, and the buffers beside it, are built
+    // now under the usual VRAM check. One line says which; a refusal also logs the check's own line, as a frame's.
+    int32_t Reserve(const NetworkKey& key, const Geometry& g, ID3D12Resource* colour)
+    {
+        std::string why;
+        const bool ready = EnsureNetwork(key, g, colour, why, true);
+        bool started = false;
+        {
+            std::lock_guard lock(buildMutex);
+            started = building;
+        }
+        if (ready || started)
+        {
+            nr::logf("[mochizuki] reserved at start: the network for %ux%u colour DXGI %u, %s", key.width, key.height,
+                     unsigned(g.colourFormat), ready ? "ready" : "building now");
+            return LMXXF_NR_OK;
+        }
+        NoteError(why.c_str());
+        nr::logf("[mochizuki] reserve at start refused for %ux%u; NR starts at its first frame as before", key.width,
+                 key.height);
+        return Fail(LMXXF_NR_UNAVAILABLE, why.c_str());
     }
 
     // The build for buildKey, on the builder thread (Build). `old`, a network no frame uses any more, is freed there
@@ -5172,6 +5206,7 @@ int32_t PrepareFrame(void* context, const LmxxfNrFrameInfo* info, LmxxfNrJob* jo
             // The frame's valid extent: its render subrect, at the top-left of the colour allocation.
             const UINT w = std::min<UINT>(info->color_width, UINT(cd.Width));
             const UINT h = std::min<UINT>(info->color_height, cd.Height);
+            const bool reserve = (info->flags & LMXXF_NR_FRAME_FLAG_RESERVE) != 0;
             Geometry g;
             g.colourFormat = cd.Format;
             // A game that switches its colour between the two float formats (Neverness to Everness, with its phone
@@ -5182,7 +5217,7 @@ int32_t PrepareFrame(void* context, const LmxxfNrFrameInfo* info, LmxxfNrJob* jo
             const bool floatColour =
                 cd.Format == DXGI_FORMAT_R11G11B10_FLOAT || cd.Format == DXGI_FORMAT_R16G16B16A16_FLOAT;
             if (floatColour && !s->floatShared &&
-                (s->floatFormat == DXGI_FORMAT_UNKNOWN ? FloatShared() : s->floatFormat != cd.Format) &&
+                (s->floatFormat == DXGI_FORMAT_UNKNOWN ? FloatShared() : !reserve && s->floatFormat != cd.Format) &&
                 s->Blittable(VK_FORMAT_B10G11R11_UFLOAT_PACK32) && s->Blittable(VK_FORMAT_R16G16B16A16_SFLOAT))
             {
                 s->floatShared = true;
@@ -5195,7 +5230,7 @@ int32_t PrepareFrame(void* context, const LmxxfNrFrameInfo* info, LmxxfNrJob* jo
                     nr::logf("[mochizuki] the colour switches between float formats: one RGBA16F network for both");
                 }
             }
-            if (floatColour)
+            if (floatColour && !reserve) // a reservation's format is a guess, not a switch
                 s->floatFormat = cd.Format;
             const VkFormat netVk = floatColour && s->floatShared ? VK_FORMAT_R16G16B16A16_SFLOAT : cf.vk;
             if (netVk != cf.vk)
@@ -5270,7 +5305,13 @@ int32_t PrepareFrame(void* context, const LmxxfNrFrameInfo* info, LmxxfNrJob* jo
             // The extent the network and the frame's buffers are built for: the frame's subrect, or with dynamic
             // resolution the bucket, whose motion buffer is the motion allocation's.
             const bool blittable = !drsMode || !mf.vk || s->Blittable(mf.vk);
-            s->DrsExtent(drsMode, w, h, cd, blittable, g.width, g.height, g.bucketed);
+            if (reserve)
+            {
+                g.width = w;
+                g.height = h;
+            }
+            else
+                s->DrsExtent(drsMode, w, h, cd, blittable, g.width, g.height, g.bucketed);
             // Exact geometry's buffers are the subrect's: a game that renders it into two colour textures of other
             // sizes in turn (Forza Horizon 6) keeps them.
             if (!g.bucketed)
@@ -5366,6 +5407,8 @@ int32_t PrepareFrame(void* context, const LmxxfNrFrameInfo* info, LmxxfNrJob* jo
                 key.scale = 1.f;
                 key.prep = key.cascade = false;
             }
+            if (reserve)
+                return s->Reserve(key, g, colour);
             std::string why;
             if (!s->EnsureNetwork(key, g, colour, why))
                 return Fail(LMXXF_NR_UNAVAILABLE, why.c_str());
@@ -5943,4 +5986,7 @@ extern "C" __declspec(dllexport) int32_t MochizukiNrDestroyAtExit(void* context)
 }
 
 // ANY_QUEUE: a frame may come from any game queue (Session::Follow), so the host keeps the session on a queue change.
-extern "C" __declspec(dllexport) uint32_t MochizukiNrGetFeatures(void) { return MOCHIZUKI_NR_FEATURE_ANY_QUEUE; }
+extern "C" __declspec(dllexport) uint32_t MochizukiNrGetFeatures(void)
+{
+    return MOCHIZUKI_NR_FEATURE_ANY_QUEUE | MOCHIZUKI_NR_FEATURE_RESERVE;
+}
