@@ -19,6 +19,13 @@ groupshared float BlockPart[4][256];
 float3 ResolveUnshaped(uint2 pixel, float3 source) {
   const uint2 sizes = uint2(asuint(Padding.z), asuint(Padding.w));
   const uint2 proxy_size = max(sizes, uint2(1, 1));
+#ifdef NR_FOVEATE
+  // DLSSNR-AMD: the unshaped pair at the network's packed extent (legacy_common.hlsli's ResolvePixel)
+  const float2 packed = max(FovToNet(float2(pixel) + 0.5), 0.0);
+  const uint2 proxy_pixel = all(proxy_size == Size) ? pixel : min(uint2(packed), proxy_size - 1);
+  const uint2 neural_size = max(sizes, uint2(1, 1));
+  const uint2 neural_pixel = all(neural_size == Size) ? pixel : min(uint2(packed), neural_size - 1);
+#else
   const uint2 proxy_pixel = min(
       uint2(((float2(pixel) + 0.5) * float2(proxy_size)) / float2(Size)),
       proxy_size - 1);
@@ -26,6 +33,7 @@ float3 ResolveUnshaped(uint2 pixel, float3 source) {
   const uint2 neural_pixel = min(
       uint2(((float2(pixel) + 0.5) * float2(neural_size)) / float2(Size)),
       neural_size - 1);
+#endif
   const float3 original = source;
   const float3 proxy = ProxyUnshaped.Load(int3(proxy_pixel, 0)).rgb;
   const float3 neural = NeuralUnshaped.Load(int3(neural_pixel, 0)).rgb;

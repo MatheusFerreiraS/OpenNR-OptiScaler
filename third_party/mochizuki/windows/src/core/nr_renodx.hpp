@@ -102,6 +102,18 @@ struct Settings {
     float resolution_scale = 1.0f;      // NRResolutionScale: the network at 0.33..1 of the frame
     bool follow_input_res = false;      // NRFollowInputRes: the network at the game's render resolution
     uint32_t look_upsample = 0;         // NRLookUpsample: 0 auto, 1 edge-aware, 2 classic, 3 area input
+    // NRSpatialCompression (ours; OptiScaler DLSS-NR's SpatialCompression, as a wilsjo2 layer has it): the network sees
+    // the frame packed - a band around the centre (NRSpatialCenterX / Y, percent of the frame) at the working scale
+    // (NRResolutionScale / NRFollowInputRes), the rest compressed toward the frame's edges into NRSpatialWorkX / Y
+    // percent of it; NRSpatialOffsetX / Y move the band, NRSpatialShiftX / Y share the room between its two sides
+    // (spatial_layout). The SDR frame is reduced by area for it (as NRLookUpsample 3); NR's change is carried back by the
+    // transport on the packed grid, NRSpatialUpsample's (NRLookUpsample then does not apply).
+    bool spatial = false;
+    float spatial_centre[2] = {80.0f, 80.0f};   // NRSpatialCenterX / Y
+    float spatial_work[2] = {90.0f, 90.0f};     // NRSpatialWorkX / Y
+    float spatial_offset[2] = {0.0f, 0.0f};     // NRSpatialOffsetX / Y
+    float spatial_shift[2] = {0.0f, 0.0f};      // NRSpatialShiftX / Y
+    uint32_t spatial_upsample = 0;              // NRSpatialUpsample: 0 edge-aware (look_upsample's), 1 bilinear (the wilsjo2 style's)
     // Adjust NR's look (look_stage.hpp Settings; every default the identity, NRLookMode off).
     bool look_mode = false;             // NRLookMode
     float look_strength = 1.0f;         // NRLookStrength 0..2
@@ -145,6 +157,15 @@ struct Settings {
     // runs on every other frame (and on every frame in fast motion); the frames between are rebuilt from its last
     // answer along the game's vectors (nr_frame_reuse.hpp). Not a history setting: the stage keeps its histories.
     bool frame_reuse = false;
+    // NRFrameReuseMode: 0 bidirectional (the frames between from the answers before and after them, shown two frames late),
+    // 1 unidirectional, split (from the answers before only, no picture delay; the network split over the frames), 2
+    // unidirectional, single-frame (the same, the network whole on its frame); NRFrameReuseFrames: the frames reused after
+    // each NR frame (unidirectional: 1..7, NR on 1 frame of frames + 1)
+    uint32_t frame_reuse_mode = 0;
+    uint32_t frame_reuse_frames = 1;
+    // NRFrameReusePacing: unidirectional, unsplit (mode 2) only - the presents held so every frame reaches the screen at the
+    // same interval (nr_asi_main.cpp namespace pace; Linux)
+    bool frame_reuse_pacing = true;
 };
 inline uint32_t stack_passes(const Settings& s) {
     if (s.passes_mode == 1u) return 1u;
@@ -152,10 +173,60 @@ inline uint32_t stack_passes(const Settings& s) {
     return s.passes < 1u ? 1u : s.passes > most ? most : s.passes;
 }
 
+// Unidirectional, split frame reuse with a stack (Passes legacy above 1; nr_pe_session.cpp, the D3D12 Direct backend): pass 1
+// reused - its network in parts over the reused frames in an activation arena of its own, its change carried - and passes 2..
+// whole on every shown frame. (Unsplit carries the whole stack, as Bidirectional: every pass whole on its frame inside the
+// frame reuse stage.) The stage run as pass 1 alone, and as passes 2.. alone: their pass k is the stack's pass
+// k + 1 (its controls - "Same as pass 1" still naming pass 1 -, its strengths); the debug view on the stack's last pass only.
+inline bool uni_stacked(const Settings& s) { return s.frame_reuse && s.frame_reuse_mode == 1u && stack_passes(s) > 1u; }
+inline Settings first_pass_settings(Settings s) {
+    s.passes = 1;
+    s.debug_view = 0;
+    return s;
+}
+inline Settings rest_pass_settings(const Settings& s) {
+    Settings r = s;
+    r.passes = stack_passes(s) - 1u;
+    // pass 2's controls as its pass 1's (its Intensity always its own; the rest pass 1's while it follows pass 1)
+    r.intensity = s.pass_intensity[0];
+    if (!s.pass_follow[0]) {
+        r.style = s.pass_style[0]; r.local_tone = s.pass_local_tone[0]; r.local_structure = s.pass_local_structure[0];
+        r.skin_structure = s.pass_skin_structure[0]; r.auto_mask = s.pass_auto_mask[0];
+    }
+    r.transfer_strength = s.pass_transfer[0]; r.color_strength = s.pass_color[0];
+    // its passes 2, 3, 4.. = the stack's 3, 4, 5.. (index 2: the stack's 4 and later), pass 1's controls named outright
+    for (uint32_t i = 0; i < 3; ++i) {
+        const uint32_t o = i + 1 < 2 ? i + 1 : 2;
+        const bool own = !s.pass_follow[o];
+        r.pass_follow[i] = false;
+        r.pass_intensity[i] = s.pass_intensity[o];
+        r.pass_style[i] = own ? s.pass_style[o] : s.style;
+        r.pass_local_tone[i] = own ? s.pass_local_tone[o] : s.local_tone;
+        r.pass_local_structure[i] = own ? s.pass_local_structure[o] : s.local_structure;
+        r.pass_skin_structure[i] = own ? s.pass_skin_structure[o] : s.skin_structure;
+        r.pass_auto_mask[i] = own ? s.pass_auto_mask[o] : s.auto_mask;
+        r.pass_transfer[i] = s.pass_transfer[o]; r.pass_color[i] = s.pass_color[o];
+    }
+    return r;
+}
+
 // RenoDX's ComputeNrWorkingResolution: the network's extent for a frame of `reference` size whose guides
 // (depth, motion vectors) are `guide` size.
 void working_resolution(const Settings& s, uint32_t reference_width, uint32_t reference_height, uint32_t guide_width,
                         uint32_t guide_height, uint32_t* nr_width, uint32_t* nr_height);
+// NRSpatialCompression's layout of a frame W x H whose network would otherwise run at ow x oh (working_resolution):
+// the packed network extent and the mapping the _fov programs read (linux/shaders/renodx/fov_map.hlsli: FovA..FovF).
+// Inactive: compression off, or nothing to compress (both work extents 100 %). Values outside their ranges are brought
+// into them (the band inside the frame and its work area, the shift within what the sides leave, every side with
+// periphery at least one network pixel of it).
+struct SpatialLayout {
+    bool active = false;
+    uint32_t model_w = 0, model_h = 0;
+    float fov[24] = {};
+    std::string signature;   // settings, frame and ordinary extent (a change makes a new stage)
+};
+SpatialLayout spatial_layout(const Settings& s, uint32_t W, uint32_t H, uint32_t ow, uint32_t oh);
+
 // RenoDX's kContractDebounceFrames: a working resolution the game's guides change to is taken once it has held
 // this many frames (a settings change is taken at once).
 inline constexpr uint32_t kContractDebounceFrames = 30;
@@ -164,6 +235,11 @@ struct StageConfig {
     std::string shaders;              // the directory holding renodx_*.spv
     uint32_t width{}, height{};       // the frame
     uint32_t nr_width{}, nr_height{}; // the network's extent (the proxy and its answer)
+    // The most the frame and the network's extent may be (a dynamic resolution's range; 0: width / height ...): the stage's
+    // images are made at these, and resize() moves the extents inside them without a new stage
+    uint32_t cap_width{}, cap_height{}, cap_nr_width{}, cap_nr_height{};
+    // NRSpatialCompression: the packed grid (nr_width x nr_height = its model extent); inactive: the ordinary one
+    SpatialLayout spatial{};
     VkFormat frame_format = VK_FORMAT_UNDEFINED;
     // The game marked its colour as HDR (DLSS IsHDR). Decides R10G10B10A2 (PQ or SDR) and promotes an
     // 8-bit frame, as RenoDX's FrameHdrMode does; a float frame is linear light either way.
@@ -233,6 +309,10 @@ public:
 
     // The settings for the next frame (read once per frame).
     void set(const Settings&);
+    // A dynamic resolution: the frame's and the network's extents for the next frames, inside the capacity the stage was made
+    // for (StageConfig::cap_*) - its images and histories stay (the look's history read through the size it was written at).
+    // False: outside it, or the packed grid (NRSpatialCompression) - a new stage.
+    bool resize(uint32_t width, uint32_t height, uint32_t nr_width, uint32_t nr_height);
     // 0 SDR (legacy codec), 1 linear HDR, 2 PQ: what this frame format and flag resolve to.
     uint8_t hdr_mode() const;
 
@@ -259,7 +339,9 @@ public:
     // own vectors.
     // raw: run this pass's network without its Intensity compose and Style grade (Intensity 1, the grade off; the Style
     // stays - it is also the network's own input) - the stage applies the pass's Intensity and grade itself
-    struct NetworkMotion { bool use = false; ColourFrame motion; ColourFrame history; bool raw = false; };
+    // depth (when its image is set): the depth to use (NRSpatialCompression: the game's on the packed grid, region at
+    // the origin) - the network's grid is packed, and its motion (`use`) is too
+    struct NetworkMotion { bool use = false; ColourFrame motion; ColourFrame history; bool raw = false; ColourFrame depth; };
     NetworkMotion network_motion() const;
 
     // What the last record() decided about the frame, for the menus' engine-data panel.
@@ -277,6 +359,8 @@ public:
         // The divisor the encode applied to the linear frame (the scale texel's .r, read back every 32nd frame a few
         // frames late); 0 not known (SDR, absolute units, not read yet).
         float divisor = 0.f;
+        bool spatial = false;        // NRSpatialCompression: the network ran on the packed grid (its extent: nr_*)
+        uint32_t nr_width = 0, nr_height = 0;
     };
     Facts facts() const;
 

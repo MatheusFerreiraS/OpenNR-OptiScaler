@@ -12,6 +12,9 @@
 // t0..t4, 5..13 for u0..u8, 14/15 for the history pair; the cbuffer becomes
 // the push constants (std430 puts every member at its cbuffer offset).
 #include "vk_binding.hlsli"
+#ifdef NR_FOVEATE
+#include "fov_map.hlsli"   // DLSSNR-AMD: peripheral compression (NR_FOVEATE builds only)
+#endif
 
 // Root parameter 0: a codec per-pass SRV set (kDescriptor* in dlssnr.hpp),
 // or the pass's look set, whose Neural slot is N' instead of N.
@@ -86,7 +89,14 @@ PUSH_CONSTANTS(LookConstants) {
   uint MinRadius;     // D: dilated-min witness radius, half-res pixels
   uint MidRadius;     // D: wide transport radius, half-res pixels
   uint Padding;
+#ifdef NR_FOVEATE
+  // DLSSNR-AMD (NR_FOVEATE builds): the packed layout (fov_map.hlsli), at byte 144
+  NR_FOV_CONSTANTS
+#endif
 };
+#ifdef NR_FOVEATE
+#include "fov_frame.hlsli"
+#endif
 
 static const uint kFlagBands = 1u << 0;
 static const uint kFlagTemporal = 1u << 1;
@@ -96,6 +106,8 @@ static const uint kFlagTransport = 1u << 4;
 static const uint kFlagRefLinear = 1u << 5;
 static const uint kFlagHistoryValid = 1u << 6;
 static const uint kFlagRangeConfidence = 1u << 7;
+// DLSSNR-AMD (NR_FOVEATE builds, NRLookUpsample Classic): the transport bilinear, without the reference's guide
+static const uint kFlagFovBilinear = 1u << 16;
 
 static const float kRatioFloor = 1.0 / 1024.0;  // v6_resolve's N/P floor
 static const float3 kW = float3(0.212639, 0.715169, 0.072192);

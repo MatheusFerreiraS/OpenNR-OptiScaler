@@ -13,7 +13,7 @@
 namespace nr::control {
 
 inline constexpr uint32_t kMagic = 0x4C4F5243u;   // "CROL"
-inline constexpr uint32_t kVersion = 19;   // 19: nine networks (CC_SMALL_FP8_OPTIMIZED's three levels) and frame reuse in the layer rows (Linux 16-18); 17: six networks (CC_SILVER_AARDWOLD_OPTIMIZED's three levels)
+inline constexpr uint32_t kVersion = 20;   // 20: Anti-Latency / even frame pacing (Linux 19); 19: nine networks (CC_SMALL_FP8_OPTIMIZED's three levels) and frame reuse in the layer rows (Linux 16-18); 17: six networks (CC_SILVER_AARDWOLD_OPTIMIZED's three levels)
 inline constexpr uint32_t kPanelLines = 10;
 inline constexpr uint32_t kMaxLayers = 8;
 // The engine-data line nr_engine_panel.hpp writes when the game gives no exposure and nothing covers it (its start;
@@ -32,12 +32,20 @@ inline const char* fast_fallback_note(bool spatial) {
     return spatial ? NR_N("Feedback / Hybrid cannot run: peripheral compression is on")
                    : NR_N("Feedback / Hybrid cannot run: no motion vectors");
 }
+// A RenoDX layer's note when the look's images (Adjust NR's look, Detail stability, the transport below the frame's
+// extent) could not be made on the D3D12 passthrough: NR did not run on the frame. NR Control shows it in yellow under the
+// header of the group whose setting needs them (nr_control_ui.hpp draw_renodx).
+inline constexpr const char* kLookUnmadeNote =
+    NR_N("the images for Adjust NR's look / Detail stability / Upsampling could not be made (video memory)");
 // A layer's note when Passes (fast) Interleaved is chosen and cannot run (it then runs one network pass, no other method).
 inline const char* il_missing_note(uint32_t why) {
     return why == 2u ? NR_N("Interleaved cannot run: peripheral compression is on")
          : why == 3u ? NR_N("Interleaved cannot run: its shaders are missing")
                      : NR_N("Interleaved cannot run: no motion vectors");
 }
+// A wilsjo2 layer's note when its peripheral compression's model could not be made or did not run (nr_wilsjo2_flow.hpp
+// spatial_failed): NR runs on the whole picture until the layout changes; with frame reuse its own note says why.
+inline constexpr const char* kSpatialMissingNote = NR_N("Peripheral compression cannot run: NR runs on the whole picture");
 
 // One layer of the .asi's NR chain as it last ran, for NR Control's status (rows by layer number; 0: an empty row).
 struct LayerStatus {
@@ -140,6 +148,12 @@ struct Shared {
     // looks at `keys` once a drawn frame: at a few frames a second (a game over its video memory: 1 fps in a main menu)
     // a press and release between two frames was never seen and End did not open the menu. Set and taken atomically.
     uint32_t pressed[8];
+    // DLL -> menu (the .asi route, Linux): Anti-Latency ([AntiLatency]) - al_state 0 off, 1 running, 2 no effect (the CPU or
+    // a frame cap sets the rate); its period a frame and a frame's start -> the screen - and even frame pacing
+    // (NRFrameReusePacing): pace_state 0 off, 1 holding, the hold (ms, frames) and the presents a game frame (frame
+    // generation); latency_updated: GetTickCount (low 32 bits) of the last write
+    uint32_t al_state, pace_state, latency_updated, pace_presents;
+    float al_period_ms, al_latency_ms, pace_hold_ms, pace_hold_frames;
 };
 static_assert(sizeof(Shared) % 4 == 0, "a plain array of words");
 

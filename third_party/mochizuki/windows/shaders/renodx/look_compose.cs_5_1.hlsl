@@ -30,13 +30,14 @@ float4 BandValues(int2 pixel, out Edit x, out float peak, out float trough,
   return float4(aB, aD, x.c.r, x.c.b);
 }
 
-float4 LoadHistory(uint2 pixel, out float history_i, out float history_m) {
+// DLSSNR-AMD: `width` the history's own row (a dynamic resolution: the NR size it was written at)
+float4 LoadHistory(uint2 pixel, uint width, out float history_i, out float history_m) {
 #if defined(RENODX_VULKAN) && defined(DLSSNR_HISTORY_SPLIT)
   const uint3 words = uint3(HistoryIn[pixel], HistoryInZ[pixel]);
 #elif defined(RENODX_VULKAN)
   const uint3 words = HistoryIn[pixel].xyz;
 #else
-  const uint3 words = HistoryIn.Load3(HistoryAddress(pixel));
+  const uint3 words = HistoryIn.Load3((pixel.y * width + pixel.x) * 12u);
 #endif
   history_i = f16tof32(words.z);
   history_m = f16tof32(words.z >> 16);
@@ -97,18 +98,25 @@ void main(uint3 dispatch_id : SV_DispatchThreadID, uint3 group_thread : SV_Group
                   MotionGrid - 1u);
         previous += Motion.Load(int3(texel, 0)).xy * MotionScale;
       }
-      const float2 limit = float2(NrSize) - 0.5;
+      // DLSSNR-AMD (a dynamic resolution): the history written at another NR size - Padding = that size (w | h << 16; 0:
+      // this frame's, the production arithmetic): the position in its grid
+      uint2 hist_size = NrSize;
+      if (Padding != 0u) {
+        hist_size = uint2(Padding & 0xFFFFu, Padding >> 16);
+        previous = (previous + 0.5) * float2(hist_size) / float2(NrSize) - 0.5;
+      }
+      const float2 limit = float2(hist_size) - 0.5;
       const bool onscreen = all(previous >= -0.5) && all(previous <= limit);
-      const float2 pos = clamp(previous, 0.0, float2(NrSize - 1u));
+      const float2 pos = clamp(previous, 0.0, float2(hist_size - 1u));
       const uint2 h0 = uint2(floor(pos));
-      const uint2 h1 = min(h0 + 1u, NrSize - 1u);
+      const uint2 h1 = min(h0 + 1u, hist_size - 1u);
       const float2 f = pos - float2(h0);
       float i00, i10, i01, i11;
       float m00, m10, m01, m11;
-      const float4 q00 = LoadHistory(h0, i00, m00);
-      const float4 q10 = LoadHistory(uint2(h1.x, h0.y), i10, m10);
-      const float4 q01 = LoadHistory(uint2(h0.x, h1.y), i01, m01);
-      const float4 q11 = LoadHistory(h1, i11, m11);
+      const float4 q00 = LoadHistory(h0, hist_size.x, i00, m00);
+      const float4 q10 = LoadHistory(uint2(h1.x, h0.y), hist_size.x, i10, m10);
+      const float4 q01 = LoadHistory(uint2(h0.x, h1.y), hist_size.x, i01, m01);
+      const float4 q11 = LoadHistory(h1, hist_size.x, i11, m11);
       const float4 history = q00 * (1.0 - f.x) * (1.0 - f.y) + q10 * f.x * (1.0 - f.y)
           + q01 * (1.0 - f.x) * f.y + q11 * f.x * f.y;
       const float history_i = i00 * (1.0 - f.x) * (1.0 - f.y) + i10 * f.x * (1.0 - f.y)
@@ -186,9 +194,15 @@ void main(uint3 dispatch_id : SV_DispatchThreadID, uint3 group_thread : SV_Group
   float guide = 1.0;
   if ((Flags & kFlagTransport) != 0u) {
     // v6_encode's area footprint over the reference.
+#ifdef NR_FOVEATE
+    // DLSSNR-AMD: the packed grid's footprint (fov_map.hlsli), as v6_encode's
+    const float2 footprint_min = max(FovToFrame(float2(pixel)), 0.0);
+    const float2 footprint_max = min(FovToFrame(float2(pixel) + 1.0), float2(FullSize));
+#else
     const float2 scale = float2(FullSize) / float2(NrSize);
     const float2 footprint_min = float2(pixel) * scale;
     const float2 footprint_max = min(footprint_min + scale, float2(FullSize));
+#endif
     const int2 first = int2(floor(footprint_min));
     const int2 last = int2(ceil(footprint_max));
     float3 sum = 0.0;
