@@ -67,6 +67,12 @@ rem pipelines.json "int8" (include\i8.glsl); the host writes the int8 weights th
 python "%UP%\windows\build\build_network.py" rdna2 --tree linux --no-quad --int8 --out "%OUT%\dlssnr-amd\shaders-rdna2-int8" || goto fail
 rem The RenoDX stage's shaders in shaders\renodx\ (Slang 2026.19 is downloaded into toolchain\ on first use).
 python tools\build-mochizuki-renodx.py "%UP%" "%OUT%\dlssnr-amd\shaders\renodx" "%OBJ%\renodx" "%GLSLANG%\bin\glslang.exe" || goto fail
+rem No kernel the driver compiles may mix saturating and plain FP8 conversions: LLPC misplaces the MODE.FP16_OVFL writes
+rem of such a kernel. The aco\ and int4* sets below do mix, but they run only as ACO's machine code (records by SPIR-V hash).
+for %%s in (shaders shaders-rdna3 shaders-rdna2 shaders-rdna2-int8) do (
+  python -I tools\fp8_mix_check.py "%OUT%\dlssnr-amd\%%s" "%OUT%\dlssnr-amd\%%s\temporal" "%OUT%\dlssnr-amd\%%s\runtime" || goto fail
+)
+python -I tools\fp8_mix_check.py "%OUT%\dlssnr-amd\shaders\renodx" || goto fail
 rem ACO's network (LMXXF_NR_CREATE_FLAG_ACO): the Linux network's SPIR-V, which ACO's records were made from (each
 rem record is named by the hash of its SPIR-V, so these must build byte for byte as upstream's), and the records.
 python "%UP%\linux\build\build_network.py" rdna4 --out "%OUT%\dlssnr-amd\aco\shaders" || goto fail
