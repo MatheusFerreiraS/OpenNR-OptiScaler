@@ -318,7 +318,8 @@ LmxxfBackend::LmxxfBackend(ID3D12Device* dev, ID3D12CommandQueue* q, const std::
 }
 
 // Like Shutdown, only once no other thread can be inside the backend: a ListRecycled already running is not waited
-// for. The product never destroys its backend.
+// for. The upscaler path never destroys its backend; NR without upscaling destroys its own when the upscaler path
+// takes NR over (AmdPresentExperimental::ReleaseForUpscaler).
 LmxxfBackend::~LmxxfBackend()
 {
     UnregisterListRecycled();
@@ -1803,7 +1804,9 @@ void LmxxfBackend::MigrateQueue(ID3D12CommandQueue* q)
 
 bool LmxxfBackend::Shutdown()
 {
-    LmxxfCut::DisarmBetweenSlot();
+    // The between slot and the pending enqueue are the upscaler path's: a backend with its own lists never armed them.
+    if (!ownLists)
+        LmxxfCut::DisarmBetweenSlot();
     {
         std::lock_guard lock(jobMutex);
         pendingJobInfo = {};

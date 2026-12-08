@@ -946,6 +946,8 @@ static bool Run(ID3D12GraphicsCommandList* cmd, NVSDK_NGX_Parameter* params, ID3
         device->Release();
         return false;
     }
+    // NR without upscaling's mochizuki network goes before this path builds its own (or uses the one it kept).
+    AmdPresentExperimental::ReleaseForUpscaler();
     ID3D12CommandQueue* confirmedQ = nullptr;
     if (!q)
     {

@@ -22,6 +22,7 @@
 #include <format>
 #include <fstream>
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <mutex>
 #include <memory>
@@ -49,8 +50,11 @@ using Microsoft::WRL::ComPtr;
 inline bool IsTarget() { return Config::Instance()->DlssNrPresent.value_or_default(); }
 inline std::string status = "NR without upscaling: waiting for a D3D9, D3D11, D3D12, Vulkan or OpenGL frame";
 inline std::mutex mutex;
-// The runtime loads once per process and stays on the device it was built on.
+// The runtime loads once per process and stays on the device it was built on, until the upscaler path takes NR over
+// from a mochizuki network (ReleaseForUpscaler); the next frame without an upscaler builds it again.
 inline bool runtimeLoaded = false;
+// A context holds a mochizuki network: read by the upscaler path every frame without taking `mutex`.
+inline std::atomic<bool> holdsNetwork { false };
 inline void Check(HRESULT h)
 {
     if (FAILED(h))
@@ -242,6 +246,20 @@ struct Context
             stabilizer->Invalidate();
         stableLast = false;
         lastFlowValid = false;
+    }
+    // The mochizuki network and what NR keeps with it, once the GPU finished this context's last frame. Kept when it
+    // has not (a timeout, a removed device): the GPU may still read it.
+    bool ReleaseNetwork()
+    {
+        if (!mochizuki || !WaitForFrame())
+            return false;
+        heldBack.Reset();
+        ResetSize();
+        mochizuki.reset();
+        stabilizer.reset();
+        foveation.reset();
+        neuralTimer.reset();
+        return true;
     }
     Context(ID3D12Device* d, ID3D12CommandQueue* q) : device(d), queue(q)
     {
@@ -819,6 +837,7 @@ struct Context
             foveation->Idle();
         if (record && mochizuki)
         {
+            holdsNetwork = true;
             result = mochizuki->Record(cmd.Get(), in, settings);
             if (result)
             {
@@ -1777,6 +1796,40 @@ inline void BeforeResize()
         context->BeforeResize();
     if (bridge11)
         bridge11->BeforeResize();
+}
+// The upscaler path is about to run NR (AmdBridge Run, on the game's render thread): the mochizuki network NR without
+// upscaling built is freed first, so the upscaler path's own fits in the VRAM. NR without upscaling stands aside while
+// the upscaler lives and builds its network again at its first frame after it. danielblnc's runtime here
+// (AmdPreSr::Backend) is never unloaded and stays.
+inline void ReleaseForUpscaler()
+{
+    if (!holdsNetwork.load(std::memory_order_acquire) ||
+        DlssNr::Backend::MochizukiPlacementNow() == DlssNr::Backend::MochizukiPlace::Present)
+        return;
+    Lock g;
+    const auto start = GetTickCount64();
+    // The runtime stays loaded for the upscaler path's backend and the next build here.
+    HMODULE pinned = nullptr;
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_PIN, L"MochizukiNrRuntime.dll", &pinned);
+    std::vector<Context*> all = contexts;
+    all.push_back(context);
+    if (bridge11)
+        all.push_back(bridge11->engine);
+    std::sort(all.begin(), all.end());
+    all.erase(std::unique(all.begin(), all.end()), all.end());
+    bool kept = false;
+    for (auto c : all)
+        if (c && c->mochizuki && !c->ReleaseNetwork())
+            kept = true;
+    // Tried once per takeover: a frame that did not finish would make every upscaler frame wait for it. A kept
+    // network serves NR without upscaling again once the upscaler goes.
+    holdsNetwork = false;
+    if (!kept)
+        runtimeLoaded = false;
+    LOG_INFO("NR without upscaling: the upscaler took NR over; {} ({} ms)",
+             kept ? "its mochizuki network is kept, the GPU has not finished its last frame"
+                  : "its mochizuki network was released",
+             GetTickCount64() - start);
 }
 // The motion and depth last handed to XeFG, which keeps plain pointers to them and may still read them on its own
 // queue: a resize of XeFG's swapchain holds them until it returns.
