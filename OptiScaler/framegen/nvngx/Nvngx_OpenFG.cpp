@@ -181,6 +181,7 @@ NVSDK_NGX_Result Nvngx_OpenFG::D3D12_EvaluateFeature(ID3D12GraphicsCommandList* 
         return NVSDK_NGX_Result_FAIL_InvalidParameter;
 
     const auto t0 = std::chrono::steady_clock::now();
+    double inputsMs = 0.0;
 
     ID3D12Resource* backbuffer = nullptr;
     ID3D12Resource* output = nullptr;
@@ -290,9 +291,13 @@ NVSDK_NGX_Result Nvngx_OpenFG::D3D12_EvaluateFeature(ID3D12GraphicsCommandList* 
         const auto bbDesc = backbuffer->GetDesc();
         h->slot = h->realFrames++; // the bridge wraps it to its slots
 
+        const auto ti = std::chrono::steady_clock::now();
+
         if (in.depth && in.motionVectors)
             OpenFG::RecordInputs(h->device, InCmdList, h->slot, (uint32_t) bbDesc.Width, bbDesc.Height, bbDesc.Format,
                                  in);
+
+        inputsMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - ti).count();
     }
 
     // The game's Dynamic MFG (Streamline told 2X): the count of this real frame, picked as XeFG's Dynamic MFG does, to
@@ -406,11 +411,13 @@ NVSDK_NGX_Result Nvngx_OpenFG::D3D12_EvaluateFeature(ID3D12GraphicsCommandList* 
 
     h->lastCount = count;
 
-    if (h->verbose > 0)
+    // a slow call (the first real frame makes the runtime's buffers) says where the time went and on which thread
+    if (h->verbose > 0 || ms > 10.0)
     {
-        --h->verbose;
-        LOG_INFO("OpenFG call {}: index {} of {}, {:.2f} ms here, {:.1f} ms since the last call", h->evals, index, count,
-                 ms, gapMs);
+        if (h->verbose > 0)
+            --h->verbose;
+        LOG_INFO("OpenFG call {}: index {} of {}, {:.2f} ms here (inputs {:.2f}), {:.1f} ms since the last call, thread {}",
+                 h->evals, index, count, ms, inputsMs, gapMs, GetCurrentThreadId());
     }
 
     if (h->evals % 1000 == 0)
