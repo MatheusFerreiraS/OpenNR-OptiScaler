@@ -312,6 +312,9 @@ class Config
     CustomOptional<bool> DlssNrEnabled { false };
     // Run AMD NR (danielblnc) on the final D3D11, D3D12 or Vulkan swapchain image when the game has no upscaler.
     CustomOptional<bool> DlssNrPresent { false };
+    // mochizuki before or after SR on D3D12, with NR on when the game starts: its network is built at the first Present,
+    // before the game sizes its texture streaming to the VRAM left, instead of at the first upscaled frame.
+    CustomOptional<bool> DlssNrReserveAtStart { true };
     // Run the NR pass on the upscaler's colour input, at render resolution, immediately before SR.
     // Off preserves the v0.2.0 post-upscale placement.
     CustomOptional<bool> DlssNrRunBeforeSr { false };
