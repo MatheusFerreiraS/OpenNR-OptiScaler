@@ -19,10 +19,10 @@ Ko-fi: <https://ko-fi.com/T6T213OVFE>
 | NR, danielblnc 0.9.0 and 0.8.0 (NeuralHub host) | RX 7000, RX 9000 |
 | NR, lmxxf 0.45 | RX 9070 and RX 9060 series |
 | NR, mochizuki 0.1.0 (Vulkan) | RX 9000; RX 7000, RDNA3 APUs and RX 6000 (INT8) on experimental networks |
-| Ray Reconstruction, OpenRR 0.1.8 | RX 9000 (RX 7000 and RDNA 3.5 experimental), D3D12 and Vulkan games |
+| Ray Reconstruction, OpenRR 0.2.0 | RX 9000 (RX 7000 and RDNA 3.5 experimental), D3D12 and Vulkan games |
 | Ray Reconstruction, FSR-RR (AMD Ray Regeneration) | RX 9000 |
-| Super Resolution, OpenSR 0.1.1 (DLSS SR presets K, L, M) | RX 9000 (RX 7000 and RDNA 3.5 experimental), D3D12 games |
-| Frame generation, OpenFG 0.1.0 (DLSS-FG presets C and A) | RX 9000 (RX 7000 and RDNA 3.5 experimental), D3D12 games; D3D11, Vulkan and 32-bit games experimental |
+| Super Resolution, OpenSR 0.1.2 (DLSS SR presets K, L, M) | RX 9000 (RX 7000 and RDNA 3.5 experimental), D3D12 games |
+| Frame generation, OpenFG 0.1.1 (DLSS-FG presets C and A) | RX 9000 (RX 7000 and RDNA 3.5 experimental), D3D12 games; D3D11, Vulkan and 32-bit games experimental |
 
 ## Install
 
@@ -55,7 +55,7 @@ or downloaded by the installer.
 - **OpenFG**: our own DLSS Frame Generation runtime (GPL-3.0-or-later), built from the game's `nvngx_dlssg.dll`, up to
   6X (`FGOutput=openfg`). Settings beside `FGOutput` in `[FrameGen]`; D3D11 through the D3D12 bridge, Vulkan (on the
   game's own swapchain with `OpenFGVulkanNative`), final image and 32-bit games are experimental and off by default.
-- **OpenRR**: our own DLSS Ray Reconstruction runtime (0.1.8, GPL-3.0-or-later), built from the game's `nvngx_dlssd.dll` 310.9.1. When it
+- **OpenRR**: our own DLSS Ray Reconstruction runtime (0.2.0, GPL-3.0-or-later), built from the game's `nvngx_dlssd.dll` 310.9.1. When it
   can't run, Ray Reconstruction falls back to FSR-RR. In D3D12 games mochizuki runs on its denoised image by default. `Mode` picks New (default, cheaper kernels, about 8% faster at a small measured loss of precision) or Legacy. On RX 9000
   in D3D12 New runs TheAutomatic's ACO kernels by default and Legacy 0.1.7's (`Compiler`). Settings in `[OpenNR-RR]`.
 - **Foveated NR** (experimental, off by default, `Foveation`): the network runs at full density in the centre and lower
