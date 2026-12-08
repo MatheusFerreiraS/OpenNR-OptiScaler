@@ -141,6 +141,12 @@ The new passes are in both `build_network.py` `RUNTIME` lists.
 38. (0.1.0 sync) `nr_renodx.cpp` `Stage::Stage`: the pipelines' robustness off where the driver has the feature, as before
     (upstream 0.1.0 takes `HostDevice::pipeline_robustness`, the device's enabled feature; nrvk.hpp keeps ours, so the
     stage follows it). And a cast for MSVC in the Interleaved depth view (`VkImageAspectFlags`).
+39. `nr_runtime.cpp` (int4 level): CC_SILVER_AARDWOLD_OPTIMIZED Ultra Performance runs at Performance when the C=256
+    persistent runs are off (`NR_NO_PERSIST`, or `NR_PERSIST_LEVELS` without 256). RDNA4's `int4-ultra` set has no
+    plain fswin256 without `NR_SWQ4` (upstream gave RDNA3 one, route `q`, not RDNA4, still so in 0.1.1-hotfix), so
+    the decoder's C=256 layers (b49-b55, no int4 QKV tables) stay off it only inside their persistent run; without it
+    the int4 QKV guard refused the build ("b49@fswin256 ... b55@fswin256"). Seen on an RX 9060 XT with a leftover
+    NR_NO_PERSIST from a diagnostic.
 
 ### Sync to v0.1.0-hotfix (2026-11-29)
 
