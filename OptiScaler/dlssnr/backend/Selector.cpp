@@ -3,6 +3,7 @@
 #include <Config.h>
 #include <State.h>
 #include <Util.h>
+#include <misc/IdentifyGpu.h>
 #include <atomic>
 #include <filesystem>
 
@@ -75,13 +76,19 @@ const char* LinuxUnavailableNote()
                : "lmxxf is not available on Linux (it needs HIP, which Proton doesn't have). Pick mochizuki.";
 }
 
+bool OpenNrRrSplits()
+{
+    static const bool split = !IdentifyGpu::getPrimaryGpu().d3d12IsVkd3dProton;
+    return split;
+}
+
 // The runtimes that run between the two halves of the game's command list need the split: lmxxf, mochizuki and
 // OpenRR. Like NrBackend, OpenRR's Enabled counts as the game started with it.
 bool SubmissionHooksWanted()
 {
     static const bool openNrRr = Config::Instance()->OpenNrRrEnabled.value_or_default();
     const auto kind = ActiveKindFromConfig();
-    return (LmxxfWired() && kind == Kind::Lmxxf) || kind == Kind::Mochizuki || openNrRr;
+    return (LmxxfWired() && kind == Kind::Lmxxf) || kind == Kind::Mochizuki || (openNrRr && OpenNrRrSplits());
 }
 
 bool PresentRuntimeSupported()

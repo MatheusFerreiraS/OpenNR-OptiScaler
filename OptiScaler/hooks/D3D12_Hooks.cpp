@@ -3300,6 +3300,10 @@ static void HookToDevice(ID3D12Device* InDevice)
                 }
             }
         }
+        else if (Config::Instance()->OpenNrRrEnabled.value_or_default() && !DlssNr::Backend::OpenNrRrSplits())
+        {
+            LOG_INFO("OpenRR on vkd3d-proton: the game's command lists stay native, OpenRR records into them");
+        }
     }
 
     HookToCommandList(InDevice);
