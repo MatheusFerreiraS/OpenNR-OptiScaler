@@ -1108,6 +1108,88 @@ struct Runtime::Impl {
         if (k.feature_checks.size() > 256) k.feature_checks.clear();
     }
 
+    // ---- recovery after a wait ran out ---------------------------------------
+    //
+    // The ready-queue and tile counters add `need` every frame and are compared with need x epoch, so one frame that
+    // loses an item to a poll budget leaves its consumer short for good: every later frame spends its whole budget
+    // (~1.1 s a frame on an RX 9060 XT) until the network is built again. Each recording copies the waits' error
+    // words into a host-visible buffer after the network; a later recording that finds one set - read without
+    // waiting, whatever has landed by then - zeroes the network memory before its network, as a new plan's first
+    // recording does (NrSession::retarget): counters, epochs and error words start again from zero, the history
+    // images are kept. NR_WAIT_RECOVER=0 turns it off.
+    struct Recover {
+        static constexpr uint64_t kSettle = 4;   // recordings after a reset that a late copy may still show it
+        bool off{};
+        nrvk::Buffer buf{};
+        std::vector<VkBufferCopy> regions;       // error word -> buffer word, tile counters then persistent runs
+        uint64_t reset_at{~0ull};
+        uint64_t resets{};
+    };
+    Recover recover;
+    void recover_record(VkCommandBuffer cmd) {
+        auto& r = recover;
+        auto& s = session;
+        if (r.off) return;
+        if (!r.buf.handle) {
+            const char* e = std::getenv("NR_WAIT_RECOVER");
+            if ((e && std::atoi(e) == 0) || (s.tc_err.empty() && s.persist_err.empty()) || !s.arenas) {
+                r.off = true;
+                return;
+            }
+            for (uint32_t w : s.tc_err)
+                r.regions.push_back({VkDeviceSize(s.tc_base + w) * 4, VkDeviceSize(r.regions.size()) * 4, 4});
+            for (uint32_t b : s.persist_err) r.regions.push_back({b, VkDeviceSize(r.regions.size()) * 4, 4});
+            try {
+                r.buf = s.ctx.buffer(VkDeviceSize(r.regions.size()) * 4, true);
+            } catch (const std::exception& x) {
+                nr::logf("[nr] wait recovery off: no host-visible buffer (%s)", x.what());
+                r.off = true;
+                return;
+            }
+            std::memset(r.buf.mapped, 0, r.regions.size() * 4);
+        }
+        VkMemoryBarrier mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+        mb.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+        mb.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+        vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &mb, 0,
+                             nullptr, 0, nullptr);
+        vkCmdCopyBuffer(cmd, s.act.handle, r.buf.handle, uint32_t(r.regions.size()), r.regions.data());
+        // The next network's writes (and a reset's fill) after this read.
+        vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                             VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0,
+                             nullptr, 0, nullptr);
+    }
+    // Before NrSession::retarget, which then records the fill.
+    void recover_read() {
+        auto& r = recover;
+        auto& s = session;
+        if (!r.buf.handle) return;
+        uint32_t* w = static_cast<uint32_t*>(r.buf.mapped);
+        size_t hit = r.regions.size();
+        for (size_t i = 0; i < r.regions.size() && hit == r.regions.size(); ++i)
+            if (w[i]) hit = i;
+        if (hit == r.regions.size()) return;
+        if (r.reset_at != ~0ull && recordings < r.reset_at + Recover::kSettle) return;
+        const uint32_t v = w[hit];
+        std::memset(w, 0, r.regions.size() * 4);
+        r.reset_at = recordings;
+        ++r.resets;
+        if (s.arenas && s.arenas->act) s.arenas->act->loaded = 0;
+        if (r.resets <= 3 || (r.resets & (r.resets - 1)) == 0) {
+            std::string what = hit < s.tc_err.size()
+                ? "tile counter " + (hit < s.tc_pair.size() ? s.tc_pair[hit] : std::to_string(hit))
+                : "persistent run " + std::to_string(hit - s.tc_err.size()) + " layer " + std::to_string(v - 1u);
+            nr::logf("[nr] a wait ran out (%s): network memory zeroed before recording %llu (%llu time%s)",
+                     what.c_str(), (unsigned long long)recordings, (unsigned long long)r.resets,
+                     r.resets == 1 ? "" : "s");
+        }
+    }
+    // NR_TEST_SPIN_CAP=<polls> caps the persistent runs' poll budget; NR_TEST_GIVE_UP=<recording>[:<run>] makes one
+    // persistent run of that recording (by default the frame's last) give up at its first wait (budget 0): lost
+    // items without a hang, for testing the above.
+    struct SpinTest { bool tried{}, on{}; uint32_t cap{~0u}; uint64_t give_up{~0ull}; size_t disp{~size_t(0)}; };
+    SpinTest spin_test;
+
     // MZ_STAGE_DUMP=<dir> (diagnostic, off unless set): statistics of every activation value of one frame, taken in
     // the recording right after the dispatch that produced it, so one network can be compared with another stage by
     // stage (the RX 7000 diagnostic kit). Values are named by their plan key, which both networks share whatever
@@ -1745,6 +1827,7 @@ struct Runtime::Impl {
         if (timing) { vkDestroyQueryPool(s.ctx.device, timing, nullptr); timing = VK_NULL_HANDLE; }
         if (step_pool) { vkDestroyQueryPool(s.ctx.device, step_pool, nullptr); step_pool = VK_NULL_HANDLE; }
         if (check.buf.handle) s.ctx.destroy(check.buf);
+        if (recover.buf.handle) s.ctx.destroy(recover.buf);
         incheck.destroy(s.ctx);
         temporal.destroy(s.ctx);
         if (s.ctx.pipeline_cache) {
@@ -3911,7 +3994,9 @@ ControlMaskResult Runtime::record_all(VkCommandBuffer cmd, const ColourFrame& fr
         if (impl_->first_transitions.empty()) impl_->first_transitions = s.ctx.pending;
         s.ctx.pending.clear();
     }
-    // The resize path: the network memory made ready for this runtime's plan when another one used it last.
+    // The resize path: the network memory made ready for this runtime's plan when another one used it last (and
+    // after a wait ran out, zeroed again: Impl::recover_read).
+    impl_->recover_read();
     s.retarget(cmd);
     impl_->controls(effective);
     impl_->check_read();
@@ -4428,6 +4513,26 @@ ControlMaskResult Runtime::record_all(VkCommandBuffer cmd, const ColourFrame& fr
     // history round trip is the single copy it always was.
     const bool estimate = passes == 3 && c.pass3_estimate && impl_->predict_apply.device;
     impl_->first_written = false;
+    if (!impl_->spin_test.tried) {
+        auto& st = impl_->spin_test;
+        st.tried = true;
+        if (const char* e = std::getenv("NR_TEST_SPIN_CAP")) st.cap = uint32_t(std::strtoul(e, nullptr, 0));
+        long run = -1;
+        if (const char* e = std::getenv("NR_TEST_GIVE_UP")) {
+            char* end = nullptr;
+            st.give_up = std::strtoull(e, &end, 0);
+            if (end && *end == ':') run = std::strtol(end + 1, nullptr, 0);
+        }
+        for (size_t i = 0, k = 0; i < s.disp.size(); ++i)
+            if (is_persist_kern(s.disp[i].kern) && (run < 0 || long(k++) == run)) st.disp = i;
+        st.on = st.cap != ~0u || st.give_up != ~0ull;
+        if (st.on)
+            nr::logf("[nr] test: persistent-run poll budget capped at %u; recording %lld gives up in dispatch %lld (%s)",
+                     st.cap, st.give_up == ~0ull ? -1ll : (long long)st.give_up,
+                     st.disp == ~size_t(0) ? -1ll : (long long)st.disp,
+                     st.disp < s.disp.size() ? s.disp[st.disp].kern.c_str() : "none");
+    }
+    const bool spin_test = impl_->spin_test.on && s.steps.size() == s.disp.size();
     for (uint32_t pass = 0; pass < passes; ++pass) {
         if (pass == 2 && estimate) {
             // The third pass from the first two (runtime_predict_*.comp); its timestamps bracket the estimate, so
@@ -4529,6 +4634,17 @@ ControlMaskResult Runtime::record_all(VkCommandBuffer cmd, const ColourFrame& fr
             if (pass > 0 && pass < impl_->pass_push.size() &&
                 i < impl_->pass_push[pass].size() && !impl_->pass_push[pass][i].empty())
                 push = impl_->pass_push[pass][i].data();
+            std::array<uint8_t, 64> spin_push;
+            if (spin_test && pass == 0 && i < s.disp.size() && is_persist_kern(s.disp[i].kern) &&
+                step.push_bytes >= 16 && step.push_bytes <= spin_push.size()) {
+                const auto& st = impl_->spin_test;
+                std::memcpy(spin_push.data(), push, step.push_bytes);
+                uint32_t spin;
+                std::memcpy(&spin, spin_push.data() + 12, 4);
+                spin = impl_->recordings == st.give_up && i == st.disp ? 0u : std::min(spin, st.cap);
+                std::memcpy(spin_push.data() + 12, &spin, 4);
+                push = spin_push.data();
+            }
             // A Style in the post block's push (bits 28-29, set only when the grade pipelines exist): its grade
             // twin, over the set the plain one would bind.
             if (impl_->style_grade && step.k == impl_->graph_post) {
@@ -4657,6 +4773,7 @@ ControlMaskResult Runtime::record_all(VkCommandBuffer cmd, const ColourFrame& fr
         if (history_consumed) *history_consumed = gate;
     }
     impl_->check_record(cmd);
+    impl_->recover_record(cmd);
     // Retired features, destroyed once enough recordings have gone by that the
     // submission holding their last use cannot still be executing.
     ++impl_->recordings;
