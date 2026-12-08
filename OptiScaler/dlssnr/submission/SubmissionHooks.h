@@ -203,7 +203,13 @@ inline HRESULT WINAPI hkCreateCommandList(ID3D12Device* device, UINT nodeMask, D
         g_suppressProxyWrap || type != D3D12_COMMAND_LIST_TYPE_DIRECT || !out)
         return o_CreateCommandList(device, nodeMask, type, alloc, initial, riid, out);
     ID3D12GraphicsCommandList* real = nullptr;
-    const HRESULT hr = o_CreateCommandList(device, nodeMask, type, alloc, initial, IID_PPV_ARGS(&real));
+    HRESULT hr;
+    {
+        // The real list, never a proxy: vkd3d-proton's CreateCommandList calls its CreateCommandList1, which is
+        // hooked too, and a proxy inside a proxy reaches its ExecuteCommandLists, which only takes its own lists.
+        SuppressProxyWrap native;
+        hr = o_CreateCommandList(device, nodeMask, type, alloc, initial, IID_PPV_ARGS(&real));
+    }
     if (FAILED(hr))
         return hr;
     const HRESULT wrap = WrapNewList(device, alloc, real, riid, out, initial);
@@ -224,7 +230,11 @@ inline HRESULT WINAPI hkCreateCommandList1(ID3D12Device* device, UINT nodeMask, 
 
     // Create closed real list, wrap as proxy; allocator binds on first Reset.
     ID3D12GraphicsCommandList* real = nullptr;
-    const HRESULT hr = o_CreateCommandList1(device, nodeMask, type, flags, IID_PPV_ARGS(&real));
+    HRESULT hr;
+    {
+        SuppressProxyWrap native;
+        hr = o_CreateCommandList1(device, nodeMask, type, flags, IID_PPV_ARGS(&real));
+    }
     if (FAILED(hr))
         return hr;
     const HRESULT wrap = WrapClosedList(device, real, riid, out);
