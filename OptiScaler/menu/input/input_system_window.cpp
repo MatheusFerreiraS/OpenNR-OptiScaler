@@ -385,6 +385,17 @@ bool InstallWindowSubclass(HWND hwnd)
         return _state.WndProcSubclassed;
     }
 
+    // Another WndProc took over on top of ours and still calls us, subclassing again would chain it into us twice.
+    // Not when we go back on top of it on purpose (InnerWndProc set), its calls into our stale entry go there.
+    if (const auto it = _state.OriginalWndProcs.find(hwnd);
+        _state.InnerWndProc == nullptr && it != _state.OriginalWndProcs.end() && it->second != currentWndProc)
+    {
+        LOG_WARN("InstallWindowSubclass skipped, another WndProc chains through OptiInput hwnd:{} current:{}",
+                 static_cast<void*>(hwnd), reinterpret_cast<std::uintptr_t>(currentWndProc));
+        _state.WndProcSubclassed = false;
+        return false;
+    }
+
     SetLastError(0);
 
     LONG_PTR previous = SetWindowLongPtrW(hwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(OptiInputWndProc));
@@ -399,6 +410,7 @@ bool InstallWindowSubclass(HWND hwnd)
     }
 
     _state.OriginalWndProc = reinterpret_cast<WNDPROC>(previous);
+    _state.OriginalWndProcs[hwnd] = _state.OriginalWndProc;
     _state.WndProcSubclassed = true;
 
     LOG_INFO("subclass installed hwnd:{} previousWndProc:{} optiWndProc:{}", static_cast<void*>(hwnd),
@@ -540,8 +552,12 @@ bool RemoveWindowSubclass(bool preserveLostChain)
         {
             _state.WndProcSubclassed = false;
             _state.OriginalWndProc = std::exchange(_state.InnerWndProc, nullptr);
+            _state.OriginalWndProcs[_state.InputHwnd] = _state.OriginalWndProc;
             return !preserveLostChain;
         }
+
+        // Restored, nothing chains through us for it anymore
+        _state.OriginalWndProcs.erase(_state.InputHwnd);
     }
     else
     {

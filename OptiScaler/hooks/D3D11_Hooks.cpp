@@ -11,13 +11,20 @@
 #include <resource_tracking/ResTrack_dx11.h>
 #include <framegen/openfg/OpenFG_Pacer.h>
 
+#include <inputs/FSR2_Dx11.h>
+#include <inputs/XeSS_Dx11.h>
+#include <inputs/NVNGX_DLSS.h>
+
 #include <detours/detours.h>
 
 #include <d3d11_4.h>
 #include <d3d11on12.h>
 #include <dxgi1_6.h>
 
+#include "FG_Hooks.h"
 #include "Hook_Utils.h"
+#include "Reflex_Hooks.h"
+#include "Sampler_Overrides.h"
 
 #pragma intrinsic(_ReturnAddress)
 
@@ -32,18 +39,21 @@ static PFN_D3D11_CREATE_DEVICE o_D3D11CreateDevice = nullptr;
 static PFN_D3D11_CREATE_DEVICE_AND_SWAP_CHAIN o_D3D11CreateDeviceAndSwapChain = nullptr;
 static PFN_CreateSamplerState o_CreateSamplerState = nullptr;
 static PFN_D3D11ON12_CREATE_DEVICE o_D3D11On12CreateDevice = nullptr;
-static PFN_Release o_D3D11DeviceRelease = nullptr;
+
+// One original per hooked Release, devices of other classes (debug layer, wrappers) have their own
+static PVOID _d3d11DeviceReleaseTargets[4] {};
+static PFN_Release o_D3D11DeviceRelease[4] {};
+static std::mutex _d3d11DeviceReleaseMutex;
 
 static HRESULT hkCreateSamplerState(ID3D11Device* This, const D3D11_SAMPLER_DESC* pSamplerDesc,
                                     ID3D11SamplerState** ppSamplerState);
 
-VALIDATE_HOOK(hkD3D11DeviceRelease, PFN_Release)
-static ULONG hkD3D11DeviceRelease(IUnknown* device)
+static ULONG D3D11DeviceRelease(IUnknown* device, PFN_Release original)
 {
     if (State::Instance().currentD3D11Device == device)
     {
         device->AddRef();
-        auto refCount = o_D3D11DeviceRelease(device);
+        auto refCount = original(device);
 
         if (refCount == 1)
         {
@@ -52,47 +62,71 @@ static ULONG hkD3D11DeviceRelease(IUnknown* device)
         }
     }
 
-    auto result = o_D3D11DeviceRelease(device);
+    auto result = original(device);
+
+    if (result == 0)
+    {
+        State::Instance().RemoveD3D11Device(device);
+        ReflexHooks::deviceDestroyed(device);
+        FSR2Dx11DeviceDestroyed(device);
+        XeSSDx11DeviceDestroyed(device);
+        NVNGXDx11DeviceDestroyed(device);
+    }
+
     return result;
 }
 
-static inline D3D11_FILTER UpgradeToAF(D3D11_FILTER f)
+template <size_t I> static ULONG hkD3D11DeviceRelease(IUnknown* device)
 {
-    if (Config::Instance()->AnisotropySkipPointFilter.value_or_default() &&
-        (f == D3D11_FILTER_MIN_MAG_MIP_POINT || f == D3D11_FILTER_COMPARISON_MIN_MAG_MIP_POINT ||
-         f == D3D11_FILTER_MINIMUM_MIN_MAG_MIP_POINT || f == D3D11_FILTER_MAXIMUM_MIN_MAG_MIP_POINT ||
-         f == D3D11_FILTER_MIN_MAG_LINEAR_MIP_POINT || f == D3D11_FILTER_COMPARISON_MIN_MAG_LINEAR_MIP_POINT ||
-         f == D3D11_FILTER_MINIMUM_MIN_MAG_LINEAR_MIP_POINT || f == D3D11_FILTER_MAXIMUM_MIN_MAG_LINEAR_MIP_POINT ||
-         f == D3D11_FILTER_MIN_POINT_MAG_LINEAR_MIP_POINT ||
-         f == D3D11_FILTER_COMPARISON_MIN_POINT_MAG_LINEAR_MIP_POINT ||
-         f == D3D11_FILTER_MINIMUM_MIN_POINT_MAG_LINEAR_MIP_POINT ||
-         f == D3D11_FILTER_MAXIMUM_MIN_POINT_MAG_LINEAR_MIP_POINT))
+    return D3D11DeviceRelease(device, o_D3D11DeviceRelease[I]);
+}
+VALIDATE_MEMBER_HOOK(hkD3D11DeviceRelease<0>, PFN_Release)
+
+static constexpr PFN_Release hkD3D11DeviceReleases[] = { hkD3D11DeviceRelease<0>, hkD3D11DeviceRelease<1>,
+                                                         hkD3D11DeviceRelease<2>, hkD3D11DeviceRelease<3> };
+
+// Hooks the Release of the device's class once
+static void HookD3D11DeviceRelease(ID3D11Device* device)
+{
+    auto target = (*(PVOID**) device)[2];
+
+    std::scoped_lock lock(_d3d11DeviceReleaseMutex);
+
+    for (size_t i = 0; i < std::size(_d3d11DeviceReleaseTargets); i++)
     {
-        return f;
+        if (_d3d11DeviceReleaseTargets[i] == target)
+            return;
+
+        if (_d3d11DeviceReleaseTargets[i] != nullptr)
+            continue;
+
+        _d3d11DeviceReleaseTargets[i] = target;
+        o_D3D11DeviceRelease[i] = (PFN_Release) target;
+
+        DetourTransactionBegin();
+        DetourUpdateThread(GetCurrentThread());
+        DetourAttach(&(PVOID&) o_D3D11DeviceRelease[i], (PVOID) hkD3D11DeviceReleases[i]);
+
+        auto detourResult = DetourTransactionCommit();
+        if (detourResult != NO_ERROR)
+        {
+            LOG_ERROR("Failed to hook ID3D11Device::Release: {:X}", detourResult);
+            o_D3D11DeviceRelease[i] = nullptr;
+            _d3d11DeviceReleaseTargets[i] = nullptr;
+        }
+
+        return;
     }
 
-    if (f >= D3D11_FILTER_COMPARISON_MIN_MAG_MIP_POINT && f <= D3D11_FILTER_COMPARISON_ANISOTROPIC)
-    {
-        return Config::Instance()->AnisotropyModifyComp.value_or_default() ? D3D11_FILTER_COMPARISON_ANISOTROPIC : f;
-    }
-
-    if (f >= D3D11_FILTER_MINIMUM_MIN_MAG_MIP_POINT && f <= D3D11_FILTER_MINIMUM_ANISOTROPIC)
-    {
-        return Config::Instance()->AnisotropyModifyMinMax.value_or_default() ? D3D11_FILTER_MINIMUM_ANISOTROPIC : f;
-    }
-
-    if (f >= D3D11_FILTER_MAXIMUM_MIN_MAG_MIP_POINT && f <= D3D11_FILTER_MAXIMUM_ANISOTROPIC)
-    {
-        return Config::Instance()->AnisotropyModifyMinMax.value_or_default() ? D3D11_FILTER_MAXIMUM_ANISOTROPIC : f;
-    }
-
-    return D3D11_FILTER_ANISOTROPIC;
+    LOG_WARN("No free slot to hook ID3D11Device::Release of {:X}", (size_t) device);
 }
 
 static void HookToDeviceLocal(ID3D11Device* InDevice)
 {
     if (InDevice == nullptr)
         return;
+
+    HookD3D11DeviceRelease(InDevice);
 
     if (o_CreateSamplerState != nullptr)
         return;
@@ -102,27 +136,21 @@ static void HookToDeviceLocal(ID3D11Device* InDevice)
     // Get the vtable pointer
     PVOID* pVTable = *(PVOID**) InDevice;
 
-    o_D3D11DeviceRelease = (PFN_Release) pVTable[2];
     o_CreateSamplerState = (PFN_CreateSamplerState) pVTable[23];
 
     // Apply the detour
-    if (o_CreateSamplerState != nullptr || o_D3D11DeviceRelease != nullptr)
+    if (o_CreateSamplerState != nullptr)
     {
         DetourTransactionBegin();
         DetourUpdateThread(GetCurrentThread());
 
-        if (o_D3D11DeviceRelease != nullptr)
-            DetourAttach(&(PVOID&) o_D3D11DeviceRelease, hkD3D11DeviceRelease);
-
-        if (o_CreateSamplerState != nullptr)
-            DetourAttach(&(PVOID&) o_CreateSamplerState, hkCreateSamplerState);
+        DetourAttach(&(PVOID&) o_CreateSamplerState, hkCreateSamplerState);
 
         auto detourResult = DetourTransactionCommit();
         if (detourResult != NO_ERROR)
         {
             LOG_ERROR("Failed to hook ID3D11Device: {:X}", detourResult);
             o_CreateSamplerState = nullptr;
-            o_D3D11DeviceRelease = nullptr;
         }
     }
 }
@@ -175,14 +203,18 @@ static HRESULT hkD3D11On12CreateDevice(IUnknown* pDevice, UINT Flags, const D3D_
                                          ppImmediateContext, pChosenFeatureLevel);
     }
 
-    if (result == S_OK && *ppDevice != nullptr && !rtss && State::Instance().currentD3D12Device == nullptr)
+    if (result == S_OK && ppDevice != nullptr && *ppDevice != nullptr && !rtss &&
+        !State::Instance().D3D12DeviceCreated())
     {
         LOG_INFO("Device captured, D3D11Device: {0:X}", (UINT64) *ppDevice);
         HookToDeviceLocal(*ppDevice);
     }
 
-    if (result == S_OK && *ppDevice != nullptr)
-        State::Instance().d3d11Devices.push_back(*ppDevice);
+    if (result == S_OK && ppDevice != nullptr && *ppDevice != nullptr)
+    {
+        State::Instance().AddD3D11Device(*ppDevice);
+        HookD3D11DeviceRelease(*ppDevice);
+    }
 
     LOG_FUNC_RESULT(result);
 
@@ -213,7 +245,7 @@ static HRESULT hkD3D11CreateDevice(IDXGIAdapter* pAdapter, D3D_DRIVER_TYPE Drive
     if (pAdapter != nullptr)
     {
         {
-            ScopedSkipSpoofingGlobal skipSpoofingGlobal {};
+            ScopedSkipSpoofingThread skipSpoofingThread {};
 
             if (pAdapter->GetDesc(&desc) == S_OK)
             {
@@ -240,6 +272,9 @@ static HRESULT hkD3D11CreateDevice(IDXGIAdapter* pAdapter, D3D_DRIVER_TYPE Drive
             }
         }
     }
+
+    auto gameFeatureLevels = pFeatureLevels;
+    auto gameFeatureLevelCount = FeatureLevels;
 
     if (!(State::Instance().gameQuirks & GameQuirk::SkipD3D11FeatureLevelElevation))
     {
@@ -273,11 +308,19 @@ static HRESULT hkD3D11CreateDevice(IDXGIAdapter* pAdapter, D3D_DRIVER_TYPE Drive
         ScopedCreatingD3DDevice creatingD3DDevice {};
         result = o_D3D11CreateDevice(pAdapter, DriverType, Software, Flags, pFeatureLevels, FeatureLevels, SDKVersion,
                                      ppDevice, pFeatureLevel, ppImmediateContext);
+
+        if ((result == DXGI_ERROR_UNSUPPORTED || result == E_INVALIDARG) && pFeatureLevels != gameFeatureLevels)
+        {
+            LOG_WARN("D3D_FEATURE_LEVEL_11_1 failed, using game's feature levels");
+            result =
+                o_D3D11CreateDevice(pAdapter, DriverType, Software, Flags, gameFeatureLevels, gameFeatureLevelCount,
+                                    SDKVersion, ppDevice, pFeatureLevel, ppImmediateContext);
+        }
     }
 
     _skipDx11Create = false;
 
-    if (result == S_OK && *ppDevice != nullptr && State::Instance().currentD3D12Device == nullptr)
+    if (result == S_OK && ppDevice != nullptr && *ppDevice != nullptr && !State::Instance().D3D12DeviceCreated())
     {
         LOG_INFO("Device captured");
         HookToDeviceLocal(*ppDevice);
@@ -286,7 +329,10 @@ static HRESULT hkD3D11CreateDevice(IDXGIAdapter* pAdapter, D3D_DRIVER_TYPE Drive
     LOG_FUNC_RESULT(result);
 
     if (result == S_OK && ppDevice != nullptr && *ppDevice != nullptr)
-        State::Instance().d3d11Devices.push_back(*ppDevice);
+    {
+        State::Instance().AddD3D11Device(*ppDevice);
+        HookD3D11DeviceRelease(*ppDevice);
+    }
 
     return result;
 }
@@ -319,7 +365,7 @@ static HRESULT hkD3D11CreateDeviceAndSwapChain(IDXGIAdapter* pAdapter, D3D_DRIVE
     if (pAdapter != nullptr)
     {
         {
-            ScopedSkipSpoofingGlobal skipSpoofingGlobal {};
+            ScopedSkipSpoofingThread skipSpoofingThread {};
 
             if (pAdapter->GetDesc(&desc) == S_OK)
             {
@@ -348,6 +394,8 @@ static HRESULT hkD3D11CreateDeviceAndSwapChain(IDXGIAdapter* pAdapter, D3D_DRIVE
     }
 
     static const D3D_FEATURE_LEVEL levels[] = { D3D_FEATURE_LEVEL_11_1 };
+    auto gameFeatureLevels = pFeatureLevels;
+    auto gameFeatureLevelCount = FeatureLevels;
 
     if (!(State::Instance().gameQuirks & GameQuirk::SkipD3D11FeatureLevelElevation))
     {
@@ -369,7 +417,9 @@ static HRESULT hkD3D11CreateDeviceAndSwapChain(IDXGIAdapter* pAdapter, D3D_DRIVE
         }
     }
 
-    if (pSwapChainDesc != nullptr && pSwapChainDesc->BufferDesc.Height == 2 && pSwapChainDesc->BufferDesc.Width == 2)
+    if (pSwapChainDesc != nullptr &&
+        Util::IsOverlaySwapchain(pSwapChainDesc->OutputWindow, pSwapChainDesc->BufferDesc.Width,
+                                 pSwapChainDesc->BufferDesc.Height))
     {
         LOG_WARN("Overlay call!");
 
@@ -399,7 +449,10 @@ static HRESULT hkD3D11CreateDeviceAndSwapChain(IDXGIAdapter* pAdapter, D3D_DRIVE
             Config::Instance()->OverrideVsync.set_volatile_value(false);
         }
 
-        if (Config::Instance()->OverrideVsync.value_or_default())
+        // Flip model doesn't support MSAA or sRGB buffers
+        if (Config::Instance()->OverrideVsync.value_or_default() && localDesc.SampleDesc.Count <= 1 &&
+            localDesc.BufferDesc.Format != DXGI_FORMAT_R8G8B8A8_UNORM_SRGB &&
+            localDesc.BufferDesc.Format != DXGI_FORMAT_B8G8R8A8_UNORM_SRGB)
         {
             localDesc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
             localDesc.Flags |= DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING;
@@ -418,60 +471,84 @@ static HRESULT hkD3D11CreateDeviceAndSwapChain(IDXGIAdapter* pAdapter, D3D_DRIVE
     auto result = o_D3D11CreateDeviceAndSwapChain(pAdapter, DriverType, Software, Flags, pFeatureLevels, FeatureLevels,
                                                   SDKVersion, pSwapChainDesc != nullptr ? &localDesc : nullptr,
                                                   ppSwapChain, ppDevice, pFeatureLevel, ppImmediateContext);
+
+    if ((result == DXGI_ERROR_UNSUPPORTED || result == E_INVALIDARG) && pFeatureLevels != gameFeatureLevels)
+    {
+        LOG_WARN("D3D_FEATURE_LEVEL_11_1 failed, using game's feature levels");
+        result = o_D3D11CreateDeviceAndSwapChain(
+            pAdapter, DriverType, Software, Flags, gameFeatureLevels, gameFeatureLevelCount, SDKVersion,
+            pSwapChainDesc != nullptr ? &localDesc : nullptr, ppSwapChain, ppDevice, pFeatureLevel, ppImmediateContext);
+    }
     _skipDx11Create = false;
     const bool wrappedInside = State::Instance().currentWrappedSwapchain != wrappedBefore &&
                                State::Instance().currentWrappedSwapchain != nullptr;
 
-    if (result == S_OK && *ppDevice != nullptr && State::Instance().currentD3D12Device == nullptr)
+    // Success codes like DXGI_STATUS_OCCLUDED still return a valid device and swapchain
+    if (SUCCEEDED(result) && ppDevice != nullptr && *ppDevice != nullptr && !State::Instance().D3D12DeviceCreated())
     {
         LOG_INFO("Device captured");
         HookToDeviceLocal(*ppDevice);
     }
 
-    if (result == S_OK && pSwapChainDesc != nullptr && ppSwapChain != nullptr && *ppSwapChain != nullptr &&
-        ppDevice != nullptr && *ppDevice != nullptr)
+    // Factory hooks wrap it already, they don't make other windows' swapchains current
+    WrappedIDXGISwapChain4* wrapped = nullptr;
+    if (SUCCEEDED(result) && ppSwapChain != nullptr && *ppSwapChain != nullptr &&
+        (*ppSwapChain)->QueryInterface(IID_PPV_ARGS(&wrapped)) == S_OK)
     {
+        LOG_DEBUG("Swapchain is wrapped by the factory hooks");
+        wrapped->Release();
+    }
+    else if (SUCCEEDED(result) && wrappedInside && ppSwapChain != nullptr && *ppSwapChain != nullptr)
+    {
+        // A d3d11.dll proxy (ENBSeries) handed back its own wrapper of the swapchain the factory hook wrapped
+        LOG_INFO("Swapchain {:X} sits on OptiScaler's wrapper {:X} (a d3d11.dll proxy), not wrapped again",
+                 (UINT64) *ppSwapChain, (UINT64) State::Instance().currentWrappedSwapchain);
+    }
+    else if (SUCCEEDED(result) && pSwapChainDesc != nullptr && ppSwapChain != nullptr && *ppSwapChain != nullptr &&
+             ppDevice != nullptr && *ppDevice != nullptr)
+    {
+        const bool otherWindow = FGHooks::IsOtherWindowThanFG(pSwapChainDesc->OutputWindow);
+
         // check for SL proxy
         IDXGISwapChain* realSC = nullptr;
         if (!Util::CheckForRealObject(__FUNCTION__, *ppSwapChain, (IUnknown**) &realSC))
             realSC = *ppSwapChain;
 
-        State::Instance().currentRealSwapchain = realSC;
-
         IUnknown* realDevice = nullptr;
         if (!Util::CheckForRealObject(__FUNCTION__, *ppDevice, (IUnknown**) &realDevice))
             realDevice = *ppDevice;
 
-        State::Instance().screenWidth = static_cast<float>(pSwapChainDesc->BufferDesc.Width);
-        State::Instance().screenHeight = static_cast<float>(pSwapChainDesc->BufferDesc.Height);
+        if (!otherWindow)
+        {
+            State::Instance().currentRealSwapchain = realSC;
+            State::Instance().screenWidth = static_cast<float>(pSwapChainDesc->BufferDesc.Width);
+            State::Instance().screenHeight = static_cast<float>(pSwapChainDesc->BufferDesc.Height);
+        }
 
         LOG_DEBUG("Created new swapchain: {0:X}, hWnd: {1:X}", (UINT64) *ppSwapChain,
                   (UINT64) pSwapChainDesc->OutputWindow);
 
-        if (State::Instance().currentWrappedSwapchain == *ppSwapChain)
-        {
-            LOG_DEBUG("Same as current wrapped swapchain, skipping wrapping");
-        }
-        else if (wrappedInside)
-        {
-            LOG_INFO("Swapchain {:X} sits on OptiScaler's wrapper {:X} (a d3d11.dll proxy), not wrapped again",
-                     (UINT64) *ppSwapChain, (UINT64) State::Instance().currentWrappedSwapchain);
-        }
-        else
-        {
-            *ppSwapChain = new WrappedIDXGISwapChain4(realSC, realDevice, pSwapChainDesc->OutputWindow,
-                                                      pSwapChainDesc->Flags, false);
+        *ppSwapChain = new WrappedIDXGISwapChain4(realSC, realDevice, pSwapChainDesc->OutputWindow,
+                                                  pSwapChainDesc->Flags, false, *ppSwapChain);
 
+        if (!otherWindow)
+        {
             State::Instance().currentSwapchain = *ppSwapChain;
             State::Instance().currentWrappedSwapchain = *ppSwapChain;
-
-            LOG_DEBUG("Created new WrappedIDXGISwapChain4: {0:X}, pDevice: {1:X}", (UINT64) *ppSwapChain,
-                      (UINT64) *ppDevice);
+            State::Instance().SCAllowTearing = (localDesc.Flags & DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING) > 0;
+            State::Instance().SCLastFlags = localDesc.Flags;
+            State::Instance().realExclusiveFullscreen = !localDesc.Windowed;
         }
+
+        LOG_DEBUG("Created new WrappedIDXGISwapChain4: {0:X}, pDevice: {1:X}", (UINT64) *ppSwapChain,
+                  (UINT64) *ppDevice);
     }
 
-    if (result == S_OK && ppDevice != nullptr && *ppDevice != nullptr)
-        State::Instance().d3d11Devices.push_back(*ppDevice);
+    if (SUCCEEDED(result) && ppDevice != nullptr && *ppDevice != nullptr)
+    {
+        State::Instance().AddD3D11Device(*ppDevice);
+        HookD3D11DeviceRelease(*ppDevice);
+    }
 
     LOG_FUNC_RESULT(result);
     return result;
@@ -486,59 +563,8 @@ static HRESULT hkCreateSamplerState(ID3D11Device* This, const D3D11_SAMPLER_DESC
 
     LOG_FUNC();
 
-    D3D11_SAMPLER_DESC newDesc {};
-
-    newDesc.AddressU = pSamplerDesc->AddressU;
-    newDesc.AddressV = pSamplerDesc->AddressV;
-    newDesc.AddressW = pSamplerDesc->AddressW;
-    newDesc.ComparisonFunc = pSamplerDesc->ComparisonFunc;
-    newDesc.BorderColor[0] = pSamplerDesc->BorderColor[0];
-    newDesc.BorderColor[1] = pSamplerDesc->BorderColor[1];
-    newDesc.BorderColor[2] = pSamplerDesc->BorderColor[2];
-    newDesc.BorderColor[3] = pSamplerDesc->BorderColor[3];
-    newDesc.MinLOD = pSamplerDesc->MinLOD;
-    newDesc.MaxLOD = pSamplerDesc->MaxLOD;
-
-    if (Config::Instance()->AnisotropyOverride.has_value())
-    {
-        LOG_DEBUG("Overriding {2:X} to anisotropic filtering {0} -> {1}", pSamplerDesc->MaxAnisotropy,
-                  Config::Instance()->AnisotropyOverride.value(), (UINT) newDesc.Filter);
-
-        newDesc.Filter = UpgradeToAF(pSamplerDesc->Filter);
-        newDesc.MaxAnisotropy = Config::Instance()->AnisotropyOverride.value();
-    }
-    else
-    {
-        newDesc.Filter = pSamplerDesc->Filter;
-        newDesc.MaxAnisotropy = pSamplerDesc->MaxAnisotropy;
-    }
-
-    newDesc.MipLODBias = pSamplerDesc->MipLODBias;
-
-    if ((newDesc.MipLODBias < 0.0f && newDesc.MinLOD != newDesc.MaxLOD) ||
-        Config::Instance()->MipmapBiasOverrideAll.value_or_default())
-    {
-        if (Config::Instance()->MipmapBiasOverride.has_value())
-        {
-            LOG_DEBUG("Overriding mipmap bias {0} -> {1}", pSamplerDesc->MipLODBias,
-                      Config::Instance()->MipmapBiasOverride.value());
-
-            if (Config::Instance()->MipmapBiasFixedOverride.value_or_default())
-                newDesc.MipLODBias = Config::Instance()->MipmapBiasOverride.value();
-            else if (Config::Instance()->MipmapBiasScaleOverride.value_or_default())
-                newDesc.MipLODBias = newDesc.MipLODBias * Config::Instance()->MipmapBiasOverride.value();
-            else
-                newDesc.MipLODBias = newDesc.MipLODBias + Config::Instance()->MipmapBiasOverride.value();
-
-            newDesc.MipLODBias = std::clamp(newDesc.MipLODBias, -16.0f, 15.99f);
-        }
-
-        if (State::Instance().lastMipBiasMax < newDesc.MipLODBias)
-            State::Instance().lastMipBiasMax = newDesc.MipLODBias;
-
-        if (State::Instance().lastMipBias > newDesc.MipLODBias)
-            State::Instance().lastMipBias = newDesc.MipLODBias;
-    }
+    D3D11_SAMPLER_DESC newDesc = *pSamplerDesc;
+    SamplerOverrides::Apply(newDesc);
 
     return o_CreateSamplerState(This, &newDesc, ppSamplerState);
 }
@@ -588,6 +614,8 @@ void D3D11Hooks::Hook(HMODULE dx11Module)
 
 void D3D11Hooks::Unhook()
 {
+    std::scoped_lock lock(_d3d11DeviceReleaseMutex);
+
     ResTrack_Dx11::ReleaseHooks();
 
     DetourTransactionBegin();
@@ -596,8 +624,11 @@ void D3D11Hooks::Unhook()
     if (o_D3D11CreateDevice != nullptr)
         DetourDetach(&(PVOID&) o_D3D11CreateDevice, hkD3D11CreateDevice);
 
-    if (o_D3D11DeviceRelease != nullptr)
-        DetourDetach(&(PVOID&) o_D3D11DeviceRelease, hkD3D11DeviceRelease);
+    for (size_t i = 0; i < std::size(o_D3D11DeviceRelease); i++)
+    {
+        if (o_D3D11DeviceRelease[i] != nullptr)
+            DetourDetach(&(PVOID&) o_D3D11DeviceRelease[i], (PVOID) hkD3D11DeviceReleases[i]);
+    }
 
     if (o_D3D11On12CreateDevice != nullptr)
         DetourDetach(&(PVOID&) o_D3D11On12CreateDevice, hkD3D11On12CreateDevice);
@@ -617,9 +648,14 @@ void D3D11Hooks::Unhook()
     {
         o_D3D11CreateDevice = nullptr;
         o_CreateSamplerState = nullptr;
-        o_D3D11DeviceRelease = nullptr;
         o_D3D11On12CreateDevice = nullptr;
         o_D3D11CreateDeviceAndSwapChain = nullptr;
+
+        for (size_t i = 0; i < std::size(o_D3D11DeviceRelease); i++)
+        {
+            o_D3D11DeviceRelease[i] = nullptr;
+            _d3d11DeviceReleaseTargets[i] = nullptr;
+        }
     }
 }
 

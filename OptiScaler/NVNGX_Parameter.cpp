@@ -1,7 +1,6 @@
 #include "pch.h"
 
 #include "NVNGX_Parameter.h"
-#include "plugins/PluginApi.h"
 
 #include "SysUtils.h"
 #include "Config.h"
@@ -14,6 +13,7 @@
 #include <upscalers/opennr_rr/OpenNrRrFeature_Vk.h>
 #include <upscalers/opennr_rr/OpenNrRrFeature_Dx12.h>
 #include <dlssnr/amd/AmdPreSr.h>
+#include <upscalers/nvngx/Nvngx_RR.h>
 
 /// @brief Calculates the resolution scaling ratio override based on the provided quality level and current
 /// configuration.
@@ -343,16 +343,17 @@ NVSDK_NGX_Result NVNGX_Parameters::Get(const char* key, ID3D12Resource** value) 
 
 void NVNGX_Parameters::Reset()
 {
-    if (!m_values.empty())
-    {
-        // Preserve usage type if set
-        uint32_t allocType = NGX_AllocTypes::Unknown;
-        NVSDK_NGX_Result result = Get(NGX_AllocTypes::AllocKey.data(), &allocType);
-        m_values.clear();
+    // Preserve usage type if set
+    uint32_t allocType = NGX_AllocTypes::Unknown;
+    NVSDK_NGX_Result result = Get(NGX_AllocTypes::AllocKey.data(), &allocType);
 
-        if (result != NVSDK_NGX_Result_Fail)
-            Set(NGX_AllocTypes::AllocKey.data(), allocType);
+    {
+        const std::lock_guard<std::mutex> lock(m_mutex);
+        m_values.clear();
     }
+
+    if (result != NVSDK_NGX_Result_Fail)
+        Set(NGX_AllocTypes::AllocKey.data(), allocType);
 
     LOG_DEBUG("Start");
 
@@ -364,6 +365,7 @@ void NVNGX_Parameters::Reset()
 
 std::vector<std::string> NVNGX_Parameters::enumerate() const
 {
+    const std::lock_guard<std::mutex> lock(m_mutex);
     std::vector<std::string> keys;
     for (auto& value : m_values)
     {
@@ -896,16 +898,6 @@ void InitNGXParameters(NVSDK_NGX_Parameter* InParams, API api)
         InParams->Set("SuperSamplingDenoising.FeatureInitResult", ssDenoiseAvailable);
     }
 
-    // A plugin provides ray reconstruction for DX12 (plugin API version 4)
-    if (api == API::DX12 && PluginApi::NgxRayReconstruction() != nullptr)
-    {
-        InParams->Set("SuperSamplingDenoising.NeedsUpdatedDriver", 0);
-        InParams->Set("SuperSamplingDenoising.MinDriverVersionMajor", 0);
-        InParams->Set("SuperSamplingDenoising.MinDriverVersionMinor", 0);
-        InParams->Set("SuperSamplingDenoising.Available", 1);
-        InParams->Set("SuperSamplingDenoising.FeatureInitResult", 1);
-    }
-
     const bool neuralHubFg = DlssNr::AmdBridge::NeuralHubFgServed();
 
     if ((api == API::DX12 || api == API::Vulkan) && (State::Instance().activeFgInput == FGInput::DLSSG ||
@@ -925,7 +917,7 @@ void InitNGXParameters(NVSDK_NGX_Parameter* InParams, API api)
         int countMax = 1;
 
         if (State::Instance().activeFgNvngx != FGNvngxReplacement::None)
-            countMax = std::max(1, Nvngx_FG::getMaxFakeFramesCount());
+            countMax = Nvngx_FG::streamlineMaxFakeFramesCount(api);
         else if (State::Instance().activeFgOutput == FGOutput::XeFG)
         {
             countMax = MaxInterpolationCountForGame(Config::XeFGMaxInterpolations);
@@ -963,6 +955,9 @@ void InitNGXParameters(NVSDK_NGX_Parameter* InParams, API api)
             InParams->Set("FrameGeneration.MinDriverVersionMajor", 0);
         }
     }
+
+    // Ray reconstruction is available when it doesn't run on NVIDIA's DLSSD
+    Nvngx_RR::PopulateParameters(InParams, api);
 }
 
 NVNGX_Parameters* GetNGXParameters(API api, bool isPersistent)

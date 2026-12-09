@@ -12,3 +12,4 @@ bool FSR2Vk_HasContext(void* context);
 int32_t FSR2Vk_ContextCreate(void* original, void* context, void* contextDescription);
 int32_t FSR2Vk_ContextDispatch(void* original, void* context, const void* dispatchDescription);
 int32_t FSR2Vk_ContextDestroy(void* original, void* context);
+void FSR2VkDeviceDestroyed(VkDevice device);

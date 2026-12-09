@@ -6,7 +6,7 @@
 
 #include "NVNGX_DLSS.h"
 #include "NVNGX_Parameter.h"
-#include "proxies/NVNGX_Proxy.h"
+#include "proxies/Nvngx_Proxy.h"
 #include "dlssnr/DlssNr.h"
 #include "dlssnr/DlssNr_ExposureScan.h"
 #include <upscalers/dlss/DLSSFeature_Dx12.h>
@@ -20,6 +20,7 @@
 #include "upscalers/opensr/OpenSrFeature_Dx12.h"
 
 #include <framegen/nvngx/Nvngx_FG.h>
+#include <upscalers/nvngx/Nvngx_RR.h>
 #include "FG/FSR3_Dx12_FG.h"
 #include "FG/Upscaler_Inputs_Dx12.h"
 #include "FG/XeFG_Inputs_Dx12.h"
@@ -33,110 +34,32 @@
 #include "detours/detours.h"
 #include <ankerl/unordered_dense.h>
 #include <misc/IdentifyGpu.h>
-#include "plugins/PluginApi.h"
 
 static ankerl::unordered_dense::map<unsigned int, ContextData<IFeature_Dx12>> Dx12Contexts;
 static std::unordered_map<unsigned int, NVSDK_NGX_Feature> HandleToFeature;
 
 static ID3D12Device* D3D12Device = nullptr;
 
-
-// ---- Ray reconstruction from a plugin (plugin API version 4, games that call NGX directly) ---------------------------
-// While a plugin registered an NGX ray reconstruction provider, the DX12 ray reconstruction feature is created,
-// evaluated and released by it. Its handles live above PLUGIN_RR_ID_OFFSET (OptiScaler's own features start at
-// DLSS_MOD_ID_OFFSET, the frame generation provider's at NVNGX_PROVIDER_ID_OFFSET).
-constexpr unsigned int PLUGIN_RR_ID_OFFSET = 3000000;
-static std::mutex PluginRrMutex;
-static ankerl::unordered_dense::map<unsigned int, void*> PluginRrContexts;
-static unsigned int PluginRrCounter = PLUGIN_RR_ID_OFFSET;
-
-static bool PluginRrGetResource(void* block, const char* key, void** value)
+static bool IsSoftwareDevice(ID3D12Device* device)
 {
-    auto* params = static_cast<NVSDK_NGX_Parameter*>(block);
-    ID3D12Resource* resource = nullptr;
-    if (params->Get(key, &resource) != NVSDK_NGX_Result_Success || resource == nullptr)
-    {
-        void* raw = nullptr;
-        if (params->Get(key, &raw) != NVSDK_NGX_Result_Success || raw == nullptr)
-            return false;
-        resource = static_cast<ID3D12Resource*>(raw);
-    }
-    *value = resource;
-    return true;
-}
-
-static bool PluginRrGetPointer(void* block, const char* key, void** value)
-{
-    void* raw = nullptr;
-    if (static_cast<NVSDK_NGX_Parameter*>(block)->Get(key, &raw) != NVSDK_NGX_Result_Success)
+    if (device == nullptr)
         return false;
-    *value = raw;
-    return true;
-}
 
-static bool PluginRrGetUInt(void* block, const char* key, uint32_t* value)
-{
-    auto* params = static_cast<NVSDK_NGX_Parameter*>(block);
-    unsigned int u = 0;
-    if (params->Get(key, &u) == NVSDK_NGX_Result_Success)
+    const auto luid = device->GetAdapterLuid();
+    for (const auto& gpu : IdentifyGpu::getAllGpus())
     {
-        *value = u;
-        return true;
+        if (IsEqualLUID(gpu.luid, luid))
+            return gpu.vendorId == VendorId::Microsoft;
     }
-    int i = 0;
-    if (params->Get(key, &i) == NVSDK_NGX_Result_Success)
-    {
-        *value = (uint32_t) i;
-        return true;
-    }
+
     return false;
 }
-
-static bool PluginRrGetInt(void* block, const char* key, int32_t* value)
-{
-    auto* params = static_cast<NVSDK_NGX_Parameter*>(block);
-    int i = 0;
-    if (params->Get(key, &i) == NVSDK_NGX_Result_Success)
-    {
-        *value = i;
-        return true;
-    }
-    unsigned int u = 0;
-    if (params->Get(key, &u) == NVSDK_NGX_Result_Success)
-    {
-        *value = (int32_t) u;
-        return true;
-    }
-    return false;
-}
-
-static bool PluginRrGetFloat(void* block, const char* key, float* value)
-{
-    auto* params = static_cast<NVSDK_NGX_Parameter*>(block);
-    float f = 0.0f;
-    if (params->Get(key, &f) == NVSDK_NGX_Result_Success)
-    {
-        *value = f;
-        return true;
-    }
-    double d = 0.0;
-    if (params->Get(key, &d) == NVSDK_NGX_Result_Success)
-    {
-        *value = (float) d;
-        return true;
-    }
-    return false;
-}
-
-static OptiNgxParams PluginRrParams(NVSDK_NGX_Parameter* params)
-{
-    return OptiNgxParams { params, PluginRrGetResource, PluginRrGetPointer, PluginRrGetUInt, PluginRrGetInt,
-                           PluginRrGetFloat };
-}
+// A new device can get the destroyed one's address, Init must not skip it as already inited
+static std::atomic<bool> _d3d12DeviceDestroyed { false };
 static int evalCounter = 0;
 static bool shutdown = false;
-static bool _skipInit = false;
-static wchar_t const** paths;
+static thread_local bool _skipInit = false;
+static NVNGXClients _clients;
 
 class ScopedInitDx12
 {
@@ -155,98 +78,7 @@ class ScopedInitDx12
 
 static void UpdateInitPaths(NVSDK_NGX_FeatureCommonInfo* InFeatureInfo)
 {
-    State::Instance().NVNGX_FeatureInfo_Paths.clear();
-
-    if (InFeatureInfo != nullptr)
-    {
-        auto exePath = Util::ExePath().remove_filename();
-
-        std::optional<std::filesystem::path> nvngxDlssPath = std::nullopt;
-        std::optional<std::filesystem::path> nvngxDlssDPath = std::nullopt;
-        std::optional<std::filesystem::path> nvngxDlssGPath = std::nullopt;
-
-        // Check DLSS path
-        if (State::Instance().NVNGX_DLSS_Path.has_value())
-        {
-            nvngxDlssPath = std::filesystem::path(State::Instance().NVNGX_DLSS_Path.value());
-        }
-        else
-        {
-            auto path = Util::FindFilePath(exePath, "nvngx_dlss.dll");
-
-            if (path.has_value())
-                nvngxDlssPath = path.value();
-        }
-
-        // Check DLSS-D path
-        if (State::Instance().NVNGX_DLSSD_Path.has_value())
-        {
-            nvngxDlssDPath = std::filesystem::path(State::Instance().NVNGX_DLSSD_Path.value());
-        }
-        else
-        {
-            auto path = Util::FindFilePath(exePath, "nvngx_dlssd.dll");
-
-            if (path.has_value())
-                nvngxDlssDPath = path.value();
-        }
-
-        // Check DLSS-G path
-        if (State::Instance().NVNGX_DLSSG_Path.has_value())
-        {
-            nvngxDlssGPath = std::filesystem::path(State::Instance().NVNGX_DLSSG_Path.value());
-        }
-        else
-        {
-            auto path = Util::FindFilePath(exePath, "nvngx_dlssg.dll");
-
-            if (path.has_value())
-                nvngxDlssGPath = path.value();
-        }
-
-        // Override locations
-        if (Config::Instance()->DLSSFeaturePath.has_value())
-            State::Instance().NVNGX_FeatureInfo_Paths.push_back(Config::Instance()->DLSSFeaturePath.value());
-
-        // If DLSS path is overriden
-        if (Config::Instance()->NVNGX_DLSS_Library.has_value() && nvngxDlssPath.has_value())
-            State::Instance().NVNGX_FeatureInfo_Paths.push_back(nvngxDlssPath.value().parent_path().wstring());
-
-        // OptiDll Path
-        State::Instance().NVNGX_FeatureInfo_Paths.push_back(Config::Instance()->MainDllPath.value());
-
-        // Original paths from NVNGX
-        for (size_t i = 0; i < InFeatureInfo->PathListInfo.Length; i++)
-        {
-            const wchar_t* path = InFeatureInfo->PathListInfo.Path[i];
-            State::Instance().NVNGX_FeatureInfo_Paths.push_back(std::wstring(path));
-        }
-
-        // Exe path
-        State::Instance().NVNGX_FeatureInfo_Paths.push_back(exePath.wstring());
-
-        // If DLSS path is not overriden
-        if (!Config::Instance()->NVNGX_DLSS_Library.has_value() && nvngxDlssPath.has_value())
-            State::Instance().NVNGX_FeatureInfo_Paths.push_back(nvngxDlssPath.value().parent_path().wstring());
-
-        // Add found locations
-        if (nvngxDlssDPath.has_value())
-            State::Instance().NVNGX_FeatureInfo_Paths.push_back(nvngxDlssDPath.value().parent_path().wstring());
-
-        if (nvngxDlssGPath.has_value())
-            State::Instance().NVNGX_FeatureInfo_Paths.push_back(nvngxDlssGPath.value().parent_path().wstring());
-
-        // Build pointer array
-        paths = new const wchar_t*[State::Instance().NVNGX_FeatureInfo_Paths.size()];
-        for (size_t i = 0; i < State::Instance().NVNGX_FeatureInfo_Paths.size(); ++i)
-        {
-            paths[i] = State::Instance().NVNGX_FeatureInfo_Paths[i].c_str();
-            LOG_DEBUG("Feature Path [{}]: {}", i, wstring_to_string(State::Instance().NVNGX_FeatureInfo_Paths[i]));
-        }
-
-        InFeatureInfo->PathListInfo.Path = paths;
-        InFeatureInfo->PathListInfo.Length = (int) State::Instance().NVNGX_FeatureInfo_Paths.size();
-    }
+    NVNGXProxy::SetFeaturePaths(InFeatureInfo, &InFeatureInfo->PathListInfo);
 }
 
 #pragma region DLSS Init Calls
@@ -257,6 +89,7 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_Init_Ext(unsigned long long InApp
                                                         const NVSDK_NGX_FeatureCommonInfo* InFeatureInfo)
 {
     LOG_FUNC();
+    _clients.Add(_ReturnAddress());
 
     NVSDK_NGX_FeatureCommonInfo localFeatureInfo = {};
 
@@ -269,7 +102,6 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_Init_Ext(unsigned long long InApp
     State::Instance().NVNGX_ApplicationId = InApplicationId;
     State::Instance().NVNGX_ApplicationDataPath = std::wstring(InApplicationDataPath);
     State::Instance().NVNGX_Version = InSDKVersion;
-    State::Instance().NVNGX_FeatureInfo = &localFeatureInfo;
     State::Instance().NVNGX_Version = InSDKVersion;
 
     DlssNr::AmdBridge::EnsureNgxHost(InDevice, State::Instance().currentCommandQueue);
@@ -301,9 +133,17 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_Init_Ext(unsigned long long InApp
     if (InFeatureInfo != nullptr && InSDKVersion > 0x0000013)
         State::Instance().NVNGX_Logger = InFeatureInfo->LoggingInfo;
 
-    if (State::Instance().nvngxDx12Inited && InDevice == D3D12Device)
+    if (State::Instance().nvngxDx12Inited && InDevice == D3D12Device && !_d3d12DeviceDestroyed)
     {
         LOG_WARN("NVNGX already inited");
+        return NVSDK_NGX_Result_Success;
+    }
+
+    // Features run on the game's GPU, a software (WARP) device must not replace it
+    if (State::Instance().nvngxDx12Inited && D3D12Device != nullptr && !_d3d12DeviceDestroyed &&
+        IsSoftwareDevice(InDevice))
+    {
+        LOG_WARN("Ignoring init with software device {:X}, keeping {:X}", (size_t) InDevice, (size_t) D3D12Device);
         return NVSDK_NGX_Result_Success;
     }
 
@@ -312,11 +152,16 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_Init_Ext(unsigned long long InApp
         Nvngx_FG::D3D12_Init_Ext(InApplicationId, InApplicationDataPath, InDevice, InSDKVersion, &localFeatureInfo);
     }
 
-    LOG_INFO("AppId: {0}", InApplicationId);
+    // Before the parameter maps, they report what the custom DLSSD gives
+    if (auto customRR = Nvngx_RR::Selected(API::DX12); customRR != nullptr)
+        customRR->InitDx12(InDevice);
+
+    LOG_INFO("AppId: {0}, Device: {1:X}", InApplicationId, (size_t) InDevice);
     LOG_INFO("SDK: {0:x}", (unsigned int) InSDKVersion);
     LOG_INFO(L"InApplicationDataPath {0}", std::wstring(InApplicationDataPath));
 
     D3D12Device = InDevice;
+    _d3d12DeviceDestroyed = false;
     State::Instance().currentD3D12Device = InDevice;
     D3D12Hooks::HookDevice(InDevice);
 
@@ -327,12 +172,12 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_Init_Ext(unsigned long long InApp
     return NVSDK_NGX_Result_Success;
 }
 
-// The runtime export takes 4 args, the header only declares the 5-arg SDK form
-#pragma comment(linker, "/EXPORT:NVSDK_NGX_D3D12_Init=Nvngx_D3D12_Init")
-extern "C" NVSDK_NGX_Result Nvngx_D3D12_Init(unsigned long long InApplicationId, const wchar_t* InApplicationDataPath,
-                                             ID3D12Device* InDevice, NVSDK_NGX_Version InSDKVersion)
+NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_Init(unsigned long long InApplicationId,
+                                                    const wchar_t* InApplicationDataPath, ID3D12Device* InDevice,
+                                                    NVSDK_NGX_Version InSDKVersion)
 {
     LOG_FUNC();
+    _clients.Add(_ReturnAddress());
 
     NVSDK_NGX_FeatureCommonInfo localFeatureInfo = {};
 
@@ -348,7 +193,19 @@ extern "C" NVSDK_NGX_Result Nvngx_D3D12_Init(unsigned long long InApplicationId,
         if (NVNGXProxy::NVNGXModule() == nullptr)
             NVNGXProxy::InitNVNGX();
 
-        if (NVNGXProxy::NVNGXModule() != nullptr && NVNGXProxy::D3D12_Init() != nullptr)
+        if (NVNGXProxy::NVNGXModule() != nullptr && NVNGXProxy::D3D12_Init_Ext() != nullptr)
+        {
+            LOG_INFO("calling NVNGXProxy::D3D12_Init_Ext");
+
+            auto result = NVNGXProxy::D3D12_Init_Ext()(InApplicationId, InApplicationDataPath, InDevice, InSDKVersion,
+                                                       &localFeatureInfo);
+
+            LOG_INFO("calling NVNGXProxy::D3D12_Init_Ext result: {0:X}", (UINT) result);
+
+            if (result == NVSDK_NGX_Result_Success)
+                NVNGXProxy::SetDx12Inited(true);
+        }
+        else if (NVNGXProxy::NVNGXModule() != nullptr && NVNGXProxy::D3D12_Init() != nullptr)
         {
             LOG_INFO("calling NVNGXProxy::D3D12_Init");
 
@@ -361,7 +218,7 @@ extern "C" NVSDK_NGX_Result Nvngx_D3D12_Init(unsigned long long InApplicationId,
         }
     }
 
-    if (State::Instance().nvngxDx12Inited && InDevice == D3D12Device)
+    if (State::Instance().nvngxDx12Inited && InDevice == D3D12Device && !_d3d12DeviceDestroyed)
     {
         LOG_WARN("NVNGX already inited");
         return NVSDK_NGX_Result_Success;
@@ -388,6 +245,7 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_Init_ProjectID(const char* InProj
                                                               const NVSDK_NGX_FeatureCommonInfo* InFeatureInfo)
 {
     LOG_FUNC();
+    _clients.Add(_ReturnAddress());
 
     NVSDK_NGX_FeatureCommonInfo localFeatureInfo = {};
 
@@ -429,7 +287,7 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_Init_ProjectID(const char* InProj
     State::Instance().NVNGX_Engine = InEngineType;
     State::Instance().NVNGX_EngineVersion = std::string(InEngineVersion);
 
-    if (State::Instance().nvngxDx12Inited && InDevice == D3D12Device)
+    if (State::Instance().nvngxDx12Inited && InDevice == D3D12Device && !_d3d12DeviceDestroyed)
     {
         LOG_WARN("NVNGX already inited");
         return NVSDK_NGX_Result_Success;
@@ -447,6 +305,7 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_Init_with_ProjectID(
     NVSDK_NGX_Version InSDKVersion)
 {
     LOG_FUNC();
+    _clients.Add(_ReturnAddress());
 
     LOG_INFO("InProjectId: {0}", InProjectId);
     LOG_INFO("InEngineType: {0}", (int) InEngineType);
@@ -456,7 +315,7 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_Init_with_ProjectID(
     State::Instance().NVNGX_Engine = InEngineType;
     State::Instance().NVNGX_EngineVersion = std::string(InEngineVersion);
 
-    if (State::Instance().nvngxDx12Inited)
+    if (State::Instance().nvngxDx12Inited && InDevice == D3D12Device && !_d3d12DeviceDestroyed)
     {
         LOG_WARN("NVNGX already inited");
         return NVSDK_NGX_Result_Success;
@@ -467,16 +326,33 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_Init_with_ProjectID(
     return result;
 }
 
+NVSDK_NGX_Result NVNGXDx12InputInit(const char* InProjectId, NVSDK_NGX_EngineType InEngineType,
+                                    const char* InEngineVersion, const wchar_t* InApplicationDataPath,
+                                    ID3D12Device* InDevice, const NVSDK_NGX_FeatureCommonInfo* InFeatureInfo,
+                                    NVSDK_NGX_Version InSDKVersion)
+{
+    ScopedInitDx12 scopedInit {};
+    return NVSDK_NGX_D3D12_Init_with_ProjectID(InProjectId, InEngineType, InEngineVersion, InApplicationDataPath,
+                                               InDevice, InFeatureInfo, InSDKVersion);
+}
+
 #pragma endregion
+
+void NVNGXDx12DeviceDestroyed(IUnknown* device)
+{
+    if (D3D12Device == device)
+        _d3d12DeviceDestroyed = true;
+}
 
 #pragma region DLSS Shutdown Calls
 
 NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_Shutdown(void)
 {
+    if (!_clients.Remove(_ReturnAddress()))
+        return NVSDK_NGX_Result_Success;
+
     shutdown = true;
     State::Instance().nvngxDx12Inited = false;
-
-    D3D12Device = nullptr;
 
     if (const auto feature = State::Instance().currentFeature)
     {
@@ -484,11 +360,12 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_Shutdown(void)
 
         if (usesDx12Dlss)
         {
-            const auto dlssFeature = dynamic_cast<DLSSFeatureDx12*>(feature);
-            dlssFeature->Shutdown(D3D12Device);
+            if (const auto dlssFeature = dynamic_cast<DLSSFeatureDx12*>(feature))
+                dlssFeature->Shutdown(D3D12Device);
         }
     }
 
+    D3D12Device = nullptr;
     State::Instance().currentFeature = nullptr;
 
     // Unhooking and cleaning stuff causing issues during shutdown.
@@ -525,6 +402,8 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_Shutdown(void)
         Nvngx_FG::D3D12_Shutdown();
     }
 
+    Nvngx_RR::ShutdownDx12(nullptr);
+
     State::Instance().nvngxDx12Inited = false;
 
     return NVSDK_NGX_Result_Success;
@@ -532,6 +411,9 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_Shutdown(void)
 
 NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_Shutdown1(ID3D12Device* InDevice)
 {
+    if (!_clients.Remove(_ReturnAddress()))
+        return NVSDK_NGX_Result_Success;
+
     shutdown = true;
     State::Instance().nvngxDx12Inited = false;
 
@@ -539,6 +421,8 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_Shutdown1(ID3D12Device* InDevice)
     {
         Nvngx_FG::D3D12_Shutdown1(InDevice);
     }
+
+    Nvngx_RR::ShutdownDx12(InDevice);
 
     // Added `&& !State::Instance().isShuttingDown` hack for crash on exit
     if (Config::Instance()->DLSSEnabled.value_or_default() && NVNGXProxy::IsDx12Inited() &&
@@ -571,7 +455,7 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_GetParameters(NVSDK_NGX_Parameter
 
     // If DLSS is enabled and the real DLSS module is loaded, get native NGX table
     if (Config::Instance()->DLSSEnabled.value_or_default() && NVNGXProxy::NVNGXModule() != nullptr &&
-        NVNGXProxy::D3D12_GetParameters() != nullptr)
+        NVNGXProxy::IsDx12Inited() && NVNGXProxy::D3D12_GetParameters() != nullptr)
     {
         LOG_INFO("Calling NVNGXProxy::D3D12_GetParameters");
         auto result = NVNGXProxy::D3D12_GetParameters()(OutParameters);
@@ -645,8 +529,11 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_AllocateParameters(NVSDK_NGX_Para
 {
     LOG_FUNC();
 
+    if (OutParameters == nullptr)
+        return NVSDK_NGX_Result_FAIL_InvalidParameter;
+
     if (Config::Instance()->DLSSEnabled.value_or_default() && NVNGXProxy::NVNGXModule() != nullptr &&
-        NVNGXProxy::D3D12_AllocateParameters() != nullptr)
+        NVNGXProxy::IsDx12Inited() && NVNGXProxy::D3D12_AllocateParameters() != nullptr)
     {
         LOG_INFO("Calling NVNGXProxy::D3D12_AllocateParameters");
         auto result = NVNGXProxy::D3D12_AllocateParameters()(OutParameters);
@@ -709,31 +596,36 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_DestroyParameters(NVSDK_NGX_Param
 
 static Upscaler GetUpscalerBackend()
 {
-    Upscaler upscaler = Upscaler::XeSS; // Default
+    if (Config::Instance()->Dx12Upscaler.has_value())
+    {
+        const Upscaler upscaler = Config::Instance()->Dx12Upscaler.value();
+
+        // FSR-RR and OpenRR are only ever created for Ray Reconstruction requests and OpenSR is decided per Super
+        // Resolution request (OpenSrBackend): the regular FFX backend for ordinary upscaling requests
+        if (upscaler == Upscaler::FSR_RR || upscaler == Upscaler::OpenNrRr || upscaler == Upscaler::OpenSr)
+            return Upscaler::FFX;
+
+        return upscaler;
+    }
 
     auto primaryGpu = IdentifyGpu::getPrimaryGpu();
 
+    if (primaryGpu.fsr4Support != FSR4Support::None)
+        return Upscaler::FFX;
+
+    // Opti's own inputs don't start NVIDIA's runtime, DLSS is the default only when it starts
+    if (primaryGpu.dlssCapable && Config::Instance()->DLSSEnabled.value_or_default() && D3D12Device != nullptr &&
+        NVNGXProxy::InitDx12(D3D12Device))
+    {
+        return Upscaler::DLSS;
+    }
+
     // The AmdPreSr NeuralHub host arms NGX DLSS on an AMD GPU as well, once its
     // present publish and evaluate gates are written (AmdPreSr::ArmDlssNgx).
-    if (NVNGXProxy::IsDx12Inited() && (primaryGpu.dlssCapable || State::Instance().NeuralHubArmOk))
-        upscaler = Upscaler::DLSS;
+    if (State::Instance().NeuralHubArmOk && NVNGXProxy::IsDx12Inited())
+        return Upscaler::DLSS;
 
-    if (primaryGpu.fsr4Support != FSR4Support::None)
-        upscaler = Upscaler::FFX;
-
-    if (Config::Instance()->Dx12Upscaler.has_value())
-        upscaler = Config::Instance()->Dx12Upscaler.value();
-
-    // FSR-RR and OpenRR are only ever created for Ray Reconstruction requests; fall back to the
-    // regular FFX backend for ordinary upscaling requests while one is configured.
-    if (upscaler == Upscaler::FSR_RR || upscaler == Upscaler::OpenNrRr)
-        upscaler = Upscaler::FFX;
-
-    // OpenSR is decided per Super Resolution request (OpenSrBackend)
-    if (upscaler == Upscaler::OpenSr)
-        upscaler = Upscaler::FFX;
-
-    return upscaler;
+    return Upscaler::XeSS;
 }
 
 // OpenSR for a DLSS Super Resolution request when [OpenSR] Enabled (or the menu's pick, saved as Dx12Upscaler=opensr)
@@ -773,15 +665,27 @@ static Upscaler OpenSrBackend(NVSDK_NGX_Parameter* params, Upscaler fallback)
 
 static bool EnsureD3D12Device(ID3D12GraphicsCommandList* cmdList)
 {
-    if (D3D12Device)
-        return true;
-
-    LOG_DEBUG("Get D3D12 device from InCmdList!");
-
-    if (FAILED(cmdList->GetDevice(IID_PPV_ARGS(&D3D12Device))) || !D3D12Device)
+    ID3D12Device* cmdListDevice = nullptr;
+    if (FAILED(cmdList->GetDevice(IID_PPV_ARGS(&cmdListDevice))) || !cmdListDevice)
     {
+        if (D3D12Device)
+            return true;
+
         LOG_ERROR("Can't get Dx12Device from InCmdList!");
         return false;
+    }
+
+    // Not owned, like the device from Init
+    cmdListDevice->Release();
+
+    // Features have to be created on the device of the command list they're evaluated with
+    if (D3D12Device != cmdListDevice)
+    {
+        if (D3D12Device != nullptr && !_d3d12DeviceDestroyed)
+            LOG_WARN("Init device {:X} isn't InCmdList's, using {:X}", (size_t) D3D12Device, (size_t) cmdListDevice);
+
+        D3D12Device = cmdListDevice;
+        _d3d12DeviceDestroyed = false;
     }
 
     return true;
@@ -807,8 +711,9 @@ static NVSDK_NGX_Result TryCreateOptiFeature(ID3D12GraphicsCommandList* InCmdLis
         DlssNr::AmdBridge::EnsureNgxHost(D3D12Device, state.currentCommandQueue);
 
     // Determine backend name
+    const bool rayReconstruction = InFeatureID == NVSDK_NGX_Feature_RayReconstruction;
     Upscaler upscalerBackend;
-    if (InFeatureID == NVSDK_NGX_Feature_SuperSampling)
+    if (!rayReconstruction)
     {
         upscalerBackend = OpenSrBackend(InParameters, GetUpscalerBackend());
         LOG_INFO("Creating {} upscaler feature", UpscalerDisplayName(upscalerBackend));
@@ -818,17 +723,26 @@ static NVSDK_NGX_Result TryCreateOptiFeature(ID3D12GraphicsCommandList* InCmdLis
         DLSSDFeature::SyncCreateParams(InParameters);
 
         const auto primaryGpu = IdentifyGpu::getPrimaryGpu();
-        const bool dlssdCapable =
-            (primaryGpu.vendorId == VendorId::Nvidia || state.NeuralHubArmOk) && state.NVNGX_DLSSD_Path.has_value();
+
+        // A regular upscaler picked for ray reconstruction or a custom DLSSD (custom/<name>/dlssd or a plugin)
+        // goes first, as on NVIDIA
+        const bool upstreamRR = primaryGpu.vendorId == VendorId::Nvidia || Nvngx_RR::Regular().has_value() ||
+                                Nvngx_RR::Selected(API::DX12) != nullptr;
+
+        const bool dlssdCapable = state.NeuralHubArmOk && state.NVNGX_DLSSD_Path.has_value();
         const Upscaler preferredUpscaler = GetUpscalerBackend();
         const bool preferDlssd =
-            primaryGpu.vendorId == VendorId::Nvidia ||
-            (dlssdCapable && (preferredUpscaler == Upscaler::DLSS || preferredUpscaler == Upscaler::DLSSD ||
-                              !FfxApiProxy::IsDenoiserApiImplementedDx12()));
+            dlssdCapable && (preferredUpscaler == Upscaler::DLSS || preferredUpscaler == Upscaler::DLSSD ||
+                             !FfxApiProxy::IsDenoiserApiImplementedDx12());
 
+        if (upstreamRR)
+        {
+            upscalerBackend = Nvngx_RR::Backend(API::DX12);
+            LOG_INFO("Creating {} feature for Ray Reconstruction", UpscalerDisplayName(upscalerBackend));
+        }
         // OpenRR when enabled and the runtime takes this GPU and nvngx_dlssd.dll
-        if (primaryGpu.vendorId != VendorId::Nvidia && cfg.OpenNrRrEnabled.value_or_default() && D3D12Device &&
-            OpenNrRr::SplitReady() && OpenNrRr::Usable(D3D12Device->GetAdapterLuid()))
+        else if (cfg.OpenNrRrEnabled.value_or_default() && D3D12Device && OpenNrRr::SplitReady() &&
+                 OpenNrRr::Usable(D3D12Device->GetAdapterLuid()))
         {
             upscalerBackend = Upscaler::OpenNrRr;
             LOG_INFO("Creating OpenRR (Ray Reconstruction) feature");
@@ -853,6 +767,8 @@ static NVSDK_NGX_Result TryCreateOptiFeature(ID3D12GraphicsCommandList* InCmdLis
             upscalerBackend = Upscaler::FSR_RR;
             LOG_INFO("Creating FSR_RR (Ray Regeneration) feature");
         }
+
+        state.rrHandles.insert(handleId);
     }
 
     // Root signature restoration setup
@@ -870,13 +786,15 @@ static NVSDK_NGX_Result TryCreateOptiFeature(ID3D12GraphicsCommandList* InCmdLis
     Dx12Contexts[handleId] = {};
 
     // Retrieve feature implementation
-    if (!FeatureProvider_Dx12::GetFeature(upscalerBackend, handleId, InParameters, &Dx12Contexts[handleId].feature))
+    if (!FeatureProvider_Dx12::GetFeature(upscalerBackend, handleId, InParameters, &Dx12Contexts[handleId].feature,
+                                          rayReconstruction))
     {
         LOG_ERROR("Failed to retrieve feature implementation for '{}'", UpscalerDisplayName(upscalerBackend));
 
         D3D12Hooks::SetRootSignatureTracking(true);
 
         Dx12Contexts.erase(handleId);
+        state.rrHandles.erase(handleId);
         return NVSDK_NGX_Result_Fail;
     }
 
@@ -889,6 +807,7 @@ static NVSDK_NGX_Result TryCreateOptiFeature(ID3D12GraphicsCommandList* InCmdLis
 
         // Partial cleanup � handle is allocated but context is incomplete
         Dx12Contexts.erase(handleId);
+        state.rrHandles.erase(handleId);
         return NVSDK_NGX_Result_Fail;
     }
 
@@ -910,13 +829,19 @@ static NVSDK_NGX_Result TryCreateOptiFeature(ID3D12GraphicsCommandList* InCmdLis
     }
     else
     {
-        LOG_ERROR("Feature '{}' initialization failed falling back to FSR 2.1.2", UpscalerDisplayName(upscalerBackend));
-        state.newBackend = Upscaler::FSR21;
+        LOG_ERROR("Feature '{}' initialization failed", UpscalerDisplayName(upscalerBackend));
+
+        if (!rayReconstruction)
+            state.newBackend = Upscaler::FSR21;
+
+        Dx12Contexts[handleId].featureID = InFeatureID;
 
         if (upscalerBackend == Upscaler::OpenSr)
         {
             state.newBackend = Upscaler::FFX;
             ImGui::InsertNotification({ ImGuiToastType::Warning, 10000, "OpenSR did not start, FSR instead (see the log)" });
+            Dx12Contexts[handleId].featureKey = state.newBackend;
+            state.changeBackend[handleId] = true;
         }
         // OpenRR falls back to the provider Ray Reconstruction would have had without it
         else if (upscalerBackend == Upscaler::OpenNrRr)
@@ -924,19 +849,34 @@ static NVSDK_NGX_Result TryCreateOptiFeature(ID3D12GraphicsCommandList* InCmdLis
             OpenNrRr::Block("it did not initialise");
             state.newBackend = FfxApiProxy::IsDenoiserApiImplementedDx12() ? Upscaler::FSR_RR : Upscaler::FSR21;
             ImGui::InsertNotification({ ImGuiToastType::Warning, 10000, "OpenRR did not start, see the log" });
+            Dx12Contexts[handleId].featureKey = state.newBackend;
+            state.changeBackend[handleId] = true;
         }
         // FSR-RR that does not start hands Ray Reconstruction to OpenRR when the runtime takes this GPU, even
-        // with OpenRR switched off
-        else if (upscalerBackend == Upscaler::FSR_RR && IdentifyGpu::getPrimaryGpu().vendorId != VendorId::Nvidia &&
-                 OpenNrRr::SplitReady() && OpenNrRr::Usable(D3D12Device->GetAdapterLuid()))
+        // with OpenRR switched off, else FSR 2.1.2
+        else if (upscalerBackend == Upscaler::FSR_RR)
         {
-            LOG_INFO("FSR-RR did not initialise, trying OpenRR");
-            state.newBackend = Upscaler::OpenNrRr;
-        }
+            if (IdentifyGpu::getPrimaryGpu().vendorId != VendorId::Nvidia && OpenNrRr::SplitReady() &&
+                OpenNrRr::Usable(D3D12Device->GetAdapterLuid()))
+            {
+                LOG_INFO("FSR-RR did not initialise, trying OpenRR");
+                state.newBackend = Upscaler::OpenNrRr;
+            }
+            else
+            {
+                state.newBackend = Upscaler::FSR21;
+            }
 
-        Dx12Contexts[handleId].featureKey = state.newBackend;
-        Dx12Contexts[handleId].featureID = InFeatureID;
-        state.changeBackend[handleId] = true;
+            Dx12Contexts[handleId].featureKey = state.newBackend;
+            state.changeBackend[handleId] = true;
+        }
+        else
+        {
+            Dx12Contexts[handleId].featureKey = rayReconstruction ? upscalerBackend : state.newBackend;
+
+            // The FSR fallback isn't retried
+            state.changeBackend[handleId] = !rayReconstruction || Nvngx_RR::InitFailed(feature);
+        }
     }
 
     // Restore root signatures
@@ -1022,32 +962,6 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_CreateFeature(ID3D12GraphicsComma
         return NVSDK_NGX_Result_FAIL_FeatureNotSupported;
     }
 
-    // Ray reconstruction by a plugin (plugin API version 4), ahead of OpenRR and FSR Ray Regeneration
-    if (InFeatureID == NVSDK_NGX_Feature_RayReconstruction)
-    {
-        if (const OptiNgxRayReconstruction* rr = PluginApi::NgxRayReconstruction())
-        {
-            OptiNgxParams params = PluginRrParams(InParameters);
-            void* context = nullptr;
-            if (!rr->create(rr->userData, D3D12Device, InCmdList, &params, &context) || context == nullptr)
-            {
-                LOG_WARN("The plugin's ray reconstruction refused the feature");
-                return NVSDK_NGX_Result_FAIL_FeatureNotSupported;
-            }
-
-            unsigned int handleId;
-            {
-                std::lock_guard<std::mutex> lock(PluginRrMutex);
-                handleId = ++PluginRrCounter;
-                PluginRrContexts[handleId] = context;
-            }
-            *OutHandle = new NVSDK_NGX_Handle { handleId };
-            HandleToFeature[handleId] = InFeatureID;
-            LOG_INFO("Created the plugin's ray reconstruction feature, HandleId: {}", handleId);
-            return NVSDK_NGX_Result_Success;
-        }
-    }
-
     // OptiScaler internal handling (SuperSampling or RayReconstruction)
     auto tryResult = TryCreateOptiFeature(InCmdList, InFeatureID, InParameters, OutHandle);
 
@@ -1077,29 +991,6 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_ReleaseFeature(NVSDK_NGX_Handle* 
     DlssNr::ExposureScan::ReleaseTrackedResources();
 
     auto handleId = InHandle->Id;
-
-    // The plugin's ray reconstruction (plugin API version 4)
-    if (handleId > PLUGIN_RR_ID_OFFSET)
-    {
-        void* context = nullptr;
-        {
-            std::lock_guard<std::mutex> lock(PluginRrMutex);
-            if (auto it = PluginRrContexts.find(handleId); it != PluginRrContexts.end())
-            {
-                context = it->second;
-                PluginRrContexts.erase(it);
-            }
-        }
-        if (context != nullptr)
-        {
-            if (const OptiNgxRayReconstruction* rr = PluginApi::NgxRayReconstruction())
-                rr->release(rr->userData, context);
-            HandleToFeature.erase(handleId);
-            delete InHandle;
-            LOG_INFO("Released the plugin's ray reconstruction feature, HandleId: {}", handleId);
-            return NVSDK_NGX_Result_Success;
-        }
-    }
 
     // Clean up framegen
     if (State::Instance().currentFG != nullptr && State::Instance().activeFgInput == FGInput::Upscaler)
@@ -1160,6 +1051,8 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_ReleaseFeature(NVSDK_NGX_Handle* 
             if (!shutdown)
                 DlssNr::AmdBridge::TraceContextRelease(handleId, true);
         }
+
+        State::Instance().rrHandles.erase(handleId);
     }
     else
     {
@@ -1185,6 +1078,24 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_GetFeatureRequirements(
         return NVSDK_NGX_Result_FAIL_InvalidParameter;
 
     LOG_DEBUG("for ({0})", (int) FeatureDiscoveryInfo->FeatureID);
+
+    if (FeatureDiscoveryInfo->FeatureID == NVSDK_NGX_Feature_RayReconstruction)
+        State::Instance().rrRequested = true;
+
+    if (auto customRR = FeatureDiscoveryInfo->FeatureID == NVSDK_NGX_Feature_RayReconstruction
+                            ? Nvngx_RR::Selected(API::DX12)
+                            : nullptr;
+        customRR != nullptr)
+    {
+        if (customRR->ngx.D3D12_GetFeatureRequirements != nullptr)
+            return customRR->ngx.D3D12_GetFeatureRequirements(Adapter, FeatureDiscoveryInfo, OutSupported);
+
+        return Nvngx_RR::ReportSupported(OutSupported);
+    }
+
+    // A regular upscaler picked for ray reconstruction
+    if (FeatureDiscoveryInfo->FeatureID == NVSDK_NGX_Feature_RayReconstruction && Nvngx_RR::Offered(API::DX12))
+        return Nvngx_RR::ReportSupported(OutSupported);
 
     const bool isUpscaling = FeatureDiscoveryInfo->FeatureID == NVSDK_NGX_Feature_SuperSampling;
     const bool isFG = FeatureDiscoveryInfo->FeatureID == NVSDK_NGX_Feature_FrameGeneration;
@@ -1216,7 +1127,7 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_GetFeatureRequirements(
         can be done there. All this does is allow the game to actually checks the params
         instead of failing early.
         */
-        if (FfxApiProxy::IsSRReady() && FfxApiProxy::IsDenoiserReady())
+        if (FfxApiProxy::IsSRReady(false) && FfxApiProxy::IsDenoiserReady())
         {
             LOG_DEBUG("Reporting support for DLSSD -> FSR Ray Regeneration");
 
@@ -1286,7 +1197,9 @@ static NVSDK_NGX_Result TryEvaluateOptiFeature(ID3D12GraphicsCommandList* InCmdL
         state.setInputApiName = state.currentInputApiName;
 
     const auto targetApiName =
-        !state.setInputApiName.has_value() ? ApiUpscalerInput::DLSS_DX12 : state.setInputApiName.value();
+        !state.setInputApiName.has_value()
+            ? (state.rrHandles.contains(handleId) ? ApiUpscalerInput::DLSSD_DX12 : ApiUpscalerInput::DLSS_DX12)
+            : state.setInputApiName.value();
 
     if (state.currentInputApiName != targetApiName)
         state.currentInputApiName = targetApiName;
@@ -1325,7 +1238,7 @@ static NVSDK_NGX_Result TryEvaluateOptiFeature(ID3D12GraphicsCommandList* InCmdL
         const bool isFSR31OrLater = isFFX && feature->Version() >= feature_version { 3, 1, 0 };
 
         // FSR 3.1 supports upscaleSize that doesn't need reinit to change output resolution
-        if (!isFSR31OrLater && feature->UpdateOutputResolution(InParameters))
+        if (!isFSR31OrLater && !feature->PadsToMaxUpscaleSize() && feature->UpdateOutputResolution(InParameters))
             state.changeBackend[handleId] = true;
     }
 
@@ -1345,19 +1258,48 @@ static NVSDK_NGX_Result TryEvaluateOptiFeature(ID3D12GraphicsCommandList* InCmdL
 
         if (ctxData.changeBackendCounter != 0 || !successfulPhase)
         {
+            if (shouldRestoreSigs)
+                D3D12Hooks::RestoreRoot(InCmdList);
+
             D3D12Hooks::SetRootSignatureTracking(true);
             return NVSDK_NGX_Result_Success;
         }
     }
 
-    // Fallback to FSR 2.1.2 if feature failed to initialize and user didn't explicitly request it
-    if (!feature->IsInited() && cfg.Dx12Upscaler.value_or_default() != Upscaler::FSR21)
+    if (feature == nullptr)
     {
-        LOG_WARN("Feature '{}' failed to initialize. Falling back to FSR 2.1.2", feature->Name());
-        ImGui::InsertNotification({ ImGuiToastType::Warning, 10000, "Falling back to FSR 2.1.2" });
+        LOG_DEBUG("trying to use released handle, returning NVSDK_NGX_Result_Success");
 
-        state.newBackend = Upscaler::FSR21;
+        if (shouldRestoreSigs)
+            D3D12Hooks::RestoreRoot(InCmdList);
+
+        D3D12Hooks::SetRootSignatureTracking(true);
+        return NVSDK_NGX_Result_Success;
+    }
+
+    // Fallback to FSR 2.1.2 if feature failed to initialize and user didn't explicitly request it
+    const bool rayReconstruction = state.rrHandles.contains(handleId);
+    const auto configuredBackend =
+        rayReconstruction ? Nvngx_RR::Backend(API::DX12) : cfg.Dx12Upscaler.value_or_default();
+
+    if (!feature->IsInited() && configuredBackend != Upscaler::FSR21)
+    {
+        LOG_WARN("Feature '{}' failed to initialize", feature->Name());
+
+        if (rayReconstruction)
+        {
+            Nvngx_RR::InitFailed(feature);
+        }
+        else
+        {
+            ImGui::InsertNotification({ ImGuiToastType::Warning, 10000, "Falling back to FSR 2.1.2" });
+            state.newBackend = Upscaler::FSR21;
+        }
+
         state.changeBackend[handleId] = true;
+
+        if (shouldRestoreSigs)
+            D3D12Hooks::RestoreRoot(InCmdList);
 
         D3D12Hooks::SetRootSignatureTracking(true);
 
@@ -1432,27 +1374,6 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_EvaluateFeature(ID3D12GraphicsCom
     const uint32_t handleId = InFeatureHandle->Id;
     LOG_DEBUG("EvaluateFeature - Handle: {}, CmdList: {:p}", handleId, (void*) InCmdList);
 
-    // The plugin's ray reconstruction (plugin API version 4)
-    if (handleId > PLUGIN_RR_ID_OFFSET)
-    {
-        void* context = nullptr;
-        {
-            std::lock_guard<std::mutex> lock(PluginRrMutex);
-            if (auto it = PluginRrContexts.find(handleId); it != PluginRrContexts.end())
-                context = it->second;
-        }
-        const OptiNgxRayReconstruction* rr = PluginApi::NgxRayReconstruction();
-        if (context != nullptr && rr != nullptr)
-        {
-            OptiNgxParams params = PluginRrParams(InParameters);
-            // The provider records into the game's list: put the game's root state back afterwards (version 5)
-            PluginApi::BeginCommandListWork(nullptr, InCmdList);
-            const bool ok = rr->evaluate(rr->userData, context, InCmdList, &params);
-            PluginApi::EndCommandListWork(nullptr, InCmdList);
-            return ok ? NVSDK_NGX_Result_Success : NVSDK_NGX_Result_Fail;
-        }
-    }
-
     const State& state = State::Instance();
     const Config& cfg = *Config::Instance();
 
@@ -1475,7 +1396,14 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_EvaluateFeature(ID3D12GraphicsCom
         // the shared count every frame, and Anti-Lag 2 read it at the wrong moment now and then)
         if (const uint32_t own = OpenFG::PacerOwnFrames(); own > 0)
             frameCount = (int) own;
-        State::Instance().dlssgDetectedInterpolationCount = frameCount;
+        State::Instance().SetDlssgDetectedInterpolationCount(frameCount);
+
+        // MFG can evaluate once per generated frame, only the first one is a new game frame
+        uint32_t frameIndex = 1;
+        InParameters->Get("DLSSG.MultiFrameIndex", &frameIndex);
+
+        if (state.activeFgInput == FGInput::NvngxFG && frameIndex <= 1)
+            State::Instance().gameFrameRate.Present(Util::MillisecondsNow());
         ReflexHooks::setDlssgFrameCount(frameCount);
 
         float dlssgCameraNear = 0.0f;
@@ -1494,7 +1422,7 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_EvaluateFeature(ID3D12GraphicsCom
         if (evalWithoutFG == 6)
         {
             // Report FG as disabled
-            State::Instance().dlssgDetectedInterpolationCount = 0;
+            State::Instance().SetDlssgDetectedInterpolationCount(0);
             ReflexHooks::setDlssgFrameCount(0);
         }
     }

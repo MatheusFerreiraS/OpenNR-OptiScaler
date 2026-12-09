@@ -5,6 +5,7 @@
 #include <hudfix/Hudfix_Dx12.h>
 
 #include <menu/menu_overlay_dx.h>
+#include <misc/DeferredRelease.h>
 #include <resource_tracking/ResTrack_dx12.h>
 
 #include <hooks/Streamline_Hooks.h>
@@ -20,7 +21,7 @@ using namespace DirectX;
 static int GameRequestedInterpolationCount()
 {
     // Games that create DLSS-G through raw NGX report the count directly
-    if (const int ngxCount = State::Instance().dlssgDetectedInterpolationCount; ngxCount > 0)
+    if (const int ngxCount = State::Instance().DlssgDetectedInterpolationCount(); ngxCount > 0)
         return ngxCount;
 
     // Games that go through Streamline report it via slDLSSGSetOptions instead
@@ -159,22 +160,8 @@ bool XeFG_Dx12::CreateSwapchainContext(ID3D12Device* device)
     return createResult;
 }
 
-const char* XeFG_Dx12::Name()
-{
-    static std::string nameBuffer;
-
-    if (_maxInterpolationCount == 1 || _framesToInterpolate < 0)
-    {
-        nameBuffer = "XeFG";
-    }
-    else
-    {
-        auto count = _framesToInterpolate + 1;
-        nameBuffer = "XeFG " + std::to_string(count) + "x";
-    }
-
-    return nameBuffer.c_str();
-}
+// The multiplier is shown from GetInterpolatedFrameCount, which also follows Dynamic MFG
+const char* XeFG_Dx12::Name() { return "XeFG"; }
 
 feature_version XeFG_Dx12::Version()
 {
@@ -210,6 +197,11 @@ bool XeFG_Dx12::DestroySwapchainContext()
         else
         {
             State::Instance().currentFGSwapchain = nullptr;
+            _allowLowerFrameId = true;
+
+            // New context starts with its defaults, Dispatch sets them again
+            _framesToInterpolate = -1;
+            _uiComposition = false;
 
             // A new context starts at XeFG's maximum count, so Dispatch sets the configured one again. The D3D9
             // presenter makes its swapchain again after exclusive fullscreen or a window change.
@@ -599,6 +591,15 @@ void XeFG_Dx12::CreateContext(ID3D12Device* device, FG_Constants& fgConstants)
 {
     LOG_DEBUG("");
 
+    if (device == nullptr)
+    {
+        static bool logged = false;
+        if (!std::exchange(logged, true))
+            LOG_ERROR("No D3D12 device");
+
+        return;
+    }
+
     _device = device;
     CreateObjects(device);
 
@@ -643,8 +644,7 @@ void XeFG_Dx12::Activate()
             _generationOff = false;
 
             // FG back on: Dynamic MFG starts its averages over but keeps what it learned
-            _dynamicCount.Restart();
-            _dynamicCap.Reset();
+            _dynamic.Restart();
         }
 
         LOG_INFO("SetEnabled: true, result: {} ({})", magic_enum::enum_name(result), (UINT) result);
@@ -698,7 +698,7 @@ void XeFG_Dx12::Deactivate()
 
 void XeFG_Dx12::DestroyFGContext()
 {
-    Deactivate();
+    Disable();
 
     if (_fgContext != nullptr)
         _fgContext = nullptr;
@@ -804,120 +804,18 @@ bool XeFG_Dx12::Dispatch()
 
         targetCount = std::clamp(targetCount, 1, std::max(_maxInterpolationCount, 1));
 
-        // Dynamic MFG: the Frame Gen setting is the most interpolated frames, the count follows the real frame rate.
-        // At 2X it switches between off and 2X.
-        const bool dynamic =
-            Config::Instance()->FGXeFGDynamicMFG.value_or_default() && !Config::Instance()->FGFollowsGame();
-        const bool dynamicChange = dynamic && _dynamicActive;
+        // Dynamic MFG, the game's wait in the present path is its last present
+        const HWND window = _hwnd != nullptr ? _hwnd : state.currentSwapchainDesc.OutputWindow;
+        const auto dynamic =
+            _dynamic.Update(targetCount, _framesToInterpolate, _generationOff, state.lastFGPresentMs, window);
+        const bool dynamicChange = dynamic.ownChange;
 
-        if (dynamic)
-        {
-            const auto now = Util::MillisecondsNow();
-            const auto target = DynamicTargetFps(now);
-            const int count1 = _framesToInterpolate >= 1 ? std::min(_framesToInterpolate, targetCount) : targetCount;
-            const int current = _generationOff ? 0 : count1;
-            const auto refresh = DisplayRefreshFps(now);
+        // 1X: frame generation off. XeFG keeps its count, so nothing is rebuilt, and turns back on in microseconds;
+        // its first frame after that has no history and shows the real frame alone.
+        if (dynamic.generationOff != _generationOff)
+            SetGenerationOff(dynamic.generationOff);
 
-            // What the game waited in OptiScaler: the low latency / FPS limiter sleep and its last present (V-Sync,
-            // a full queue)
-            const double sleepMs = InputCommon::take_sleep_ms();
-            const double waitMs = sleepMs + state.lastFGPresentMs;
-            const int rounding = std::clamp(Config::Instance()->FGXeFGRoundingDMFG.value_or_default(), 0, 2);
-            const int minCount =
-                Config::Instance()->FGXeFGDynamicAllow1X.value_or_default() || targetCount == 1 ? 0 : 1;
-
-            // Use target as cap: every OptiScaler limiter holds the presented frame rate at the target
-            // (FrameLimit::targetFps), the target is at most the FPS limit. Without 1X the cap needs 3X to choose from.
-            const bool cap =
-                Config::Instance()->FGXeFGTargetAsCapDMFG.value_or_default() && target > 0.0f && targetCount > 1;
-            state.xefgDynamicCapFps = cap ? target : 0.0f;
-
-            int count = current;
-
-            if (cap)
-            {
-                // The lowest count that holds the cap: any shortfall steps up, no rounding band and no 1X
-                if (!_dynamicCapActive)
-                    _dynamicCap.Reset();
-
-                count = _dynamicCap.Update({ now, state.lastFGFrameTime, sleepMs, target, targetCount, count1 });
-
-                if (count != current || now - _dynamicLogMs >= 5000.0)
-                {
-                    static constexpr const char* reasons[] = { "", "up", "down", "try down", "undo" };
-                    const auto reason = _dynamicCap.LastReason();
-                    const auto change = count != current ? std::format(" -> {}X", count + 1) : std::string();
-                    const auto why = reason != XeFG_DynamicCap::Reason::None
-                                         ? std::format(" ({})", reasons[(int) reason])
-                                         : std::string();
-
-                    // Changes at info level, the state every 5 s at debug level
-                    spdlog::log(count != current ? spdlog::level::info : spdlog::level::debug,
-                                __FUNCTION__ " Dynamic MFG {}X{}{}: presented {:.1f} fps, target {:.1f} as cap, "
-                                             "reachable {:.1f} fps, back-off {:.0f} s",
-                                current + 1, change, why, _dynamicCap.PresentedFps(), target,
-                                _dynamicCap.ReachableFps(), _dynamicCap.BackoffMs() / 1000.0);
-
-                    _dynamicLogMs = now;
-                }
-            }
-            else
-            {
-                // Coming back from the cap: start the averages over, keep what was learned
-                if (_dynamicCapActive)
-                    _dynamicCount.Restart();
-
-                count = _dynamicCount.Update({ now, state.lastFGFrameTime, waitMs, target, refresh,
-                                               Config::Instance()->FramerateLimit.value_or_default(), targetCount,
-                                               current, rounding, minCount });
-            }
-
-            _dynamicCapActive = cap;
-
-            if (!cap && (count != current || now - _dynamicLogMs >= 5000.0))
-            {
-                static constexpr const char* reasons[] = { "", "up", "down", "try down", "undo", "no gain, back" };
-                static constexpr const char* roundings[] = { "at most", "around", "at least" };
-                const auto reason = _dynamicCount.LastReason();
-                const auto change = count != current ? std::format(" -> {}X", count + 1) : std::string();
-                const auto why = reason != XeFG_DynamicCount::Reason::None ? std::format(" ({})", reasons[(int) reason])
-                                                                           : std::string();
-
-                // Changes at info level, the state every 5 s at debug level
-                spdlog::log(count != current ? spdlog::level::info : spdlog::level::debug,
-                            __FUNCTION__ " Dynamic MFG {}X{}{}: presented {:.1f} fps, target {:.1f} (set {:.1f}, "
-                                         "rounding {}, {}, refresh {:.0f}), one step less {:.1f}, waits {:.0f}%, "
-                                         "frame cost {:.2f} ms, back-off {:.0f} s",
-                            current + 1, change, why, _dynamicCount.PresentedFps(), _dynamicCount.TargetFps(), target,
-                            roundings[rounding], _dynamicCount.Uncapped() ? "no cap" : "capped", refresh,
-                            _dynamicCount.LowerFps(), _dynamicCount.WaitShare() * 100.0, _dynamicCount.FrameCostMs(),
-                            _dynamicCount.BackoffMs() / 1000.0);
-
-                _dynamicLogMs = now;
-            }
-
-            // 1X: frame generation off. XeFG keeps its count, so nothing is rebuilt, and turns back on in microseconds;
-            // its first frame after that has no history and shows the real frame alone.
-            if ((count == 0) != _generationOff)
-                SetGenerationOff(count == 0);
-
-            targetCount = count >= 1 ? count : count1;
-        }
-        else if (_dynamicActive)
-        {
-            _dynamicCount.Reset();
-            _dynamicCap.Reset();
-            _dynamicCapActive = false;
-
-            if (_generationOff)
-                SetGenerationOff(false);
-        }
-
-        // The cap is set every frame Dynamic runs, also a new FG context mustn't inherit it
-        if (!dynamic)
-            state.xefgDynamicCapFps = 0.0f;
-
-        _dynamicActive = dynamic;
+        targetCount = dynamic.count;
 
         if (_framesToInterpolate != targetCount)
         {
@@ -1235,36 +1133,6 @@ void XeFG_Dx12::SetGenerationOff(bool off)
              (UINT) result);
 }
 
-float XeFG_Dx12::DisplayRefreshFps(double nowMs)
-{
-    // The window can move to another display, look again every 2 seconds
-    const HWND hwnd = _hwnd != nullptr ? _hwnd : State::Instance().currentSwapchainDesc.OutputWindow;
-
-    if (hwnd != nullptr && (_refreshRate <= 0 || nowMs - _refreshCheckedMs >= 2000.0))
-    {
-        _refreshCheckedMs = nowMs;
-        _refreshRate = Util::GetActiveRefreshRate(hwnd);
-    }
-
-    return (float) std::max(_refreshRate, 0);
-}
-
-float XeFG_Dx12::DynamicTargetFps(double nowMs)
-{
-    // OptiScaler's FPS limit counts the presented frames, a target above it can't be reached
-    const auto limit = Config::Instance()->FramerateLimit.value_or_default();
-
-    if (auto target = Config::Instance()->FGXeFGFramerateTargetDMFG.value_or_default(); target > 0.0f)
-        return limit > 0.0f ? std::min(target, limit) : target;
-
-    if (limit > 0.0f)
-        return limit;
-
-    // Just under the refresh rate (116 at 120 Hz), where a VRR display's frame cap sits
-    const auto refresh = DisplayRefreshFps(nowMs);
-    return refresh > 0.0f ? std::floor(refresh - refresh * refresh / 3600.0f) : 0.0f;
-}
-
 void XeFG_Dx12::EvaluateState(ID3D12Device* device, FG_Constants& fgConstants)
 {
     LOG_FUNC();
@@ -1317,7 +1185,7 @@ void XeFG_Dx12::EvaluateState(ID3D12Device* device, FG_Constants& fgConstants)
     else
     {
         LOG_DEBUG("!FGEnabled");
-        Deactivate();
+        Disable();
         ReleaseResourceCopies();
         _depthInvert.reset();
 
@@ -1350,10 +1218,11 @@ void XeFG_Dx12::ReleaseObjects()
 {
     for (size_t i = 0; i < BUFFER_COUNT; i++)
     {
-        SAFE_RELEASE(_uiCommandAllocator[i]);
-        SAFE_RELEASE(_uiCommandList[i]);
-        SAFE_RELEASE(_scCommandAllocator[i]);
-        SAFE_RELEASE(_scCommandList[i]);
+        // GPU can still be executing them
+        DeferredRelease::Release(_uiCommandAllocator[i]);
+        DeferredRelease::Release(_uiCommandList[i]);
+        DeferredRelease::Release(_scCommandAllocator[i]);
+        DeferredRelease::Release(_scCommandList[i]);
 
         // Reset command list state
         _scCommandListResetted[i] = false;
@@ -1362,6 +1231,8 @@ void XeFG_Dx12::ReleaseObjects()
         _uiCommandListResetted[i] = false;
         _uiAllocatorFenceValues[i] = 0;
     }
+
+    ReleaseFences();
 
     _renderUI.reset();
     _hudlessCompare.reset();
@@ -1584,18 +1455,7 @@ bool XeFG_Dx12::Present()
             _uiCommandListResetted[fIndex] = false;
         }
 
-        if (_scCommandListResetted[fIndex])
-        {
-            LOG_DEBUG("Executing _scCommandList[{}]: {:X}", fIndex, (size_t) _scCommandList[fIndex]);
-            auto closeResult = _scCommandList[fIndex]->Close();
-
-            if (closeResult == S_OK)
-                _gameCommandQueue->ExecuteCommandLists(1, (ID3D12CommandList**) &_scCommandList[fIndex]);
-            else
-                LOG_ERROR("_scCommandList[{}]->Close() error: {:X}", fIndex, (UINT) closeResult);
-
-            _scCommandListResetted[fIndex] = false;
-        }
+        SubmitSCCommandList(fIndex);
     }
 
     if ((_fgFramePresentId - _lastFGFramePresentId) > 3 && IsActive() && !_waitingNewFrameData)
@@ -1711,14 +1571,18 @@ bool XeFG_Dx12::SetResource(Dx12Resource* inputResource)
     fResource->width = inputResource->width;
     fResource->height = inputResource->height;
     fResource->cmdList = inputResource->cmdList;
+    fResource->flip = inputResource->flip;
 
-    auto willFlip = State::Instance().activeFgInput == FGInput::Upscaler &&
-                    Config::Instance()->FGResourceFlip.value_or_default() &&
-                    (type == FG_ResourceType::Velocity || type == FG_ResourceType::Depth);
+    // A new resource for the slot, its old copy is stale. A re-tag passes the slot itself
+    if (inputResource != fResource)
+        fResource->copy = nullptr;
+
+    // A re-tag at dispatch passes the slot, it's flipped already
+    auto willFlip = inputResource != fResource && WillFlip(fResource);
 
     // Resource flipping
     if (willFlip && _device != nullptr)
-        FlipResource(fResource);
+        FlipResource(fResource, fIndex);
 
     // Depth Invert
     // https://github.com/intel/xess/issues/50
@@ -1728,26 +1592,44 @@ bool XeFG_Dx12::SetResource(Dx12Resource* inputResource)
     if (version < feature_version { 1, 2, 2 } && _device != nullptr && type == FG_ResourceType::Depth &&
         !Config::Instance()->FGXeFGDepthInverted.value_or_default())
     {
+        // Depth states are only valid on depth stencil resources
+        auto copyState = (fResource->state & (D3D12_RESOURCE_STATE_DEPTH_READ | D3D12_RESOURCE_STATE_DEPTH_WRITE)) != 0
+                             ? D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE
+                             : fResource->state;
+
         if (_depthInvert.get() == nullptr)
         {
             _depthInvert = std::make_unique<DI_Dx12>("DepthInvert", _device);
         }
         else if (_depthInvert->IsInit())
         {
-            if (_depthInvert->CreateBufferResource(_device, fResource->GetResource(), fResource->width,
-                                                   fResource->height, fResource->state) &&
+            auto cmdList = (fResource->cmdList != nullptr) ? fResource->cmdList : GetUICommandList(fIndex);
+
+            if (cmdList != nullptr &&
+                _depthInvert->CreateBufferResource(_device, fResource->GetResource(), fResource->width,
+                                                   fResource->height, copyState) &&
                 _depthInvert->Buffer() != nullptr)
             {
-                auto cmdList = (fResource->cmdList != nullptr) ? fResource->cmdList : GetUICommandList(fIndex);
-
                 _depthInvert->SetBufferState(cmdList, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
 
-                if (_depthInvert->Dispatch(cmdList, fResource->GetResource(), _depthInvert->Buffer()))
+                // Shader reads the input as SRV
+                auto inResource = fResource->GetResource();
+                auto inState = fResource->state;
+                auto inNeedsBarrier = (inState & D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE) == 0;
+
+                if (inNeedsBarrier)
+                    ResourceBarrier(cmdList, inResource, inState, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+
+                if (_depthInvert->Dispatch(cmdList, inResource, _depthInvert->Buffer()))
                 {
                     fResource->copy = _depthInvert->Buffer();
+                    fResource->state = copyState;
                 }
 
-                _depthInvert->SetBufferState(cmdList, fResource->state);
+                if (inNeedsBarrier)
+                    ResourceBarrier(cmdList, inResource, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, inState);
+
+                _depthInvert->SetBufferState(cmdList, copyState);
             }
         }
     }
@@ -1786,9 +1668,11 @@ bool XeFG_Dx12::SetResource(Dx12Resource* inputResource)
     if ((type == FG_ResourceType::Depth || type == FG_ResourceType::Velocity) ||
         fResource->validity != FG_ResourceValidity::UntilPresent)
     {
-        fResource->validity = (fResource->validity != FG_ResourceValidity::ValidNow || willFlip)
-                                  ? FG_ResourceValidity::UntilPresent
-                                  : FG_ResourceValidity::ValidNow;
+        // Flip only made a copy when the shader ran
+        fResource->validity =
+            (fResource->validity != FG_ResourceValidity::ValidNow || (willFlip && fResource->copy != nullptr))
+                ? FG_ResourceValidity::UntilPresent
+                : FG_ResourceValidity::ValidNow;
 
         if (type == FG_ResourceType::HudlessColor)
         {
@@ -1797,6 +1681,7 @@ bool XeFG_Dx12::SetResource(Dx12Resource* inputResource)
 
             if (lastFormat[fIndex] != DXGI_FORMAT_UNKNOWN && lastFormat[fIndex] != desc.Format)
             {
+                std::fill_n(lastFormat, BUFFER_COUNT, desc.Format);
                 State::Instance().fgChanged = true;
                 return false;
             }
@@ -1805,6 +1690,9 @@ bool XeFG_Dx12::SetResource(Dx12Resource* inputResource)
         }
 
         xefg_swapchain_d3d12_resource_data_t resourceParam = GetResourceData(type, fIndex);
+        auto taggedState = resourceParam.incomingState;
+        bool movedToCopyDest = false;
+        auto tagCmdList = fResource->cmdList;
 
         // SDK version 2.1.1 fixes those issues
         if (version < feature_version { 1, 2, 2 })
@@ -1812,18 +1700,21 @@ bool XeFG_Dx12::SetResource(Dx12Resource* inputResource)
             // HACK: XeFG docs lie and cmd list is technically required as it checks for it
             // But it doesn't seem to use it when the validity is UNTIL_NEXT_PRESENT
             // https://github.com/intel/xess/issues/45
-            if (fResource->cmdList == nullptr && resourceParam.validity == XEFG_SWAPCHAIN_RV_UNTIL_NEXT_PRESENT)
-                fResource->cmdList = (ID3D12GraphicsCommandList*) 1;
+            // Not stored, a later re-tag would use it for a barrier
+            if (tagCmdList == nullptr && resourceParam.validity == XEFG_SWAPCHAIN_RV_UNTIL_NEXT_PRESENT)
+                tagCmdList = (ID3D12GraphicsCommandList*) 1;
 
             // HACK: XeFG seems to crash if the resource is in COPY_SOURCE state
             // even though the docs say it's the preferred state
             // https://github.com/intel/xess/issues/47
-            if (inputResource->state == D3D12_RESOURCE_STATE_COPY_SOURCE)
+            // Tagged resource can be our flip or invert copy
+            if (taggedState == D3D12_RESOURCE_STATE_COPY_SOURCE && inputResource->cmdList != nullptr)
             {
-                ResourceBarrier(inputResource->cmdList, inputResource->resource, inputResource->state,
+                ResourceBarrier(inputResource->cmdList, resourceParam.pResource, taggedState,
                                 D3D12_RESOURCE_STATE_COPY_DEST);
 
                 resourceParam.incomingState = D3D12_RESOURCE_STATE_COPY_DEST;
+                movedToCopyDest = true;
             }
         }
 
@@ -1831,31 +1722,32 @@ bool XeFG_Dx12::SetResource(Dx12Resource* inputResource)
         if (indexDiff < 0)
             indexDiff += BUFFER_COUNT;
 
+        auto result = XEFG_SWAPCHAIN_RESULT_SUCCESS;
+
         // We will us UI color later with Render UI
         if (type != FG_ResourceType::UIColor ||
             (XeFGProxy::SetUiCompositionState() != nullptr || Config::Instance()->FGDrawUIOverFG.value_or_default()))
         {
             auto frameId = static_cast<uint32_t>(_frameCount - indexDiff);
-            auto result =
-                XeFGProxy::D3D12TagFrameResource()(_swapChainContext, fResource->cmdList, frameId, &resourceParam);
+            result = XeFGProxy::D3D12TagFrameResource()(_swapChainContext, tagCmdList, frameId, &resourceParam);
             LOG_DEBUG("D3D12TagFrameResource, frameId: {}, type: {} result: {} ({})", frameId,
                       magic_enum::enum_name(type), magic_enum::enum_name(result), (int32_t) result);
-
-            if (result != XEFG_SWAPCHAIN_RESULT_SUCCESS)
-            {
-                State::Instance().fgChanged = true;
-                UpdateTarget();
-                Deactivate();
-
-                return false;
-            }
         }
 
         // Potentially we don't need to restore but do it just to be safe
-        if (inputResource->state == D3D12_RESOURCE_STATE_COPY_SOURCE)
+        if (movedToCopyDest)
         {
-            ResourceBarrier(inputResource->cmdList, inputResource->resource, D3D12_RESOURCE_STATE_COPY_DEST,
-                            inputResource->state);
+            ResourceBarrier(inputResource->cmdList, resourceParam.pResource, D3D12_RESOURCE_STATE_COPY_DEST,
+                            taggedState);
+        }
+
+        if (result != XEFG_SWAPCHAIN_RESULT_SUCCESS)
+        {
+            State::Instance().fgChanged = true;
+            UpdateTarget();
+            Deactivate();
+
+            return false;
         }
 
         SetResourceReady(type, fIndex);
@@ -1895,12 +1787,15 @@ bool XeFG_Dx12::ReleaseSwapchain(HWND hwnd)
 
     if (!State::Instance().isShuttingDown)
     {
+        auto fgSwapchain = State::Instance().currentFGSwapchain;
         State::Instance().currentFGSwapchain = nullptr;
 
         if (_swapChainContext != nullptr)
             DestroySwapchainContext();
 
-        _swapChainContext = nullptr;
+        // Destroy failed, the context still owns the swapchain and the window
+        if (_swapChainContext != nullptr)
+            State::Instance().currentFGSwapchain = fgSwapchain;
     }
 
     ReleaseObjects();

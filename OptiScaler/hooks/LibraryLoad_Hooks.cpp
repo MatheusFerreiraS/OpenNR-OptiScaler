@@ -15,7 +15,7 @@
 #include <proxies/XeFG_Proxy.h>
 #include <proxies/XeLL_Proxy.h>
 #include <inputs/FG/XeFG_Inputs_Dx12.h>
-#include <proxies/NVNGX_Proxy.h>
+#include <proxies/Nvngx_Proxy.h>
 #include <proxies/FfxApi_Proxy.h>
 
 #include <inputs/FSR2_Dx12.h>
@@ -56,6 +56,36 @@ static std::string LoadCallerName()
 
     return "unknown";
 }
+namespace
+{
+bool IsInSystemDirectory(const std::filesystem::path& path)
+{
+    static const std::wstring sysDir = []
+    {
+        wchar_t buffer[MAX_PATH] {};
+        GetSystemDirectoryW(buffer, MAX_PATH);
+        auto dir = std::filesystem::path(buffer).lexically_normal().wstring();
+        to_lower_in_place(dir);
+        return dir;
+    }();
+
+    if (!path.has_parent_path())
+        return false;
+
+    auto dir = path.parent_path().lexically_normal().wstring();
+    to_lower_in_place(dir);
+    return dir == sysDir;
+}
+
+bool IsSystemModule(HMODULE module)
+{
+    wchar_t modulePath[MAX_PATH] {};
+    if (module == nullptr || GetModuleFileNameW(module, modulePath, MAX_PATH) == 0)
+        return false;
+
+    return IsInSystemDirectory(modulePath);
+}
+} // namespace
 
 HMODULE LibraryLoadHooks::LoadLibraryCheckA(std::string libName, LPCSTR lpLibFullPath)
 {
@@ -81,6 +111,16 @@ HMODULE LibraryLoadHooks::LoadLibraryCheckW(std::wstring libName, LPCWSTR lpLibF
     if ((State::Instance().workingMode != WorkingMode::Dxgi || !State::Instance().skipDxgiLoadChecks) &&
         CheckDllNameW(&libName, &dllNamesW))
     {
+        // A load by system directory path wants the system dll. When the chained original is not the system one
+        // (DXVK's dxgi as dxgi-original.dll) serving Opti would hand it that original instead. The Vulkan loader
+        // enumerates adapters through system dxgi while DXVK creates its instance, so that re-enters DXVK and
+        // deadlocks.
+        if (IsInSystemDirectory(path) && !IsSystemModule(originalModule))
+        {
+            LOG_INFO("{} call, original is not the system dll, loading the system dll", libNameA);
+            return NtdllProxy::LoadLibraryExW_Ldr(libName.c_str(), NULL, 0);
+        }
+
         if (!State::Instance().ServeOriginal())
         {
             // Once is enough in the log: the OpenGL driver asks for opengl32 several times per present, and Red Dead
@@ -106,16 +146,10 @@ HMODULE LibraryLoadHooks::LoadLibraryCheckW(std::wstring libName, LPCWSTR lpLibF
 
     const bool pathInsideLocalSlPath = Util::IsSubpath(path, normalizedLocalSlPath);
 
-    // exe path
-    auto exePath = Util::ExePath().parent_path().wstring();
-
-    for (size_t i = 0; i < exePath.size(); i++)
-        exePath[i] = std::tolower(exePath[i]);
-
-    auto pos = libName.rfind(exePath);
+    const bool pathInsideExePath = Util::IsSubpath(path, Util::ExePath().parent_path());
 
     if (Config::Instance()->EnableDlssInputs.value_or_default() && CheckDllNameW(&libName, &nvngxNamesW) &&
-        (!Config::Instance()->HookOriginalNvngxOnly.value_or_default() || pos == std::string::npos))
+        (!Config::Instance()->HookOriginalNvngxOnly.value_or_default() || !pathInsideExePath))
     {
         LOG_INFO("nvngx call: {0}, returning this dll!", libNameA);
 
@@ -187,7 +221,7 @@ HMODULE LibraryLoadHooks::LoadLibraryCheckW(std::wstring libName, LPCWSTR lpLibF
         else
             LOG_DEBUG("{} call!", libNameA);
 
-        return LibraryLoadHooks::LoadNvApi();
+        return LibraryLoadHooks::LoadNvApi(lpLibFullPath);
     }
 
     if (CheckDllNameW(&libName, &xessfgNamesW))
@@ -237,6 +271,22 @@ HMODULE LibraryLoadHooks::LoadLibraryCheckW(std::wstring libName, LPCWSTR lpLibF
         }
 
         return dlssModule;
+    }
+
+    // sl.dlss_d.dll
+    if (shouldHookSl && (CheckDllNameW(&libName, &slDlssdNamesW) ||
+                         (normalizedPath.contains(L"\\versions\\") && normalizedPath.contains(L"\\sl_dlss_d_"))))
+    {
+        auto dlssdModule = NtdllProxy::LoadLibraryExW_Ldr(lpLibFullPath, NULL, 0);
+
+        std::scoped_lock lock(StreamlineHooks::mutexHookDlssd);
+
+        if (dlssdModule != nullptr)
+            StreamlineHooks::hookDlssd(dlssdModule);
+        else
+            LOG_ERROR("Trying to load dll as sl.dlss_d: {}", libNameA);
+
+        return dlssdModule;
     }
 
     // sl.dlss_g.dll
@@ -336,6 +386,12 @@ HMODULE LibraryLoadHooks::LoadLibraryCheckW(std::wstring libName, LPCWSTR lpLibF
     if (CheckDllNameW(&libName, &blockedDllNamesW))
     {
         LOG_DEBUG("Blocking dll: {}", wstring_to_string(libName));
+
+        // MacType injects through a global window hook, win32k retries the blocked load
+        // for every hooked message and that costs a lot of performance with high polling rate mice
+        if (normalizedPath.contains(L"mactype"))
+            macTypeRejections.fetch_add(1, std::memory_order_relaxed);
+
         return (HMODULE) 1337;
     }
     else if (Config::Instance()->DisableOverlays.value_or_default() && CheckDllNameW(&libName, &blockOverlayNamesW))
@@ -367,24 +423,40 @@ HMODULE LibraryLoadHooks::LoadLibraryCheckW(std::wstring libName, LPCWSTR lpLibF
 
         if (module != nullptr)
         {
-            if (DxgiProxy::Module() != nullptr)
+            // The Steam overlay Vulkan layer loads the overlay dll from inside vkCreateInstance. With DXVK's dxgi that
+            // instance creation runs inside a factory creation of this thread (the game, IdentifyGpu, Opti's factory
+            // hooks) and creating another factory there re-enters DXVK's instance creation and deadlocks.
+            if (State::Instance().creatingD3DDevice || State::Instance().creatingVulkanInstance)
+            {
+                LOG_DEBUG("Skipping CreateDxgiFactory methods for overlay, a D3D/DXGI/Vulkan creation is in progress");
+            }
+            else if (DxgiProxy::Module() != nullptr)
             {
                 LOG_INFO("Calling CreateDxgiFactory methods for overlay {}!", dllName);
                 IDXGIFactory* factory = nullptr;
                 IDXGIFactory1* factory1 = nullptr;
                 IDXGIFactory2* factory2 = nullptr;
 
-                auto ocResult = DxgiProxy::CreateDxgiFactory_()(__uuidof(factory), &factory);
+                // DXVK's dxgi creates a Vulkan instance here and the Steam overlay Vulkan layer loads the overlay
+                // dll again from inside it, re-entering DXVK's instance creation would deadlock
+                insideThisCode = true;
+                bool factoryCreated = false;
+
+                // As dxgi.dll these resolve to the original's unhooked exports. Mark the creation as Opti's own,
+                // otherwise the Vulkan hooks treat DXVK's instance and device as a Vulkan game's
+                ScopedCreatingD3DDevice creatingD3DDevice {};
+
+                auto ocResult = DxgiProxy::CreateDxgiFactory_Hooked()(__uuidof(factory), &factory);
                 LOG_DEBUG("CreateDxgiFactory result: {:X}", ocResult);
 
                 if (ocResult == S_OK && factory != nullptr)
                 {
-                    insideThisCode = true;
+                    factoryCreated = true;
                     LOG_DEBUG("CreateDxgiFactory ok");
                     factory->Release();
                 }
 
-                ocResult = DxgiProxy::CreateDxgiFactory1_()(__uuidof(factory1), &factory1);
+                ocResult = DxgiProxy::CreateDxgiFactory1_Hooked()(__uuidof(factory1), &factory1);
                 LOG_DEBUG("CreateDxgiFactory1 result: {:X}", ocResult);
 
                 if (ocResult == S_OK && factory1 != nullptr)
@@ -393,7 +465,7 @@ HMODULE LibraryLoadHooks::LoadLibraryCheckW(std::wstring libName, LPCWSTR lpLibF
                     factory1->Release();
                 }
 
-                ocResult = DxgiProxy::CreateDxgiFactory2_()(0, __uuidof(factory2), &factory2);
+                ocResult = DxgiProxy::CreateDxgiFactory2_Hooked()(0, __uuidof(factory2), &factory2);
                 LOG_DEBUG("CreateDxgiFactory2 result: {:X}", ocResult);
 
                 if (ocResult == S_OK && factory2 != nullptr)
@@ -401,6 +473,8 @@ HMODULE LibraryLoadHooks::LoadLibraryCheckW(std::wstring libName, LPCWSTR lpLibF
                     LOG_DEBUG("CreateDxgiFactory2 ok");
                     factory2->Release();
                 }
+
+                insideThisCode = factoryCreated;
             }
 
             return module;
@@ -457,7 +531,7 @@ HMODULE LibraryLoadHooks::LoadLibraryCheckW(std::wstring libName, LPCWSTR lpLibF
 
     if (!State::Instance().skipDxgiLoadChecks && CheckDllNameW(&libName, &dxgiNamesW))
     {
-        auto module = NtdllProxy::LoadLibraryExW_Ldr(libName.c_str(), NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+        auto module = NtdllProxy::LoadLibraryExW_Ldr(libName.c_str(), NULL, 0);
 
         if (module != nullptr)
         {
@@ -648,7 +722,11 @@ HMODULE LibraryLoadHooks::LoadLibraryCheckW(std::wstring libName, LPCWSTR lpLibF
 
     if (CheckDllNameW(&libName, &ffxVkNamesW))
     {
-        if (FfxApiProxy::VkModule() != nullptr)
+        // FFX SDK 2.x and the legacy dll take different backend types, only the input hooks convert between them
+        const bool sameBackend = CheckDllNameW(&libName, &ffxVkLegacyNamesW) != FfxApiProxy::VkModule_BackendV2();
+
+        if (FfxApiProxy::VkModule() != nullptr &&
+            (sameBackend || Config::Instance()->EnableFfxInputs.value_or_default()))
         {
             auto module = NtdllProxy::LoadLibraryExW_Ldr(FfxApiProxy::VkModule_Path().c_str(), NULL, NULL);
             return module;
@@ -658,6 +736,38 @@ HMODULE LibraryLoadHooks::LoadLibraryCheckW(std::wstring libName, LPCWSTR lpLibF
 
         if (module != nullptr)
             FfxApiProxy::InitFfxVk(module);
+
+        return module;
+    }
+
+    if (CheckDllNameW(&libName, &ffxVkUpscalerNamesW))
+    {
+        if (FfxApiProxy::VkModule_SR() != nullptr)
+        {
+            auto module = NtdllProxy::LoadLibraryExW_Ldr(FfxApiProxy::VkModule_SR_Path().c_str(), NULL, NULL);
+            return module;
+        }
+
+        auto module = NtdllProxy::LoadLibraryExW_Ldr(libName.c_str(), NULL, NULL);
+
+        if (module != nullptr)
+            FfxApiProxy::InitFfxVk_SR(module);
+
+        return module;
+    }
+
+    if (CheckDllNameW(&libName, &ffxVkFGNamesW))
+    {
+        if (FfxApiProxy::VkModule_FG() != nullptr)
+        {
+            auto module = NtdllProxy::LoadLibraryExW_Ldr(FfxApiProxy::VkModule_FG_Path().c_str(), NULL, NULL);
+            return module;
+        }
+
+        auto module = NtdllProxy::LoadLibraryExW_Ldr(libName.c_str(), NULL, NULL);
+
+        if (module != nullptr)
+            FfxApiProxy::InitFfxVk_FG(module);
 
         return module;
     }
@@ -733,6 +843,20 @@ std::optional<NTSTATUS> LibraryLoadHooks::FreeLibrary(PVOID lpLibrary)
     {
 #ifdef LOG_LIB_OPERATIONS
         LOG_WARN("Call for FFX Vulkan, caller: {}", Util::WhoIsTheCaller(_ReturnAddress()));
+#endif
+        result = TRUE;
+    }
+    else if (lpLibrary == FfxApiProxy::VkModule_SR())
+    {
+#ifdef LOG_LIB_OPERATIONS
+        LOG_WARN("Call for FFX Vulkan SR, caller: {}", Util::WhoIsTheCaller(_ReturnAddress()));
+#endif
+        result = TRUE;
+    }
+    else if (lpLibrary == FfxApiProxy::VkModule_FG())
+    {
+#ifdef LOG_LIB_OPERATIONS
+        LOG_WARN("Call for FFX Vulkan FG, caller: {}", Util::WhoIsTheCaller(_ReturnAddress()));
 #endif
         result = TRUE;
     }
@@ -853,15 +977,19 @@ void LibraryLoadHooks::AfterLoadLibrary(HMODULE library)
     }
 }
 
-HMODULE LibraryLoadHooks::LoadNvApi()
+HMODULE LibraryLoadHooks::LoadNvApi(LPCWSTR requestedName)
 {
     LOG_FUNC();
 
     HMODULE nvapi = nullptr;
 
-    // Opti exports a query function that nvapi would export
-    if (Config::Instance()->UseFakenvapi.value_or_default() &&
-        IdentifyGpu::getPrimaryGpu().vendorId != VendorId::Nvidia)
+    // Opti exports a query function that nvapi would export.
+    // Vendor is unknown when detection fails, then the real nvapi is used if it can be loaded.
+    // While detecting it's only unknown when the startup check found no Nvidia GPU.
+    const auto vendorId = IdentifyGpu::getPrimaryGpu().vendorId;
+    const bool vendorKnown = vendorId != VendorId::Invalid || IdentifyGpu::isDetecting();
+
+    if (Config::Instance()->UseFakenvapi.value_or_default() && vendorId != VendorId::Nvidia && vendorKnown)
     {
         nvapi = dllModule;
         fakenvapi::setUsingAsMainNvapi(true);
@@ -870,14 +998,14 @@ HMODULE LibraryLoadHooks::LoadNvApi()
             LOG_WARN("nvapi64.dll is loaded when Nvidia is not the primary GPU");
     }
 
-    // Try to load nvapi only from system32, like the original call would
+    // Same name and search order as the original call, a requested full path stays full
     if (nvapi == nullptr)
-        nvapi = NtdllProxy::LoadLibraryExW_Ldr(L"nvapi64.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+        nvapi = NtdllProxy::LoadLibraryExW_Ldr(requestedName, NULL, 0);
 
-    // Fallback for Nvidia, doubt it's helpful
+    // Fallback for Nvidia and unknown vendors
     if (Config::Instance()->UseFakenvapi.value_or_default() && nvapi == nullptr)
     {
-        LOG_WARN("Using fakenvapi on Nvidia as the main nvapi");
+        LOG_WARN("Real nvapi can't be loaded, using fakenvapi as the main nvapi");
         nvapi = dllModule;
         fakenvapi::setUsingAsMainNvapi(true);
     }
@@ -1145,6 +1273,19 @@ void LibraryLoadHooks::CheckModulesInMemory()
             {
                 LOG_DEBUG("sl.dlss.dll already in memory");
                 StreamlineHooks::hookDlss(slDlss);
+            }
+        }
+    }
+
+    if (!StreamlineHooks::isDlssdHooked())
+    {
+        if (HMODULE slDlssd = GetDllNameWModule(&slDlssdNamesW))
+        {
+            std::unique_lock lock(StreamlineHooks::mutexHookDlssd, std::try_to_lock);
+            if (lock.owns_lock() && !StreamlineHooks::isDlssdHooked())
+            {
+                LOG_DEBUG("sl.dlss_d.dll already in memory");
+                StreamlineHooks::hookDlssd(slDlssd);
             }
         }
     }

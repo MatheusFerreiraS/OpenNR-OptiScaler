@@ -21,7 +21,7 @@
 #include <Util.h>
 #include <misc/IdentifyGpu.h>
 
-#include <proxies/NVNGX_Proxy.h>
+#include <proxies/Nvngx_Proxy.h>
 #include <hooks/D3D12_Hooks.h>
 #include <gpu_time/GpuTime_Dx12.h>
 

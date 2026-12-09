@@ -35,8 +35,8 @@
 #define ffxOpticalflowContextDestroy OptiFfxOpticalflowContextDestroy
 #define ffxOpticalflowContextDispatch OptiFfxOpticalflowContextDispatch
 #define ffxOpticalflowGetSharedResourceDescriptions OptiFfxOpticalflowGetSharedResourceDescriptions
-#include "../external/FidelityFX-SDK-v2/Kits/FidelityFX/backend/dx12/ffx_dx12.h"
-#include "../external/FidelityFX-SDK-v2/Kits/FidelityFX/framegeneration/fsr3/include/ffx_opticalflow.h"
+#include "../external/FidelityFX-SDK-v2.3/Kits/FidelityFX/backend/dx12/ffx_dx12.h"
+#include "../external/FidelityFX-SDK-v2.3/Kits/FidelityFX/framegeneration/fsr3/include/ffx_opticalflow.h"
 
 using Microsoft::WRL::ComPtr;
 

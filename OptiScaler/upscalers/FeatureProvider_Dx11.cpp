@@ -18,6 +18,7 @@
 #include "upscalers/xess/XeSSFeature_Dx11on12.h"
 #include <misc/IdentifyGpu.h>
 #include <dlssnr/amd/AmdBridge.h>
+#include <misc/CustomProviders.h>
 #include <imgui/ImGuiNotify.hpp>
 
 bool FeatureProvider_Dx11::GetFeature(Upscaler upscaler, UINT handleId, NVSDK_NGX_Parameter* parameters,
@@ -41,6 +42,10 @@ bool FeatureProvider_Dx11::GetFeature(Upscaler upscaler, UINT handleId, NVSDK_NG
 
     // AmdPreSr NeuralHub host: the armed host module serves DLSS on an AMD GPU too.
     const bool dlssCapableForThisProcess = primaryGpu.dlssCapable || state.NeuralHubArmOk;
+
+    // DLSSD is only the game's ray reconstruction, it isn't one of the upscalers
+    const bool rayReconstruction = upscaler == Upscaler::DLSSD;
+    const auto custom = CustomProviders::Selected(API::DX11, upscaler);
 
     switch (upscaler)
     {
@@ -69,11 +74,17 @@ bool FeatureProvider_Dx11::GetFeature(Upscaler upscaler, UINT handleId, NVSDK_NG
         break;
 
     case Upscaler::FFX_on12:
-        *feature = std::make_unique<FFXFeatureDx11on12>(handleId, parameters);
+        *feature = std::make_unique<FFXFeatureDx11on12>(handleId, parameters, custom);
         break;
 
     case Upscaler::DLSS:
-        if (dlssCapableForThisProcess && state.NVNGX_DLSS_Path.has_value())
+        // A custom DLSS doesn't need a DLSS capable GPU
+        if (!custom.empty())
+        {
+            *feature = std::make_unique<DLSSFeatureDx11>(handleId, parameters, custom);
+            break;
+        }
+        else if (dlssCapableForThisProcess && state.NVNGX_DLSS_Path.has_value())
         {
             *feature = std::make_unique<DLSSFeatureDx11>(handleId, parameters);
             break;
@@ -88,9 +99,10 @@ bool FeatureProvider_Dx11::GetFeature(Upscaler upscaler, UINT handleId, NVSDK_NG
     case Upscaler::DLSS_on12:
         // DLSS across the bridge. The only way a D3D11 game can have both DLSS and Neural
         // Rendering, because the model will not initialise on a D3D11 device.
-        if (dlssCapableForThisProcess && state.NVNGX_DLSS_Path.has_value())
+        // A custom DLSS doesn't need a DLSS capable GPU
+        if (!custom.empty() || (dlssCapableForThisProcess && state.NVNGX_DLSS_Path.has_value()))
         {
-            *feature = std::make_unique<DLSSFeatureDx11On12>(handleId, parameters);
+            *feature = std::make_unique<DLSSFeatureDx11On12>(handleId, parameters, custom);
             break;
         }
         else
@@ -129,12 +141,13 @@ bool FeatureProvider_Dx11::GetFeature(Upscaler upscaler, UINT handleId, NVSDK_NG
         upscaler = Upscaler::FSR22;
         loaded = true; // Assuming the fallback always loads successfully
     }
+    else if (!custom.empty())
+    {
+        (*feature)->SetCustomName(custom);
+    }
 
-    // DLSSD is stored in the config as DLSS
-    if (upscaler == Upscaler::DLSSD)
-        upscaler = Upscaler::DLSS;
-
-    cfg.Dx11Upscaler = upscaler;
+    if (!rayReconstruction)
+        cfg.Dx11Upscaler = upscaler;
 
     return loaded;
 }
@@ -147,7 +160,8 @@ bool FeatureProvider_Dx11::ChangeFeature(Upscaler upscaler, ID3D11Device* device
     Config& cfg = *Config::Instance();
 
     const bool dlssOnNonCapable = !IdentifyGpu::getPrimaryGpu().dlssCapable && !DlssNr::AmdBridge::NgxHostInstalled() &&
-                                  (state.newBackend == Upscaler::DLSS || state.newBackend == Upscaler::DLSS_on12);
+                                  (state.newBackend == Upscaler::DLSS || state.newBackend == Upscaler::DLSS_on12) &&
+                                  CustomProviders::Selected(API::DX11, state.newBackend).empty();
     if (state.newBackend == Upscaler::Reset || dlssOnNonCapable)
         state.newBackend = cfg.Dx11Upscaler.value_or_default();
 
@@ -171,8 +185,13 @@ bool FeatureProvider_Dx11::ChangeFeature(Upscaler upscaler, ID3D11Device* device
             const bool isPassthrough = state.newBackend == Upscaler::DLSSD || state.newBackend == Upscaler::DLSS ||
                                        state.newBackend == Upscaler::DLSS_on12;
 
+            // A retry after a failed init still has the previous ones
+            if (!contextData->createParamsFromGame)
+                TryDestroyNGXParameters(contextData->createParams, NVNGXProxy::D3D11_DestroyParameters());
+
             contextData->createParams = isPassthrough ? parameters : GetNGXParameters(API::DX11, false);
             contextData->createParamsOwned = !isPassthrough;
+            contextData->createParamsFromGame = isPassthrough;
             contextData->createParams->Set(NVSDK_NGX_Parameter_DLSS_Feature_Create_Flags, dc->GetFeatureFlags());
             contextData->createParams->Set(NVSDK_NGX_Parameter_Width, dc->RenderWidth());
             contextData->createParams->Set(NVSDK_NGX_Parameter_Height, dc->RenderHeight());
@@ -197,11 +216,10 @@ bool FeatureProvider_Dx11::ChangeFeature(Upscaler upscaler, ID3D11Device* device
             state.newBackend = Upscaler::Reset;
             state.changeBackend[handleId] = false;
 
-            if (contextData->createParams != nullptr)
-            {
+            if (!contextData->createParamsFromGame)
                 TryDestroyNGXParameters(contextData->createParams, NVNGXProxy::D3D11_DestroyParameters());
-                contextData->createParams = nullptr;
-            }
+
+            contextData->createParams = nullptr;
 
             contextData->changeBackendCounter = 0;
 
@@ -220,6 +238,18 @@ bool FeatureProvider_Dx11::ChangeFeature(Upscaler upscaler, ID3D11Device* device
         if (!GetFeature(state.newBackend, handleId, contextData->createParams, &contextData->feature))
         {
             LOG_ERROR("Upscaler can't created");
+
+            // End the change, phase 3 would Init a null feature
+            contextData->feature.reset();
+            state.newBackend = Upscaler::Reset;
+            state.changeBackend[handleId] = false;
+
+            if (!contextData->createParamsFromGame)
+                TryDestroyNGXParameters(contextData->createParams, NVNGXProxy::D3D11_DestroyParameters());
+
+            contextData->createParams = nullptr;
+            contextData->changeBackendCounter = 0;
+
             return false;
         }
 

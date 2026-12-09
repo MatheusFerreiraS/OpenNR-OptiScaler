@@ -14,8 +14,9 @@
 //  - A step down after which the presented rate stays more than 7% under the target is undone (judged on the frames
 //    after the 3 still in flight for the old count, at least 6 and 0.4 s, nothing else decided for 1.5 s), and so is
 //    one whose mean over those 1.5 s is more than 3% under (the bar Up uses, or the two take turns). The next waits
-//    twice as long (5 s up to 60 s), unless the reachable rate has since grown by 10%: a GPU bound game's low
-//    latency sleep also holds the CPU while the GPU works, so that measure can promise more than the GPU gives.
+//    twice as long (5 s up to 60 s), unless the reachable rate has since grown by 10% over the highest it failed at
+//    (it swings 250-410 fps from noise alone): a GPU bound game's low latency sleep also holds the CPU while the GPU
+//    works, so that measure can promise more than the GPU gives. A pause or focus change keeps all of this.
 class XeFG_DynamicCap
 {
   public:
@@ -47,6 +48,14 @@ class XeFG_DynamicCap
         // No target, or a hitch / load screen frame: keep the count and the averages.
         if (s.targetFps <= 0.0 || s.frameMs <= 0.0 || s.frameMs > 250.0)
             return count;
+
+        // An isolated hitch is no load change either
+        if (_frameMs > 0.0 && s.frameMs > _frameMs * kHitchFactor && _hitchRun < kMaxHitchRun)
+        {
+            ++_hitchRun;
+            return count;
+        }
+        _hitchRun = 0;
 
         const double work = std::max(s.frameMs - std::max(s.sleepMs, 0.0), 0.5);
         _sleepShare += kAlpha * ((s.sleepMs > 0.1 ? 1.0 : 0.0) - _sleepShare);
@@ -87,7 +96,7 @@ class XeFG_DynamicCap
             {
                 _backoffMs = std::min(_backoffMs * 2.0, kMaxBackoffMs);
                 _downBlockedUntilMs = s.nowMs + _backoffMs;
-                _failedReachable = _downReachable;
+                _failedReachable = std::max(_failedReachable, _downReachable);
                 return Change(count + 1, s.nowMs, Reason::Undo, reachable);
             }
 
@@ -101,7 +110,7 @@ class XeFG_DynamicCap
             {
                 _backoffMs = std::min(_backoffMs * 2.0, kMaxBackoffMs);
                 _downBlockedUntilMs = s.nowMs + _backoffMs;
-                _failedReachable = _downReachable;
+                _failedReachable = std::max(_failedReachable, _downReachable);
                 return Change(count + 1, s.nowMs, Reason::Undo, reachable);
             }
 
@@ -153,20 +162,24 @@ class XeFG_DynamicCap
         }
 
         // Down without evidence: held at the target with no limiter sleep to measure (V-Sync or an outside cap), try
-        // one step less now and then. Above the target, or with a measured sleep, the frame time is the evidence.
-        if (!_sleepSeen && presented >= s.targetFps * 0.97 && presented <= s.targetFps * 1.03)
+        // one step less now and then. Above the target the frame time is the evidence. With a measured sleep this
+        // tries too, after at least kSleepProbeMs: the wait that holds the rate may be one the sleep doesn't include.
+        if (presented >= s.targetFps * 0.97 && presented <= s.targetFps * 1.03)
         {
-            if (_cappedSinceMs < 0.0)
+            if (_cappedSinceMs < 0.0 || s.nowMs - _cappedLastMs > kGraceMs)
                 _cappedSinceMs = s.nowMs;
 
-            if (s.nowMs - _cappedSinceMs >= _backoffMs)
+            _cappedLastMs = s.nowMs;
+            const double wait = _sleepSeen ? std::max(_backoffMs, kSleepProbeMs) : _backoffMs;
+
+            if (s.nowMs - _cappedSinceMs >= std::min(wait, kHoldDownMs) && sinceChange >= wait)
             {
                 _checkUntilMs = s.nowMs + kCheckMs;
                 _downReachable = reachable;
                 return Change(count - 1, s.nowMs, Reason::Probe, reachable);
             }
         }
-        else
+        else if (_cappedSinceMs >= 0.0 && s.nowMs - _cappedLastMs > kGraceMs)
         {
             _cappedSinceMs = -1.0;
         }
@@ -175,6 +188,24 @@ class XeFG_DynamicCap
     }
 
     void Reset() { *this = XeFG_DynamicCap {}; }
+
+    // FG back on or the game back in front: the averages start over, what failed step downs taught stays
+    void Restart()
+    {
+        const auto blockedUntil = _downBlockedUntilMs;
+        const auto backoff = _backoffMs;
+        const auto failed = _failedReachable;
+        const auto sleepShare = _sleepShare;
+        const auto sleepSeen = _sleepSeen;
+
+        Reset();
+
+        _downBlockedUntilMs = blockedUntil;
+        _backoffMs = backoff;
+        _failedReachable = failed;
+        _sleepShare = sleepShare;
+        _sleepSeen = sleepSeen;
+    }
 
     Reason LastReason() const { return _reason; }
     // The reachable real frame rate the last change was decided on
@@ -196,6 +227,10 @@ class XeFG_DynamicCap
     static constexpr double kCheckMs = 1500.0;
     static constexpr double kMinBackoffMs = 5000.0;
     static constexpr double kMaxBackoffMs = 60000.0;
+    static constexpr double kSleepProbeMs = 15000.0; // a try against a measured sleep's evidence
+    static constexpr double kGraceMs = 300.0;        // a dip this short doesn't end the hold at the target
+    static constexpr double kHitchFactor = 2.5;      // a frame this much longer than the average is a hitch
+    static constexpr int kMaxHitchRun = 2;           // more in a row are a load change
 
     int Change(int count, double nowMs, Reason reason, double reachable)
     {
@@ -224,6 +259,8 @@ class XeFG_DynamicCap
     double _lowSinceMs = -1.0;
     double _highSinceMs = -1.0;
     double _cappedSinceMs = -1.0;
+    double _cappedLastMs = -1.0;
+    int _hitchRun = 0;
     double _checkUntilMs = 0.0;
     int _checkFrames = 0; // frames since a step down
     int _checkCount = 0;  // of them averaged

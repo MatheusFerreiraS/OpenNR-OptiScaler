@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "FSR2_Vk.h"
+#include "NVNGX_DLSS.h"
 
 #include <unordered_set>
 #include <mutex>
@@ -8,6 +9,7 @@
 #include "Config.h"
 #include "resource.h"
 #include "NVNGX_Parameter.h"
+#include <proxies/Nvngx_Proxy.h>
 
 #include <proxies/KernelBase_Proxy.h>
 #include <misc/DeferredRelease.h>
@@ -20,6 +22,7 @@
 
 #include <nvsdk_ngx_vk.h>
 #include <nvsdk_ngx_helpers_vk.h>
+#include <misc/DeferredRelease.h>
 
 typedef FfxErrorCode (*PFN_ffxFsr2ContextCreate)(FfxFsr2Context* context,
                                                  const FfxFsr2ContextDescription* contextDescription);
@@ -72,7 +75,9 @@ static std::unordered_map<FfxFsr2Context*, NVSDK_NGX_Handle*> _contexts;
 static VkDevice _vkDevice = nullptr;
 static VkPhysicalDevice _vkPhysicalDevice = nullptr;
 static PFN_vkGetDeviceProcAddr _vkDeviceProcAddress = nullptr;
-static bool _nvnxgInited = false;
+// Device this input initialised NGX with
+static std::atomic<VkDevice> _nvngxDevice { nullptr };
+static bool _nvngxInited = false;
 static bool _skipCreate = false;
 static bool _skipDispatch = false;
 static bool _skipDestroy = false;
@@ -156,17 +161,6 @@ static VkFormat ffxApiGetVkFormat(uint32_t fmt)
 
         return VK_FORMAT_UNDEFINED;
     }
-}
-
-static void ReleaseView(VkImageView& view)
-{
-    if (view == VK_NULL_HANDLE)
-        return;
-
-    // Command buffers in flight can still use it
-    DeferredRelease::Enqueue([device = _vkDevice, captured = view]() { vkDestroyImageView(device, captured, nullptr); },
-                             (uint64_t) _vkDevice);
-    view = VK_NULL_HANDLE;
 }
 
 static FfxResource ffxGetTextureResource_Vk(FfxFsr2Context* context, VkImage imgVk, VkImageView imageView,
@@ -295,7 +289,7 @@ static bool CreateDLSSContext(FfxFsr2Context* handle, const FfxFsr2DispatchDescr
 
     LOG_INFO("renderWidth: {}, maxWidth: {}, ratio: {}", pExecParams->renderSize.width, width, ratio);
 
-    if (ratio <= 3.0 && ratio > 2.0)
+    if (ratio > 2.0)
         params->Set(NVSDK_NGX_Parameter_PerfQualityValue, NVSDK_NGX_PerfQuality_Value_UltraPerformance);
     else if (ratio <= 2.0 && ratio > 1.7)
         params->Set(NVSDK_NGX_Parameter_PerfQualityValue, NVSDK_NGX_PerfQuality_Value_MaxPerf);
@@ -404,13 +398,23 @@ static FfxErrorCode ContextCreate_Vk(PFN_ffxFsr2ContextCreate original, FfxFsr2C
     if (contextDescription->device == VK_NULL_HANDLE)
         return ccResult;
 
+    // Only trust the description's device while no device is known. ffxGetDevice normally records the game's
+    // VkDevice first, and a title built against another FSR2 revision lays this struct out differently: World War Z
+    // has a size value in this field, and using it as a VkDevice crashed in vkCreateImageView. A replaced device is
+    // forgotten in FSR2VkDeviceDestroyed, so its successor is still picked up here.
     if (_vkDevice == VK_NULL_HANDLE)
     {
         _vkDevice = (VkDevice) contextDescription->device;
         LOG_DEBUG("VkDevice: {:X}", (size_t) _vkDevice);
     }
+    else if (_vkDevice != (VkDevice) contextDescription->device)
+    {
+        LOG_WARN("Context description device {:X} is not the known VkDevice {:X}, keeping the known one",
+                 (size_t) contextDescription->device, (size_t) _vkDevice);
+    }
 
-    if (!state.nvngxVkInited)
+    // Re-initialise NGX when the device this input initialised it with was replaced
+    if (!state.nvngxVkInited || (_nvngxInited && _nvngxDevice.load() != _vkDevice))
     {
         if (_vkPhysicalDevice == VK_NULL_HANDLE)
         {
@@ -421,7 +425,7 @@ static FfxErrorCode ContextCreate_Vk(PFN_ffxFsr2ContextCreate original, FfxFsr2C
         NVSDK_NGX_FeatureCommonInfo fcInfo {};
         auto exePath = Util::ExePath().remove_filename();
 
-        auto nvResult = NVSDK_NGX_VULKAN_Init_ProjectID_Ext(
+        auto nvResult = NVNGXVkInputInit(
             OPTI_GUID, state.NVNGX_Engine, OPTI_VERSION, exePath.c_str(), State::Instance().VulkanInstance,
             _vkPhysicalDevice, _vkDevice, vkGetInstanceProcAddr, vkGetDeviceProcAddr,
             state.NVNGX_Version == 0 ? NVSDK_NGX_Version_API : state.NVNGX_Version, &fcInfo);
@@ -433,7 +437,8 @@ static FfxErrorCode ContextCreate_Vk(PFN_ffxFsr2ContextCreate original, FfxFsr2C
             return ccResult;
         }
 
-        _nvnxgInited = true;
+        _nvngxDevice = _vkDevice;
+        _nvngxInited = true;
     }
 
     NVSDK_NGX_Parameter* params = nullptr;
@@ -465,8 +470,8 @@ static FfxErrorCode ContextDispatch_Vk(PFN_ffxFsr2ContextDispatch original, FfxF
 {
     LOG_DEBUG("");
 
-    // Skip OptiScaler stuff, also for contexts OptiScaler could not take over
-    if (!Config::Instance()->UseFsr2Inputs.value_or_default() || !_initParams.contains(context))
+    // Skip OptiScaler stuff
+    if (!Config::Instance()->UseFsr2Inputs.value_or_default() || !_nvParams.contains(context))
     {
         _skipDispatch = true;
         LOG_DEBUG("UseFsr2Inputs not enabled or context not ours, skipping");
@@ -479,8 +484,8 @@ static FfxErrorCode ContextDispatch_Vk(PFN_ffxFsr2ContextDispatch original, FfxF
         return FFX_ERROR_INVALID_ARGUMENT;
 
     // If not in contexts list create and add context
-    if (!_contexts.contains(context) && _initParams.contains(context) &&
-        !CreateDLSSContext(context, dispatchDescription))
+    if (!_contexts.contains(context) &&
+        (!_initParams.contains(context) || !CreateDLSSContext(context, dispatchDescription)))
         return FFX_ERROR_INVALID_ARGUMENT;
 
     NVSDK_NGX_Parameter* params = _nvParams[context];
@@ -498,12 +503,31 @@ static FfxErrorCode ContextDispatch_Vk(PFN_ffxFsr2ContextDispatch original, FfxF
     params->Set(NVSDK_NGX_Parameter_DLSS_Render_Subrect_Dimensions_Width, dispatchDescription->renderSize.width);
     params->Set(NVSDK_NGX_Parameter_DLSS_Render_Subrect_Dimensions_Height, dispatchDescription->renderSize.height);
 
-    // Last frame's views: a mask missing this frame must not leave a freed view behind (RDR2 pause menu double free)
-    for (auto view : { &depthImageView, &expImageView, &biasImageView, &colorImageView, &mvImageView,
-                       &outputImageView, &fsrReactiveView, &fsrTransparencyView })
-    {
-        ReleaseView(*view);
-    }
+    // Clear last frames image views
+    LOG_DEBUG("Clear last frames image views");
+    // The GPU can still be using them
+    std::array<VkImageView, 8> lastViews { depthImageView, expImageView,    biasImageView,   colorImageView,
+                                           mvImageView,    outputImageView, fsrReactiveView, fsrTransparencyView };
+
+    DeferredRelease::Enqueue(
+        [device = _vkDevice, lastViews]()
+        {
+            for (auto view : lastViews)
+            {
+                if (view != VK_NULL_HANDLE)
+                    vkDestroyImageView(device, view, nullptr);
+            }
+        },
+        (uint64_t) _vkDevice);
+
+    depthImageView = VK_NULL_HANDLE;
+    expImageView = VK_NULL_HANDLE;
+    biasImageView = VK_NULL_HANDLE;
+    colorImageView = VK_NULL_HANDLE;
+    mvImageView = VK_NULL_HANDLE;
+    outputImageView = VK_NULL_HANDLE;
+    fsrReactiveView = VK_NULL_HANDLE;
+    fsrTransparencyView = VK_NULL_HANDLE;
 
     params->Set(NVSDK_NGX_Parameter_ExposureTexture, (void*) nullptr);
     params->Set(NVSDK_NGX_Parameter_DLSS_Input_Bias_Current_Color_Mask, (void*) nullptr);
@@ -527,11 +551,19 @@ static FfxErrorCode ContextDispatch_Vk(PFN_ffxFsr2ContextDispatch original, FfxF
     {
         params->Set(NVSDK_NGX_Parameter_ExposureTexture, &expNVRes);
     }
+    else
+    {
+        params->Set(NVSDK_NGX_Parameter_ExposureTexture, (void*) nullptr);
+    }
 
     if (dispatchDescription->reactive.resource != nullptr &&
         CreateIVandNVRes(dispatchDescription->reactive, &biasImageView, &biasNVRes))
     {
         params->Set(NVSDK_NGX_Parameter_DLSS_Input_Bias_Current_Color_Mask, &biasNVRes);
+    }
+    else
+    {
+        params->Set(NVSDK_NGX_Parameter_DLSS_Input_Bias_Current_Color_Mask, (void*) nullptr);
     }
 
     if (dispatchDescription->color.resource == nullptr ||
@@ -572,11 +604,19 @@ static FfxErrorCode ContextDispatch_Vk(PFN_ffxFsr2ContextDispatch original, FfxF
     {
         params->Set("FSR.transparencyAndComposition", &fsrTransparencyNVRes);
     }
+    else
+    {
+        params->Set("FSR.transparencyAndComposition", (void*) nullptr);
+    }
 
     if (dispatchDescription->reactive.resource != nullptr &&
         CreateIVandNVRes(dispatchDescription->reactive, &fsrReactiveView, &fsrReactiveNVRes))
     {
         params->Set("FSR.reactive", &fsrReactiveNVRes);
+    }
+    else
+    {
+        params->Set("FSR.reactive", (void*) nullptr);
     }
 
     params->Set("FSR.cameraNear", dispatchDescription->cameraNear);
@@ -617,7 +657,11 @@ static FfxErrorCode ContextDestroy_Vk(PFN_ffxFsr2ContextDestroy original, FfxFsr
         NVSDK_NGX_VULKAN_ReleaseFeature(_contexts[context]);
 
     _contexts.erase(context);
-    _nvParams.erase(context);
+    if (auto it = _nvParams.find(context); it != _nvParams.end())
+    {
+        TryDestroyNGXParameters(it->second, NVNGXProxy::VULKAN_DestroyParameters());
+        _nvParams.erase(it);
+    }
     _initParams.erase(context);
 
     _skipDestroy = true;
@@ -823,7 +867,8 @@ void HookFSR2VkExeInputs()
         LOG_DEBUG("o_ffxGetDevice_Vk: {:X}", (size_t) o_ffxGetDevice_Vk);
     }
 
-    State::Instance().fsrHooks = o_ffxFsr2ContextCreate_Vk != nullptr;
+    if (o_ffxFsr2ContextCreate_Vk != nullptr)
+        State::Instance().fsrHooks = true;
 
     auto detourResult = DetourTransactionCommit();
     if (detourResult != NO_ERROR)
@@ -942,4 +987,14 @@ int32_t FSR2Vk_ContextDestroy(void* original, void* context)
 {
     _routedContexts.erase((FfxFsr2Context*) context);
     return ContextDestroy_Vk((PFN_ffxFsr2ContextDestroy) original, (FfxFsr2Context*) context);
+}
+
+void FSR2VkDeviceDestroyed(VkDevice device)
+{
+    VkDevice expected = device;
+    _nvngxDevice.compare_exchange_strong(expected, nullptr);
+
+    // Forget the destroyed device, so the next ffxGetDevice or context creation records its replacement
+    if (_vkDevice == device)
+        _vkDevice = nullptr;
 }

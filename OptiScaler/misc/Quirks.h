@@ -33,10 +33,13 @@ enum class GameQuirk : uint64_t
     DLSSGFrameLatencyWaitable, // Game waits on the frame latency waitable, SL must not consume it too
     UnlockPathTracingMenu,     // 007 First Light: patch the capability flags that hide Path Tracing / DLSS RR
     MochizukiGameExposureFeed, // mochizuki: feed the game's exposure instead of the content meter (RE9)
-    HideFsr4FromGame,          // Leave FSR 4 out of the FFX version list the game sees (BeamNG)
     DisableXeSSInputs,         // Don't answer the game's XeSS calls (Crimson Desert)
     MochizukiPreprocessOn,     // mochizuki pre-process on by default (Crimson Desert)
-    ExtendedSearch,            // Extend the search when normal lookup fails (Phantom Blade Zero)
+    HideFsr4,            // FFX inputs: game's options menu breaks when every upscaler it knows is available (BeamNG)
+    ExtendedSearch,      // Extend the search when normal lookup fails (Phantom Blade Zero)
+    PadToMaxUpscaleSize, // FFX inputs: DLSS/XeSS stay at the max upscale size, padded inputs instead of a recreation
+                         // for every upscaleSize change (Split Fiction)
+    DeferStreamlineUntilRenderApi, // RDR2 creates D3D12 probe devices even when rendering with Vulkan
     // Don't forget to add the new entry to printQuirks
     _
 };

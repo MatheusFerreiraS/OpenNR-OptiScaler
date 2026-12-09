@@ -83,6 +83,7 @@ class DECLSPEC_UUID("23b064bb-482d-416c-93b1-829acedfb3d0") Dx11wDx12SC final : 
     void _ReleaseInteropObjects();
     void _RefreshCachedSwapchainDesc();
     bool _ResizeFgToReal();
+    void _RefreshGlobalSwapchainDesc();
     UINT _GetDx11BackBufferIndexForPresent() const;
     void _AdvanceFakeBackBufferIndex();
     bool _WaitForInteropCopyOnPresentQueue();
@@ -94,6 +95,10 @@ class DECLSPEC_UUID("23b064bb-482d-416c-93b1-829acedfb3d0") Dx11wDx12SC final : 
     IDXGISwapChain4* _real4 = nullptr;
 
     IDXGISwapChain4* _fgSwapChain = nullptr;
+
+    // Re-applied to the FG swapchain on the next present, it can lose it between the game's call and presenting
+    std::optional<DXGI_COLOR_SPACE_TYPE> _gameColorSpace;
+    bool _fgColorSpaceDirty = false;
 
     int _id = 0;
     LONG _refcount = 1;
@@ -140,6 +145,7 @@ class DECLSPEC_UUID("23b064bb-482d-416c-93b1-829acedfb3d0") Dx11wDx12SC final : 
     // When the game's last Present returned: what the game renders in until the next one is XeFG's frame time.
     double _presentReturnedMs = 0;
     bool _fgSizeDiffers = false;
+    BOOL _fgResizedFullscreen = FALSE;
 
     HWND _handle = nullptr;
 };

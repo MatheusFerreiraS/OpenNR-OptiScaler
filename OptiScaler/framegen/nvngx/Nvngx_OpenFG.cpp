@@ -395,7 +395,7 @@ NVSDK_NGX_Result Nvngx_OpenFG::D3D12_EvaluateFeature(ID3D12GraphicsCommandList* 
         Copy(InCmdList, outputReal, OutputState, backbuffer, BackbufferState);
 
     // the FPS overlay's real / shown split
-    State::Instance().dlssgDetectedInterpolationCount = (int) count;
+    State::Instance().SetDlssgDetectedInterpolationCount((int) count);
 
     // A slow Evaluate holds Streamline's present lock: report it, and calls out of order, once in a while
     const auto t1 = std::chrono::steady_clock::now();

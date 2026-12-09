@@ -4,6 +4,7 @@
 
 #include <hooks/Reflex_Hooks.h>
 #include <dlssnr/amd/AmdBridge.h>
+#include <framegen/nvngx/Nvngx_FG.h>
 
 #include <magic_enum.hpp>
 
@@ -25,6 +26,14 @@ void DLSSG_Common::Activate()
 
     if (!_isActive)
     {
+        // Present markers sent while Reflex is off are dropped, the first dispatch comes after the present start
+        sl::ReflexOptions reflexConst = {};
+        reflexConst.mode = sl::ReflexMode::eLowLatency;
+        ScopedOptiScalerReflex optiScalerCall {};
+
+        if (StreamlineProxy::ReflexSetOptions() != nullptr)
+            StreamlineProxy::ReflexSetOptions()(reflexConst);
+
         UpdateTarget();
         _isActive = true;
     }
@@ -68,15 +77,24 @@ void DLSSG_Common::QueryState()
     sl::DLSSGOptions dlssgOptions {};
     if (StreamlineProxy::DLSSGGetState()(_viewport, dlssgState, &dlssgOptions) == sl::Result::eOk)
     {
-        State::Instance().dlssgMfgMax = dlssgState.numFramesToGenerateMax;
-        _maxInterpolationCount = dlssgState.numFramesToGenerateMax;
-        LOG_INFO("Max supported interpolations: {}", dlssgState.numFramesToGenerateMax);
+        _streamlineMaxInterpolationCount = dlssgState.numFramesToGenerateMax;
+        _maxInterpolationCount = Nvngx_FG::limitToProvider(dlssgState.numFramesToGenerateMax);
+        State::Instance().dlssgMfgMax = _maxInterpolationCount;
+        LOG_INFO("Max supported interpolations: {} (Streamline's: {})", _maxInterpolationCount,
+                 dlssgState.numFramesToGenerateMax);
 
         _supportsDMFG = dlssgState.bIsDynamicMFGSupported == sl::Boolean::eTrue;
     }
 }
 
-void DLSSG_Common::SetOptions(bool gameMarkersReachStreamline)
+int DLSSG_Common::TargetCount() const
+{
+    auto config = Config::Instance();
+    return std::clamp(config->FGInterpolationCount(config->FGDLSSGInterpolationCount.value_or_default()), 1,
+                      std::max(_maxInterpolationCount, 1));
+}
+
+bool DLSSG_Common::SetOptions(bool gameMarkersReachStreamline)
 {
     auto config = Config::Instance();
 
@@ -87,20 +105,11 @@ void DLSSG_Common::SetOptions(bool gameMarkersReachStreamline)
                  _maxInterpolationCount);
     }
 
-    const int targetCount =
-        std::clamp(config->FGInterpolationCount(config->FGDLSSGInterpolationCount.value_or_default()), 1,
-                   std::max(_maxInterpolationCount, 1));
-
-    if (_framesToInterpolate != targetCount)
-    {
-        LOG_INFO("Interpolation count changed {} -> {}", _framesToInterpolate, targetCount);
-
-        _framesToInterpolate = targetCount;
-    }
+    const int targetCount = TargetCount();
 
     sl::DLSSGOptions options {};
     options.mode = sl::DLSSGMode::eOn;
-    options.numFramesToGenerate = _framesToInterpolate;
+    options.numFramesToGenerate = targetCount;
     options.queueParallelismMode = sl::DLSSGQueueParallelismMode::eBlockPresentingClientQueue;
 
     // Dynamic MFG only where it is served: NeuralHub's DLSS-FG generated nothing once Streamline was asked for eDynamic
@@ -128,7 +137,14 @@ void DLSSG_Common::SetOptions(bool gameMarkersReachStreamline)
     auto dlssgSetOptionsResult = StreamlineProxy::DLSSGSetOptions()(_viewport, options);
 
     if (dlssgSetOptionsResult != sl::Result::eOk)
+    {
         LOG_ERROR("Couldn't set DLSSG options, error: {}", magic_enum::enum_name(dlssgSetOptionsResult));
+    }
+    else if (_framesToInterpolate != targetCount)
+    {
+        LOG_INFO("Interpolation count changed {} -> {}", _framesToInterpolate, targetCount);
+        _framesToInterpolate = targetCount;
+    }
 
     sl::ReflexOptions reflexConst = {};
     reflexConst.mode = sl::ReflexMode::eLowLatency;
@@ -139,6 +155,8 @@ void DLSSG_Common::SetOptions(bool gameMarkersReachStreamline)
 
     if (reflexSetOptionsResult != sl::Result::eOk)
         LOG_ERROR("Couldn't set Reflex options, error: {}", magic_enum::enum_name(reflexSetOptionsResult));
+
+    return dlssgSetOptionsResult == sl::Result::eOk;
 }
 
 bool DLSSG_Common::SetConstants(int fIndex, uint32_t frameId, uint32_t mvWidth, uint32_t mvHeight)

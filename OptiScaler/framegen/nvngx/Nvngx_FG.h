@@ -2,7 +2,7 @@
 
 #include <NVNGX_Parameter.h>
 
-#include "proxies/NVNGX_Proxy.h"
+#include "proxies/Nvngx_Proxy.h"
 #include "proxies/Ntdll_Proxy.h"
 #include <shaders/hud_copy/HudCopy_Dx12.h>
 #include <shaders/hud_copy/HudCopy_Vk.h>
@@ -25,14 +25,34 @@ class Nvngx_FG
     static inline std::unique_ptr<HudCopy_Dx12> _hudCopyDx12;
     static inline std::unique_ptr<HudCopy_Vk> _hudCopyVk;
 
+    // Devices the HUD copies were made on, not owned
+    static inline ID3D12Device* _hudCopyDx12Device = nullptr;
+    static inline VkDevice _hudCopyVkDevice = VK_NULL_HANDLE;
+
+    // Provider's callback, the game calls ours with the wrapped handle
+    static inline void* _providerGetCurrentSettings = nullptr;
+
     static IFGNvngx* getProvider();
+    static void WrapProviderCallbacks(NVSDK_NGX_Parameter* InParameters);
+    static void PrepareHudCopyVk(VkDevice InDevice, VkPhysicalDevice InPD);
 
   public:
+    static void VkDeviceDestroyed(VkDevice device);
+
     static int getMaxFakeFramesCount();
+    static int streamlineMaxFakeFramesCount(API api);
+    static int limitToProvider(int count);
     static bool isDx12Available();
     static bool isVulkanAvailable();
     static feature_version version();
     static feature_version extraVersion();
+    static bool supportsDispatchFlags();
+    static bool supportsInterpolationTime();
+    static VkImageLayout vkInputLayout();
+
+    // Optional unsigned int parameter for VULKAN_EvaluateFeature: the VkImageLayout the caller hands DLSSG.Depth,
+    // MVecs and HUDLess over in, when it isn't Streamline's
+    static constexpr const char* InputLayoutParameter = "OptiScaler.DLSSG.InputLayout";
 
     // TODO: nukem-specific, unify
     static void setDebugView(bool enabled);

@@ -138,17 +138,22 @@ inline HRESULT AntiLag2::al2_sleep()
     return result;
 }
 
+// HACK: To make AL2 somewhat work with MFG
 void AntiLag2::set_fg_type(bool interpolated, uint64_t frame_id)
 {
-    AMD::AntiLag2DX12::SetFrameGenFrameType(&dx12_ctx, interpolated);
+    const bool afterGenerated = std::exchange(previous_interpolated, interpolated);
+
+    if (afterGenerated || interpolated)
+        AMD::AntiLag2DX12::SetFrameGenFrameType(&dx12_ctx, true);
+
+    if (afterGenerated || !interpolated)
+        AMD::AntiLag2DX12::SetFrameGenFrameType(&dx12_ctx, false);
 }
 
 bool AntiLag2::init(IUnknown* pDevice)
 {
     if (!dx12_ctx.m_pAntiLagAPI && !dx11_ctx.m_pAntiLagAPI && pDevice)
     {
-        ID3D12Device* device = nullptr;
-
         // Specifically for Linux where the amdxc64.dll may not be loaded yet
         {
             std::scoped_lock lock(amdxc64_load_mutex);
@@ -156,12 +161,12 @@ bool AntiLag2::init(IUnknown* pDevice)
             amdxc64_load_times++;
         }
 
-        HRESULT hr = pDevice->QueryInterface(__uuidof(ID3D12Device), reinterpret_cast<void**>(&device));
+        HRESULT hr = pDevice->QueryInterface(__uuidof(ID3D12Device), reinterpret_cast<void**>(&dx12_device));
         if (hr == S_OK)
         {
             Amdxc64Hooks::giveGameAl2Proxy = false;
             ScopedSkipVulkanHooks skipVulkanHooks {};
-            HRESULT init_return = AMD::AntiLag2DX12::Initialize(&dx12_ctx, device);
+            HRESULT init_return = AMD::AntiLag2DX12::Initialize(&dx12_ctx, dx12_device);
             Amdxc64Hooks::giveGameAl2Proxy = true;
             if (init_return == S_OK)
             {
@@ -175,6 +180,8 @@ bool AntiLag2::init(IUnknown* pDevice)
                 if (Util::IsWine())
                     LOG_WARN("Anti-Lag 2 under Wine/Proton: Proton's amdxc64 gave no Anti-Lag interface (needs a "
                              "vkd3d-proton with VK_AMD_anti_lag; PROTON_FSR4_UPGRADE turns it off), LatencyFlex instead");
+                dx12_device->Release();
+                dx12_device = nullptr;
             }
         }
         else
@@ -203,16 +210,6 @@ bool AntiLag2::init(IUnknown* pDevice)
 
 void AntiLag2::deinit()
 {
-    {
-        std::scoped_lock lock(amdxc64_load_mutex);
-
-        const auto module = GetModuleHandleA("amdxc64.dll");
-        for (uint64_t i = 0; i < amdxc64_load_times; i++)
-            FreeLibrary(module);
-
-        amdxc64_load_times = 0;
-    }
-
     if (dx12_ctx.m_pAntiLagAPI)
     {
         // WAR for AL2 not deiniting properly when it's enabled
@@ -222,8 +219,26 @@ void AntiLag2::deinit()
             LOG_INFO("FSR Anti-Lag 2.0 DX12 deinitialized");
     }
 
+    // Held while the context lives
+    if (dx12_device != nullptr)
+    {
+        dx12_device->Release();
+        dx12_device = nullptr;
+    }
+
     if (dx11_ctx.m_pAntiLagAPI && !AMD::AntiLag2DX11::DeInitialize(&dx11_ctx))
         LOG_INFO("FSR Anti-Lag 2.0 DX11 deinitialized");
+
+    // AntiLag 2 calls run in amdxc64, unloaded only after them
+    {
+        std::scoped_lock lock(amdxc64_load_mutex);
+
+        const auto module = GetModuleHandleA("amdxc64.dll");
+        for (uint64_t i = 0; i < amdxc64_load_times; i++)
+            FreeLibrary(module);
+
+        amdxc64_load_times = 0;
+    }
 }
 
 void* AntiLag2::get_tech_context()
@@ -293,8 +308,6 @@ void AntiLag2::set_async_marker(IUnknown* pCommandQueue, const MarkerParams& mar
 {
     if (marker_params.marker_type == MarkerType::OUT_OF_BAND_PRESENT_START)
     {
-        static uint64_t previous_frame_id = marker_params.frame_id;
-
         // A repeated frame id means an interpolated frame only while the game's markers advance it. When frame generation
         // stops, the game's markers can stop with it (DLSSG output's Reflex) and the id freezes: every present was then
         // marked interpolated and the driver held each one about 100 ms (The Sims 4, RX 9070 XT).
@@ -315,7 +328,9 @@ void AntiLag2::set_async_marker(IUnknown* pCommandQueue, const MarkerParams& mar
             OpenFG::PacerOwnFrames() >= 3 || OpenFG::PacerOwnRecently() || OpenFG::MultiplierChangedRecently() ||
             OpenFG::PacerDynamic();
         const bool multiFrame = ReflexHooks::dlssgFrameCountToGenerate() > 1 || pacer;
-        const bool repeated = previous_frame_id == marker_params.frame_id && !presentMarkersStalled;
+
+        // A present with the previous one's frame id is a generated frame
+        const bool repeated = previous_oob_frame_id == marker_params.frame_id && !presentMarkersStalled;
 
         // 4X and up: the driver's Anti-Lag waits inside every Present, up to 200 ms, for the GPU to reach the first work
         // of one of the last 6 presents (amdxc64, OpenFG FASE10-PACING), unless frame generation was declared within
@@ -326,6 +341,6 @@ void AntiLag2::set_async_marker(IUnknown* pCommandQueue, const MarkerParams& mar
             set_fg_type(true, marker_params.frame_id);
 
         set_fg_type(!multiFrame && marker_params.interpolated.value_or(repeated), marker_params.frame_id);
-        previous_frame_id = marker_params.frame_id;
+        previous_oob_frame_id = marker_params.frame_id;
     }
 }

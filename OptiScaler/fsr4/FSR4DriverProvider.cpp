@@ -6,6 +6,7 @@
 
 #include <proxies/KernelBase_Proxy.h>
 #include <proxies/Ntdll_Proxy.h>
+#include <misc/IdentifyGpu.h>
 
 #include <detours/detours.h>
 
@@ -56,7 +57,20 @@ HMODULE LoadDriverDll(const wchar_t* name)
         }
     }
 
+    // Systems with two GPUs of a vendor have a driver package for each, the primary GPU's goes first
+    auto primaryStore = IdentifyGpu::getPrimaryGpu().driverStore;
+    std::vector<std::filesystem::path> storePaths;
+
+    if (!primaryStore.empty())
+        storePaths.push_back(primaryStore);
+
     for (const auto& [luid, path] : Util::GetDriverStore())
+    {
+        if (path != primaryStore)
+            storePaths.push_back(path);
+    }
+
+    for (const auto& path : storePaths)
     {
         auto dllPath = path / name;
         LOG_DEBUG("Trying to load: {}", wstring_to_string(dllPath.c_str()));
@@ -138,6 +152,27 @@ BOOL CALLBACK PatchGetModuleHandleW(PVOID pContext, DWORD nOrdinal, LPCSTR pszFu
 
 } // namespace
 
+void AddDriverToVersionList(std::vector<uint64_t>& ids, std::vector<const char*>& names, uint64_t driverId,
+                            const char* driverName, DriverListing listing)
+{
+    // FFX SDK modules can get the driver provider on their own
+    if (std::ranges::find(ids, driverId) != ids.end())
+        return;
+
+    auto driverVersion = ProviderVersion(driverId);
+    auto isOlder = [driverVersion](uint64_t id) { return ProviderVersion(id) < driverVersion; };
+
+    if (listing == DriverListing::WhenNewestUpscaler && !std::ranges::all_of(ids, isOlder))
+    {
+        LOG_DEBUG("Not listing driver provider {}, the FFX SDK has a newer or equal one", driverName);
+        return;
+    }
+
+    auto index = std::distance(ids.begin(), std::ranges::find_if(ids, isOlder));
+    ids.insert(ids.begin() + index, driverId);
+    names.insert(names.begin() + index, driverName);
+}
+
 FSR4DriverDll::FSR4DriverDll(const wchar_t* name, std::vector<std::wstring> sdkModules)
     : _name(name), _sdkModules(std::move(sdkModules))
 {
@@ -184,6 +219,8 @@ HMODULE FSR4DriverDll::Load()
                                ExternalProviderData data {};
                                data.structVersion = 2;
                                data.descType = FFX_API_CREATE_CONTEXT_DESC_TYPE_UPSCALE;
+                               static std::mutex primingMutex;
+                               std::scoped_lock primingLock(primingMutex);
 
                                primingDll = module;
                                auto result = UpdateFfxApiProvider(&data, ExternalProviderData::SizeFor(2));

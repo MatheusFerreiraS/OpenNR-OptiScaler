@@ -316,6 +316,11 @@ class StreamlineHooks
     static inline std::mutex mutexHookPcl;
     static inline HMODULE hookedPclModule = nullptr;
 
+    static void unhookDlssd();
+    static void hookDlssd(HMODULE slDlssd);
+    static inline std::mutex mutexHookDlssd;
+    static inline HMODULE hookedDlssdModule = nullptr;
+
     static void unhookCommon();
     static void hookCommon(HMODULE slCommon);
     static inline std::mutex mutexHookCommon;
@@ -333,6 +338,7 @@ class StreamlineHooks
     static bool isCommonHooked();
     static bool isPclHooked();
     static bool isReflexHooked();
+    static bool isDlssdHooked();
 
     static RRSignalTagDiagnostics getRRSignalTagDiagnostics();
     static Microsoft::WRL::ComPtr<ID3D12Resource> getRRTaggedD3D12Resource(RRTaggedSignal signal);
@@ -378,6 +384,7 @@ class StreamlineHooks
         Reflex,
         Pcl,
         Common,
+        Dlssd,
         Count
     };
 
@@ -511,6 +518,12 @@ class StreamlineHooks
     static sl::Result hkslDLSSGetOptimalSettings(const sl::DLSSOptions& options, sl::DLSSOptimalSettings& settings);
     static void* hkdlss_slGetPluginFunction(PFN_slGetPluginFunction original, const char* functionName, void* caller);
 
+    // DLSSD
+    inline static PFN_slOnPluginLoad o_dlssd_slOnPluginLoad = nullptr;
+
+    static bool hkdlssd_slOnPluginLoad(sl::param::IParameters* params, const char* loaderJSON, const char** pluginJSON);
+    static void* hkdlssd_slGetPluginFunction(PFN_slGetPluginFunction original, const char* functionName, void* caller);
+
     // DLSSG
     inline static PFN_slOnPluginLoad o_dlssg_slOnPluginLoad = nullptr;
     inline static PFN_slGetPluginJSONConfig_sl1 o_dlssg_slGetPluginJSONConfig_sl1 = nullptr;
@@ -538,6 +551,7 @@ class StreamlineHooks
 
     // Reflex
     inline static sl::ReflexMode reflexGamesLastMode = sl::ReflexMode::eOff;
+    inline static sl::ReflexOptions reflexGamesLastOptions {};
     inline static PFN_slSetConstants_sl1 o_reflex_slSetConstants_sl1 = nullptr;
     inline static PFN_slOnPluginLoad o_reflex_slOnPluginLoad = nullptr;
     inline static decltype(&slReflexSetOptions) o_slReflexSetOptions = nullptr;
@@ -587,6 +601,7 @@ class StreamlineHooks
     VALIDATE_MEMBER_HOOK(hkslGetNativeInterface, decltype(&slGetNativeInterface))
     VALIDATE_MEMBER_HOOK(hkslSetD3DDevice, decltype(&slSetD3DDevice))
     VALIDATE_MEMBER_HOOK(hkdlss_slOnPluginLoad, PFN_slOnPluginLoad)
+    VALIDATE_MEMBER_HOOK(hkdlssd_slOnPluginLoad, PFN_slOnPluginLoad)
     VALIDATE_MEMBER_HOOK(hkslDLSSGetOptimalSettings, decltype(&slDLSSGetOptimalSettings))
     VALIDATE_MEMBER_HOOK(hkdlssg_slOnPluginLoad, PFN_slOnPluginLoad)
     VALIDATE_MEMBER_HOOK(hkslSetConstants, decltype(&slSetConstants))

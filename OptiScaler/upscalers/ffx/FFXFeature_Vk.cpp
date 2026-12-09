@@ -104,11 +104,16 @@ static inline FfxApiResourceDescription ffxApiGetImageResourceDescriptionVKLocal
     if (vkResource->ReadWrite)
         resourceDescription.usage |= FFX_API_RESOURCE_USAGE_UAV;
 
-    // depth use
-    if ((vkResource->Resource.ImageViewInfo.SubresourceRange.aspectMask & VK_IMAGE_ASPECT_DEPTH_BIT) > 0)
+    // Some games pass depth with a color aspect, FFX picks the view format from these flags
+    const auto format = vkResource->Resource.ImageViewInfo.Format;
+    const auto aspectMask = vkResource->Resource.ImageViewInfo.SubresourceRange.aspectMask;
+    const bool stencilFormat = format == VK_FORMAT_D16_UNORM_S8_UINT || format == VK_FORMAT_D24_UNORM_S8_UINT ||
+                               format == VK_FORMAT_D32_SFLOAT_S8_UINT;
+
+    if ((aspectMask & VK_IMAGE_ASPECT_DEPTH_BIT) > 0 || ffxApiIsDepthFormat(format))
         resourceDescription.usage |= FFX_API_RESOURCE_USAGE_DEPTHTARGET;
 
-    if ((vkResource->Resource.ImageViewInfo.SubresourceRange.aspectMask & VK_IMAGE_ASPECT_STENCIL_BIT) > 0)
+    if ((aspectMask & VK_IMAGE_ASPECT_STENCIL_BIT) > 0 || stencilFormat)
         resourceDescription.usage |= FFX_API_RESOURCE_USAGE_STENCILTARGET;
 
     resourceDescription.type = FFX_API_RESOURCE_TYPE_TEXTURE2D;
@@ -122,17 +127,35 @@ static inline FfxApiResourceDescription ffxApiGetImageResourceDescriptionVKLocal
     return resourceDescription;
 }
 
-FFXFeatureVk::FFXFeatureVk(unsigned int InHandleId, NVSDK_NGX_Parameter* InParameters)
+FFXFeatureVk::FFXFeatureVk(unsigned int InHandleId, NVSDK_NGX_Parameter* InParameters,
+                           const std::string& customUpscaler)
     : FFXFeature(InHandleId, InParameters), IFeature_Vk(InHandleId, InParameters), IFeature(InHandleId, InParameters)
 {
-    _moduleLoaded = FfxApiProxy::InitFfxVk();
+    // Regular dlls go first, so their name lookups don't find the custom dll
+    FfxApiProxy::InitFfxVk();
+
+    if (!customUpscaler.empty())
+    {
+        _customUpscaler = FfxApiProxy::LoadCustomUpscalerVk(customUpscaler);
+        _moduleLoaded = _customUpscaler != nullptr;
+
+        if (_moduleLoaded)
+            LOG_INFO("Custom FFX Vulkan upscaler {} methods loaded!", customUpscaler);
+        else
+            ImGui::InsertNotification(
+                { ImGuiToastType::Error, 10000, "Can't load custom upscaler %s", customUpscaler.c_str() });
+
+        return;
+    }
+
+    _moduleLoaded = FfxApiProxy::IsSRReadyVk();
 
     if (_moduleLoaded)
-        LOG_INFO("amd_fidelityfx_vk.dll methods loaded!");
+        LOG_INFO("FFX Vulkan upscaler methods loaded!");
     else
-        LOG_ERROR("Can't load amd_fidelityfx_vk.dll methods!");
+        LOG_ERROR("Can't load FFX Vulkan upscaler methods!");
 
-    // Driver provided FSR 4 works without amd_fidelityfx_vk.dll
+    // Driver provided FSR 4 works without the FFX SDK
     if (FSR4DriverProviderVk::Init())
         _moduleLoaded = true;
 }
@@ -195,16 +218,7 @@ bool FFXFeatureVk::InitFFX(const NVSDK_NGX_Parameter* InParameters)
     {
         ScopedSkipSpoofingGlobal skipSpoofingGlobal {};
 
-        if (!QueryVersionsVulkan() || State::Instance().ffxUpscalerVersionsVk.ids.empty())
-        {
-            LOG_ERROR("No FFX upscalers reported!");
-            return false;
-        }
-
-        InitFlags();
-
         ffxCreateBackendVKDesc backendDesc = { 0 };
-        backendDesc.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_BACKEND_VK;
         backendDesc.vkDevice = Device;
         backendDesc.vkPhysicalDevice = PhysicalDevice;
 
@@ -213,23 +227,41 @@ bool FFXFeatureVk::InitFFX(const NVSDK_NGX_Parameter* InParameters)
         else
             backendDesc.vkDeviceProcAddr = GDPA;
 
+        // The device is used for filtering out unsupported upscalers (FSR4), the fields after the header are
+        // VkDeviceContext of FFX SDK 2.x
+        auto& versions =
+            _customUpscaler != nullptr ? _customUpscaler->versions : State::Instance().ffxUpscalerVersionsVk;
+
+        if (!QueryVersionsVulkan(&backendDesc.vkDevice, _customUpscaler) || versions.ids.empty())
+        {
+            LOG_ERROR("No FFX upscalers reported!");
+            return false;
+        }
+
+        InitFlags();
+
         _contextDesc.header.pNext = &backendDesc.header;
 
-        if (Config::Instance()->FfxUpscalerIndex.value_or_default() < 0 ||
-            Config::Instance()->FfxUpscalerIndex.value_or_default() >=
-                State::Instance().ffxUpscalerVersionsVk.ids.size())
-            Config::Instance()->FfxUpscalerIndex.set_volatile_value(0);
+        auto& upscalerIndex =
+            Config::Instance()->FfxUpscalerIndexFor(_customUpscaler != nullptr ? _customUpscaler->name : "");
+
+        if (upscalerIndex.value_or_default() < 0 || upscalerIndex.value_or_default() >= versions.ids.size())
+            upscalerIndex.set_volatile_value(0);
 
         ffxOverrideVersion ov = { 0 };
         ov.header.type = FFX_API_DESC_TYPE_OVERRIDE_VERSION;
-        ov.versionId =
-            State::Instance().ffxUpscalerVersionsVk.ids[Config::Instance()->FfxUpscalerIndex.value_or_default()];
+        ov.versionId = versions.ids[upscalerIndex.value_or_default()];
 
         ffxCreateContextDescUpscaleVersionV2 upscaleVersion {};
         upscaleVersion.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_UPSCALE_VERSION_V2;
         upscaleVersion.version = FFX_UPSCALER_VERSION_V2;
 
-        if (FSR4DriverProviderVk::IsAvailable() && ov.versionId == FSR4DriverProviderVk::VersionId())
+        if (_customUpscaler != nullptr)
+        {
+            backendDesc.header.pNext = &ov.header;
+            _ffx = &_customUpscaler->module;
+        }
+        else if (FSR4DriverProviderVk::IsAvailable() && ov.versionId == FSR4DriverProviderVk::VersionId())
         {
             if (!FSR4DriverProviderVk::IsSupported(Device, PhysicalDevice, backendDesc.vkDeviceProcAddr))
             {
@@ -239,20 +271,21 @@ bool FFXFeatureVk::InitFFX(const NVSDK_NGX_Parameter* InParameters)
 
             LOG_INFO("Using driver provided FSR {}", FSR4DriverProviderVk::VersionName());
 
-            // Driver only recognizes the SDK 2.x backend type, version override is not needed
-            backendDesc.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_BACKEND_VK_V2;
+            // Version override is not needed
             backendDesc.header.pNext = &upscaleVersion.header;
             _ffx = FSR4DriverProviderVk::Module();
         }
         else
         {
             backendDesc.header.pNext = &ov.header;
-            _ffx = FfxApiProxy::VkFfxModule();
+            _ffx = FfxApiProxy::VkFfxModule_SR();
         }
+
+        backendDesc.header.type = FfxApiProxy::VkBackendType(_ffx);
 
         if (_ffx->CreateContext == nullptr)
         {
-            LOG_ERROR("amd_fidelityfx_vk.dll is not loaded!");
+            LOG_ERROR("FFX Vulkan upscaler is not loaded!");
             return false;
         }
 
@@ -266,10 +299,11 @@ bool FFXFeatureVk::InitFFX(const NVSDK_NGX_Parameter* InParameters)
         }
     }
 
-    auto version =
-        State::Instance().ffxUpscalerVersionsVk.names[Config::Instance()->FfxUpscalerIndex.value_or_default()];
+    auto& versions = _customUpscaler != nullptr ? _customUpscaler->versions : State::Instance().ffxUpscalerVersionsVk;
+    auto& upscalerIndex =
+        Config::Instance()->FfxUpscalerIndexFor(_customUpscaler != nullptr ? _customUpscaler->name : "");
     _name = "FSR";
-    parse_version(version);
+    parse_version(versions.names[upscalerIndex.value_or_default()]);
 
     SetInit(true);
 
@@ -304,14 +338,14 @@ bool FFXFeatureVk::EvaluateInternal(VkCommandBuffer InCmdBuffer, NVSDK_NGX_Param
         params.flags = FFX_UPSCALE_FLAG_DRAW_DEBUG_VIEW;
 
     if (Config::Instance()->FsrNonLinearPQ.value_or_default())
-        params.flags = FFX_UPSCALE_FLAG_NON_LINEAR_COLOR_PQ;
+        params.flags |= FFX_UPSCALE_FLAG_NON_LINEAR_COLOR_PQ;
     else if (Config::Instance()->FsrNonLinearSRGB.value_or_default())
-        params.flags = FFX_UPSCALE_FLAG_NON_LINEAR_COLOR_SRGB;
+        params.flags |= FFX_UPSCALE_FLAG_NON_LINEAR_COLOR_SRGB;
 
     InParameters->Get(NVSDK_NGX_Parameter_Jitter_Offset_X, &params.jitterOffset.x);
     InParameters->Get(NVSDK_NGX_Parameter_Jitter_Offset_Y, &params.jitterOffset.y);
 
-    unsigned int reset;
+    unsigned int reset = 0;
     InParameters->Get(NVSDK_NGX_Parameter_Reset, &reset);
     params.reset = (reset == 1);
 
@@ -323,6 +357,7 @@ bool FFXFeatureVk::EvaluateInternal(VkCommandBuffer InCmdBuffer, NVSDK_NGX_Param
 
     NVSDK_NGX_Resource_VK* paramColor = nullptr;
     InParameters->Get(NVSDK_NGX_Parameter_Color, (void**) &paramColor);
+    paramColor = SubrectInput(InCmdBuffer, paramColor, SubrectSlot::Color);
     paramColor = ClampColorInput(InCmdBuffer, paramColor);
 
     if (paramColor)
@@ -339,8 +374,9 @@ bool FFXFeatureVk::EvaluateInternal(VkCommandBuffer InCmdBuffer, NVSDK_NGX_Param
         return false;
     }
 
-    NVSDK_NGX_Resource_VK* paramVelocity;
+    NVSDK_NGX_Resource_VK* paramVelocity = nullptr;
     InParameters->Get(NVSDK_NGX_Parameter_MotionVectors, (void**) &paramVelocity);
+    paramVelocity = SubrectInput(InCmdBuffer, paramVelocity, SubrectSlot::MV);
 
     if (paramVelocity)
     {
@@ -372,7 +408,7 @@ bool FFXFeatureVk::EvaluateInternal(VkCommandBuffer InCmdBuffer, NVSDK_NGX_Param
         return false;
     }
 
-    NVSDK_NGX_Resource_VK* paramOutput;
+    NVSDK_NGX_Resource_VK* paramOutput = nullptr;
     InParameters->Get(NVSDK_NGX_Parameter_Output, (void**) &paramOutput);
 
     if (paramOutput)
@@ -389,8 +425,9 @@ bool FFXFeatureVk::EvaluateInternal(VkCommandBuffer InCmdBuffer, NVSDK_NGX_Param
         return false;
     }
 
-    NVSDK_NGX_Resource_VK* paramDepth;
+    NVSDK_NGX_Resource_VK* paramDepth = nullptr;
     InParameters->Get(NVSDK_NGX_Parameter_Depth, (void**) &paramDepth);
+    paramDepth = SubrectInput(InCmdBuffer, paramDepth, SubrectSlot::Depth);
 
     if (paramDepth)
     {
@@ -439,9 +476,15 @@ bool FFXFeatureVk::EvaluateInternal(VkCommandBuffer InCmdBuffer, NVSDK_NGX_Param
 
     NVSDK_NGX_Resource_VK* paramReactiveMask = nullptr;
     InParameters->Get("FSR.reactive", (void**) &paramReactiveMask);
+    // The DLSS subrect base is for the bias mask, not for the FSR mask
+    paramReactiveMask = MaskInput(paramReactiveMask);
 
     NVSDK_NGX_Resource_VK* paramReactiveMask2 = nullptr;
     InParameters->Get(NVSDK_NGX_Parameter_DLSS_Input_Bias_Current_Color_Mask, (void**) &paramReactiveMask2);
+
+    // Used only without the FSR mask
+    if (paramReactiveMask == nullptr)
+        paramReactiveMask2 = SubrectInput(InCmdBuffer, MaskInput(paramReactiveMask2), SubrectSlot::Mask);
 
     if (!Config::Instance()->DisableReactiveMask.value_or(paramReactiveMask == nullptr &&
                                                           paramReactiveMask2 == nullptr))

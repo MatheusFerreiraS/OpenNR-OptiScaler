@@ -19,7 +19,7 @@
 #include <Config.h>
 #include <State.h>
 #include <Logger.h>
-#include <proxies/NVNGX_Proxy.h>
+#include <proxies/Nvngx_Proxy.h>
 #include "ColorEncoding.h"
 #include "AmdLookShader.h"
 #include "RtgiNative.h"

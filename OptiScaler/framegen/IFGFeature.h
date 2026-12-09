@@ -74,7 +74,9 @@ class IFGFeature
     UINT _reset[BUFFER_COUNT] = {};
 
     UINT64 _frameCount = 0;
+    bool _allowLowerFrameId = false;
     UINT64 _lastDispatchedFrame = 0;
+    UINT64 _presentFrame = 0; // The frame the next present shows, from inputs that know it, 0 = unknown
     UINT64 _lastFGFrame = 0;
     bool _waitingNewFrameData = false;
     int _framesToInterpolate = -1;
@@ -115,6 +117,7 @@ class IFGFeature
     }
 
     int GetDispatchIndex(UINT64& willDispatchFrame);
+    UINT64 NextDispatchFrame();
 
     // The frame's camera and the mouse input since its simulation start, for the reprojection of the presented frame
     // Depth and motion vector sizes are left to the caller
@@ -155,8 +158,11 @@ class IFGFeature
     void SetExecuted(int index = -1);
     bool WaitingExecution(int index = -1);
 
+    // Also true while it waits for the game to send frame data again, like in menus
     bool IsActive();
     bool IsPaused();
+    // Generating frames right now, for showing the FG state
+    bool IsGenerating();
     bool IsDispatched();
     bool IsLowResMV();
     bool IsAsync();
@@ -166,6 +172,7 @@ class IFGFeature
     bool IsInfiniteDepth();
 
     void SetFrameCount(UINT64 frameId);
+    void SetPresentFrame(UINT64 frame);
     void SetJitter(float x, float y, int index = -1);
     void SetMVScale(float x, float y, int index = -1);
     void SetCameraValues(float nearValue, float farValue, float vFov, float aspectRatio, float meterFactor = 0.0f,

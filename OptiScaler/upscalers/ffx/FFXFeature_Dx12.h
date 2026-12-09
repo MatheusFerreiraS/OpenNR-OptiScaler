@@ -15,6 +15,9 @@ class FFXFeatureDx12 : public FFXFeature, public IFeature_Dx12
 
     std::unique_ptr<ColorClamp_Dx12> _colorClamp;
 
+    // Custom upscaler dll, nullptr for the regular FFX ones
+    CustomFfxModule* _customUpscaler = nullptr;
+
     // Module running the context, to see which FSR 4 model it picked
     HMODULE _upscalerModule = nullptr;
 
@@ -27,7 +30,7 @@ class FFXFeatureDx12 : public FFXFeature, public IFeature_Dx12
     bool InitFFX(const NVSDK_NGX_Parameter* InParameters);
 
   public:
-    FFXFeatureDx12(unsigned int InHandleId, NVSDK_NGX_Parameter* InParameters);
+    FFXFeatureDx12(unsigned int InHandleId, NVSDK_NGX_Parameter* InParameters, const std::string& customUpscaler = "");
 
     bool InitInternal(ID3D12GraphicsCommandList* InCommandList, NVSDK_NGX_Parameter* InParameters) override;
     bool EvaluateInternal(ID3D12GraphicsCommandList* InCommandList, NVSDK_NGX_Parameter* InParameters) override;

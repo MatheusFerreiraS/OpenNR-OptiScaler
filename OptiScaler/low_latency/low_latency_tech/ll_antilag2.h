@@ -10,6 +10,7 @@ class AntiLag2 : public LowLatencyTech
   private:
     AMD::AntiLag2DX12::Context dx12_ctx = {};
     AMD::AntiLag2DX11::Context dx11_ctx = {};
+    ID3D12Device* dx12_device = nullptr;
 
     std::mutex amdxc64_load_mutex;
     uint64_t amdxc64_load_times = 0;
@@ -23,6 +24,8 @@ class AntiLag2 : public LowLatencyTech
     // OptiScaler's present count at the last PRESENT_START marker (0 before the first)
     std::atomic<uint64_t> last_present_marker_framecount = 0;
     const uint64_t present_marker_stall_threshold = 3;
+    uint64_t previous_oob_frame_id = INVALID_ID;
+    bool previous_interpolated = false;
 
     HRESULT al2_sleep();
 
