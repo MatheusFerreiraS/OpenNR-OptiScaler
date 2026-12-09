@@ -314,7 +314,7 @@ class Config
     CustomOptional<bool> DlssNrPresent { false };
     // mochizuki before or after SR on D3D12, with NR on when the game starts: its network is built at the first Present,
     // before the game sizes its texture streaming to the VRAM left, instead of at the first upscaled frame.
-    CustomOptional<bool> DlssNrReserveAtStart { true };
+    CustomOptional<bool> DlssNrReserveAtStart { false };
     // Run the NR pass on the upscaler's colour input, at render resolution, immediately before SR.
     // Off preserves the v0.2.0 post-upscale placement.
     CustomOptional<bool> DlssNrRunBeforeSr { false };
