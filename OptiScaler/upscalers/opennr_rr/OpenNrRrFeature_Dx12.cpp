@@ -195,6 +195,35 @@ uint32_t EditFromConfig(std::string* why)
     return why->empty() ? edit : ONR_RR_EDIT_OFF;
 }
 
+// D3D12 backend: why mochizuki on the denoised image is off this frame (empty: it runs), logged once per change and
+// shown in the menu
+void NoteDenoisedOff(const std::string& why)
+{
+    static std::string logged;
+    if (why == logged)
+        return;
+    logged = why;
+    if (why.empty())
+        LOG_INFO("OpenRR: mochizuki on the denoised image runs");
+    else
+    {
+        LOG_INFO("OpenRR: mochizuki on the denoised image is not running: {}", why);
+        Denoised().SetStatus("not running: " + why);
+    }
+}
+
+std::string SplitReason(ID3D12GraphicsCommandList* list)
+{
+    DlssNr::Submission::ILogicalCommandList* logical = nullptr;
+    if (FAILED(list->QueryInterface(__uuidof(DlssNr::Submission::ILogicalCommandList),
+                                    reinterpret_cast<void**>(&logical))) ||
+        logical == nullptr)
+        return "not OptiScaler's list";
+    std::string reason = logical->SplitRejectionReason();
+    logical->Release();
+    return reason;
+}
+
 void Transition(ID3D12GraphicsCommandList* list, ID3D12Resource* resource, D3D12_RESOURCE_STATES before,
                 D3D12_RESOURCE_STATES after)
 {
@@ -1346,6 +1375,7 @@ bool OpenNrRrFeatureDx12::EvaluateD3d12(ID3D12GraphicsCommandList* InCommandList
 
     std::string why;
     uint32_t edit = s_api2.PrepareDenoised != nullptr ? EditFromConfig(&why) : ONR_RR_EDIT_OFF;
+    const bool wanted = edit != ONR_RR_EDIT_OFF;
     ID3D12GraphicsCommandList* list = InCommandList;
     DlssNr::Submission::ILogicalCommandList* logical = nullptr;
 
@@ -1353,18 +1383,22 @@ bool OpenNrRrFeatureDx12::EvaluateD3d12(ID3D12GraphicsCommandList* InCommandList
     {
         // the split and the between slot know only OptiScaler's proxy, under any layer that wraps the list
         ID3D12GraphicsCommandList* proxied = nullptr;
-        if (SUCCEEDED(InCommandList->QueryInterface(__uuidof(DlssNr::Submission::ILogicalCommandList),
-                                                    reinterpret_cast<void**>(&logical))) &&
-            logical != nullptr && !logical->IsSplitIneligible() &&
-            SUCCEEDED(logical->QueryInterface(IID_PPV_ARGS(&proxied))) && proxied != nullptr)
+        if (FAILED(InCommandList->QueryInterface(__uuidof(DlssNr::Submission::ILogicalCommandList),
+                                                 reinterpret_cast<void**>(&logical))) ||
+            logical == nullptr)
+            why = "the game's command list is not OptiScaler's (the submission proxies are off)";
+        else if (logical->IsSplitIneligible())
+            why = std::format("the game's command list cannot be split ({})", logical->SplitRejectionReason());
+        else if (FAILED(logical->QueryInterface(IID_PPV_ARGS(&proxied))) || proxied == nullptr)
+            why = "the game's command list gave no list behind the proxy";
+        else
         {
             proxied->Release(); // the game holds the list for this evaluate
             list = proxied;
         }
-        else
-        {
+
+        if (!why.empty())
             edit = ONR_RR_EDIT_OFF;
-        }
 
         if (logical != nullptr)
             logical->Release();
@@ -1404,7 +1438,8 @@ bool OpenNrRrFeatureDx12::EvaluateD3d12(ID3D12GraphicsCommandList* InCommandList
             _jobList = list;
         }
         else
-            LOG_WARN("OpenRR: the split for the NR on the output was refused (hr {:#x}); frame without NR", (uint32_t) hr);
+            why = std::format("the split for the NR on the output was refused (hr {:#x}, {})", (uint32_t) hr,
+                              SplitReason(list));
     }
     else if (job != nullptr)
     {
@@ -1415,7 +1450,8 @@ bool OpenNrRrFeatureDx12::EvaluateD3d12(ID3D12GraphicsCommandList* InCommandList
         if (split)
             format = RecordDenoisedNr(*InParameters, frame, job, &image);
         else
-            LOG_WARN("OpenRR: the split for the denoised image was refused (hr {:#x}); frame without NR", (uint32_t) hr);
+            why = std::format("the split for the denoised image was refused (hr {:#x}, {})", (uint32_t) hr,
+                              SplitReason(list));
 
         if (const int32_t rc = s_recordPost(_context, job, list, format); rc != ONR_RR_OK)
         {
@@ -1433,6 +1469,10 @@ bool OpenNrRrFeatureDx12::EvaluateD3d12(ID3D12GraphicsCommandList* InCommandList
             _jobList = list;
         }
     }
+
+    // why is empty with NrOnDenoised off, so that stays quiet
+    if (wanted || !why.empty())
+        NoteDenoisedOff(why);
 
     _hasColor = true;
     _hasDepth = true;

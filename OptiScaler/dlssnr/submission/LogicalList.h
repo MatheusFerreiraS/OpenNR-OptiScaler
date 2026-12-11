@@ -143,6 +143,7 @@ class LogicalList
     uint64_t Generation() const { return generation; }
     Phase GetPhase() const { return phase; }
     bool WasSplit() const { return split; }
+    ID3D12GraphicsCommandList* Producer() const { return producer; }
 
     ID3D12GraphicsCommandList* Current() const
     {
