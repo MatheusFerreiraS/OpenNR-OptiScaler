@@ -728,8 +728,11 @@ struct Context
         if (neural && !backend && !mochizuki && !runtimeLoaded)
         {
             if (DlssNr::Backend::ActiveKindFromConfig() == DlssNr::Backend::Kind::Mochizuki)
+            {
+                DlssNr::AmdBridge::ReleaseForPresent();
                 mochizuki = std::make_unique<DlssNr::Backend::LmxxfBackend>(device.Get(), queue.Get(), directory,
                                                                             L"MochizukiNrRuntime.dll", true);
+            }
             else // Its own runtime files: the upscaler path may load dlssnr_amd_pass1-3.dll in the same session.
                 backend = new AmdPreSr::Backend(device.Get(), queue.Get(), directory, L"dlssnr_amd_present");
             runtimeLoaded = true;

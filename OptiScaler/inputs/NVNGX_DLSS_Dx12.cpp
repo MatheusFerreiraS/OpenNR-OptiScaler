@@ -826,6 +826,9 @@ static NVSDK_NGX_Result TryCreateOptiFeature(ID3D12GraphicsCommandList* InCmdLis
         state.currentFeature = feature;
         evalCounter = 0;
         UpscalerInputsDx12::Reset();
+        DlssNr::AmdBridge::ReserveForUpscaler(D3D12Device, feature->RenderWidth(), feature->RenderHeight(),
+                                              feature->DisplayWidth(), feature->DisplayHeight(),
+                                              upscalerBackend == Upscaler::OpenNrRr);
     }
     else
     {

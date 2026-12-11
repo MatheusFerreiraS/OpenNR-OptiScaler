@@ -842,42 +842,65 @@ static DlssNr::Backend::Host* StartBackend(ID3D12Device* device, ID3D12CommandQu
     return b;
 }
 
-void ReserveAtStart(IDXGISwapChain* sc, ID3D12CommandQueue* q)
+void ReserveForUpscaler(ID3D12Device* device, UINT renderWidth, UINT renderHeight, UINT outputWidth, UINT outputHeight,
+                        bool openRr)
 {
     static std::atomic<bool> tried { false };
-    if (!sc || !q || tried.exchange(true))
-        return;
     const auto& cfg = *Config::Instance();
-    if (!cfg.DlssNrEnabled.value_or_default() || !cfg.DlssNrReserveAtStart.value_or_default() || Exiting() ||
-        DlssNr::Backend::ActiveKindFromConfig() != DlssNr::Backend::Kind::Mochizuki || !HasFiles())
+    const auto place = DlssNr::Backend::MochizukiPlacementNow();
+    if (!device || !cfg.DlssNrEnabled.value_or_default() || !cfg.DlssNrReserveAtStart.value_or_default() || Exiting() ||
+        DlssNr::Backend::ActiveKindFromConfig() != DlssNr::Backend::Kind::Mochizuki || !HasFiles() ||
+        place == DlssNr::Backend::MochizukiPlace::Present || tried.exchange(true))
         return;
-    // NR without upscaling builds its own network at its first frame; an upscaler already made sizes it at its first.
-    if (DlssNr::Backend::MochizukiPlacementNow() == DlssNr::Backend::MochizukiPlace::Present ||
-        cfg.DlssNrPresent.value_or_default() || State::Instance().currentFeature)
+    const bool after = place == DlssNr::Backend::MochizukiPlace::AfterSr;
+    if (openRr && !after)
     {
-        LOG_INFO("AMD neural: no reservation at start: {}",
-                 State::Instance().currentFeature ? "the upscaler is up already"
-                                                  : "NR without upscaling takes the frames until an upscaler comes");
+        LOG_INFO("AMD neural: no reservation: OpenRR builds its own mochizuki network at its first frame");
         return;
     }
-    DXGI_SWAP_CHAIN_DESC desc {};
-    ID3D12Device* device = nullptr;
-    if (FAILED(sc->GetDesc(&desc)) || !desc.BufferDesc.Width || !desc.BufferDesc.Height ||
-        FAILED(q->GetDevice(IID_PPV_ARGS(&device))))
+    ID3D12CommandQueue* q = s_confirmedRenderQueue.Get();
+    if (!q && (q = reinterpret_cast<ID3D12CommandQueue*>(State::Instance().currentCommandQueue)))
+        q->AddRef();
+    ID3D12Device* queueDevice = nullptr;
+    const bool usable = q && SUCCEEDED(q->GetDevice(IID_PPV_ARGS(&queueDevice))) &&
+                        queueDevice->GetAdapterLuid().LowPart == device->GetAdapterLuid().LowPart &&
+                        queueDevice->GetAdapterLuid().HighPart == device->GetAdapterLuid().HighPart && IsAmd(device);
+    if (queueDevice)
+        queueDevice->Release();
+    if (!usable)
+    {
+        if (q)
+            q->Release();
         return;
+    }
+    // The order Run takes: NR without upscaling's network goes first, as at the upscaler's first frame.
+    std::lock_guard frameGuard(frameMutex);
+    AmdPresentExperimental::ReleaseForUpscaler();
     std::lock_guard initGuard(initMutex);
-    auto b = backend.load();
-    if (IsAmd(device) && !b)
-        b = StartBackend(device, q, DlssNr::Backend::Kind::Mochizuki);
-    device->Release();
+    // A backend that already ran frames has its network.
+    auto b = backend.load() ? nullptr : StartBackend(device, q, DlssNr::Backend::Kind::Mochizuki);
+    q->Release();
     if (!b)
         return;
-    // The swapchain's size, which NR without upscaling, the frame after the upscaler and native resolution (DLAA,
-    // FSR native AA) have, and a float colour: the first frame of another size or format rebuilds it, the reserved
-    // network freed first when the VRAM asks for it.
-    const bool reserved = b->Reserve(desc.BufferDesc.Width, desc.BufferDesc.Height, DXGI_FORMAT_R16G16B16A16_FLOAT);
-    LOG_INFO("AMD neural: mochizuki reservation at start for {}x{}: {}", desc.BufferDesc.Width,
-             desc.BufferDesc.Height, reserved ? "made (see mochizuki_nr.log)" : "not made; NR starts at its first frame");
+    // The colour's format comes with the first frame: a float colour is the guess, and another format rebuilds the
+    // network in the same session, the reserved one freed first when the VRAM asks for it.
+    const UINT w = after ? outputWidth : renderWidth, h = after ? outputHeight : renderHeight;
+    const bool reserved = b->Reserve(w, h, DXGI_FORMAT_R16G16B16A16_FLOAT);
+    LOG_INFO("AMD neural: mochizuki reservation for the upscaler at {}x{}: {}", w, h,
+             reserved ? "made (see mochizuki_nr.log)" : "not made; NR starts at its first frame");
+}
+
+void ReleaseForPresent()
+{
+    std::unique_lock frameGuard(frameMutex, std::try_to_lock);
+    auto b = backend.load();
+    if (!frameGuard || !b || Exiting())
+        return;
+    const auto start = GetTickCount64();
+    if (b->ReleaseNetwork())
+        LOG_INFO("AMD neural: NR without upscaling takes NR over; the upscaler path's mochizuki network was released "
+                 "({} ms)",
+                 GetTickCount64() - start);
 }
 
 static bool Run(ID3D12GraphicsCommandList* cmd, NVSDK_NGX_Parameter* params, ID3D12CommandQueue* q, bool afterUpscale,
