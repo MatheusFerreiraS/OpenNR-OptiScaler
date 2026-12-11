@@ -41,6 +41,7 @@
 #include <d3d12shader.h>
 #include <misc/IdentifyGpu.h>
 #include <hooks/GL_Hooks.h>
+#include <framegen/nvngx/Nvngx_OpenFG.h>
 
 #include "Hook_Utils.h"
 
@@ -682,11 +683,35 @@ static HRESULT hkReset(ID3D12GraphicsCommandList* commandList, ID3D12CommandAllo
     return result;
 }
 
+// A failed Close, from whoever made the list (Streamline only says it failed): the first few with the HRESULT, the
+// device removed reason and whether OpenFG's last Evaluate recorded into it
+static void LogFailedClose(ID3D12GraphicsCommandList* commandList, HRESULT result)
+{
+    static std::atomic<int> logged { 0 };
+
+    if (SUCCEEDED(result) || commandList == nullptr || logged.fetch_add(1) >= 5)
+        return;
+
+    HRESULT removed = S_OK;
+    ID3D12Device* device = nullptr;
+
+    if (SUCCEEDED(commandList->GetDevice(IID_PPV_ARGS(&device))))
+    {
+        removed = device->GetDeviceRemovedReason();
+        device->Release();
+    }
+
+    LOG_ERROR("Close failed on list {:X}: hr {:X}, device removed reason {:X}, thread {}{}", (size_t) commandList,
+              (UINT) result, (UINT) removed, GetCurrentThreadId(),
+              commandList == Nvngx_OpenFG::LastList() ? ", the list of OpenFG's last Evaluate" : "");
+}
+
 VALIDATE_HOOK(hkClose, PFN_Close)
 static HRESULT hkClose(ID3D12GraphicsCommandList* commandList)
 {
     auto result = s_Close.o_earlyHook(commandList);
     RecordClose(commandList);
+    LogFailedClose(commandList, result);
     return result;
 }
 
@@ -1327,6 +1352,7 @@ static HRESULT hkCloseLate(ID3D12GraphicsCommandList* commandList)
     }
 
     RecordClose(commandList);
+    LogFailedClose(commandList, result);
     return result;
 }
 

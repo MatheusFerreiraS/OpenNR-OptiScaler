@@ -304,6 +304,13 @@ int main(int argc, char** argv)
             if (ready && fi >= after)
                 break;
         }
+        // OFG_SL_CLOSE_TWICE=1: the list closed once more (D3D12 refuses it), for OptiScaler's failed Close() log
+        if (getenv("OFG_SL_CLOSE_TWICE"))
+        {
+            const HRESULT hr = cl->Close();
+            Sleep(100);
+            printf("second Close() hr=0x%08lx, logged by OptiScaler %d\n", (unsigned long) hr, LogHas("Close failed on list") ? 1 : 0);
+        }
         release(handle);
         shutdown(dev);
         sc->Release();
