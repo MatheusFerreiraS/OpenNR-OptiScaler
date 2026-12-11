@@ -22,6 +22,7 @@
 #include "nr_pipeline_binary.hpp"
 #include "nr_arch.hpp"
 
+#include <cctype>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -1080,8 +1081,8 @@ struct Kernel {
         // FP16 networks: the e4m3 bindings get their arena's FP16 twin. Alias bindings (kAliasBase + k)
         // are raw-word views of the buffer at binding k and always get that buffer itself.
         std::vector<std::pair<uint32_t, VkBuffer>> aliases;
+        std::set<uint32_t> declared;
         if (ctx.fp16()) {
-            std::set<uint32_t> declared;
             const std::set<uint32_t> e4m3 = e4m3_view_bindings(read_spirv(spirv_path), &declared);
             twin_map = &ctx.fp16_twin;
             twin_bindings.assign(e4m3.begin(), e4m3.end());
@@ -1104,7 +1105,22 @@ struct Kernel {
                 aco_push_gap=name.rfind("g_gemm",0)==0 && push_bytes>=88 ? 80u : name=="g_vitattn.spv" ? 20u : 0u;
         }
 #endif
-        const uint32_t nb = uint32_t(bindings.size());
+        // A persistent Swin kernel with alias bindings (RDNA3's records): the buffers after the last binding its
+        // shader declares stay out of the layout. Those records were compiled against the declared bindings; the
+        // sixth buffer the host passes (fswinpup* declares five) put the aliases one slot further than the record
+        // reads them (issue #7: its counters landed in the weights; hangs from 1080p, wrong pictures below). Only
+        // these kernels: the per-layer ones keep the layout they run with.
+        const auto persistent_swin = [&] {
+            std::string k = spirv_path.substr(spirv_path.find_last_of("/\\") + 1);
+            if (k.rfind("g_", 0) == 0) k.erase(0, 2);
+            if (k.size() < 7 || k.rfind("fswinp", 0) != 0) return false;
+            return std::isdigit(static_cast<unsigned char>(k[6])) != 0 || k.compare(6, 2, "ds") == 0 ||
+                   k.compare(6, 2, "up") == 0;
+        };
+        uint32_t declared_end = uint32_t(bindings.size());
+        if (!aliases.empty() && images.empty() && persistent_swin())
+            while (declared_end > 0 && !declared.count(declared_end - 1)) --declared_end;
+        const uint32_t nb = declared_end;
         const uint32_t ni = uint32_t(images.size());
         const uint32_t na = uint32_t(aliases.size());
         const uint32_t n = nb + ni + na;

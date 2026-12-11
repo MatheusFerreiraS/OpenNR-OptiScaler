@@ -53,6 +53,9 @@ struct PassControls {
 // a value that leaves the frame as the host handed it over (exposure off,
 // curve 0, contrast and saturation 1).
 // Needs a runtime built with RuntimeConfig::preprocess.
+// Each curve's input scale that leaves mid grey (0.18) where it was, so the curves shape shadows and highlights and
+// the exposure alone sets brightness (solved numerically, once for each curve); by Preprocess::curve.
+inline constexpr float kPreprocessAnchor[7] = {1.0f, 1.0f, 1.2195122f, 2.9275228f, 1.0052344f, 0.7231708f, 0.8083602f};
 struct Preprocess {
     bool enabled = false;
     // 0 off; 1 auto: a game engine's histogram auto exposure
@@ -317,6 +320,9 @@ struct ColourFrame {
     // With VK_IMAGE_USAGE_SAMPLED_BIT the engine path samples the colour and
     // depth in place instead of copying them (same values, no copy).
     VkImageUsageFlags usage = 0;
+    // The image's own extent when it is larger than the frame (the frame at its origin: a stage's image made at a dynamic
+    // resolution's capacity); 0: width / height. Such a frame is copied, never sampled in place.
+    uint32_t image_width = 0, image_height = 0;
 };
 
 // Explicit engine/integration-provided mask. Linear RGBA32F, TRANSFER_SRC,

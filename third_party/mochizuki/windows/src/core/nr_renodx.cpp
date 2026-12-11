@@ -1064,7 +1064,7 @@ struct Stage::Impl {
         if (depth_in_place) {
             VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
             vi.image = fr.depth.image; vi.viewType = VK_IMAGE_VIEW_TYPE_2D; vi.format = fr.depth.format;
-            vi.subresourceRange = {depth_colour ? VK_IMAGE_ASPECT_COLOR_BIT : VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1};
+            vi.subresourceRange = {VkImageAspectFlags(depth_colour ? VK_IMAGE_ASPECT_COLOR_BIT : VK_IMAGE_ASPECT_DEPTH_BIT), 0, 1, 0, 1};
             if (vkCreateImageView(device, &vi, nullptr, &dv) != VK_SUCCESS) dv = VK_NULL_HANDLE;
             b.guide_depth = dv;
         } else if (depth_copied) {
