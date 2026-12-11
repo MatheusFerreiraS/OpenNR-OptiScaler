@@ -13,6 +13,10 @@
 namespace nr::gpu {
 // Recordings handed to a queue so far (with NR work in them), for the fallback below.
 inline std::atomic<uint64_t> submissions{0};
+// Network runs in parts (frame reuse's NetworkSplit) whose later parts were dropped before they ran: the activation
+// arenas keep sync words and tile counters that count whole runs, so every network makes its arena afresh (zero)
+// before its next run once this has moved (nr_runtime.cpp record_all; the D3D12 passthrough's network record)
+inline std::atomic<uint64_t> split_runs_abandoned{0};
 // A recording with no completion proof (an unknown submit, a receipt that never answers, a list never reset) is taken
 // as done by the rule the retirement used before the proofs (0.0.7 / b3i): 64 later submissions AND 2 s since this one
 // was last submitted (or made). The proof frees earlier; without one nothing waits forever.
@@ -132,6 +136,13 @@ inline void forget(const void* key, const Ticket& ticket) {
     const auto i = recordings.find(key);
     if (i != recordings.end() && i->second == ticket) recordings.erase(i);
 }
+// A further list / command buffer a recording goes on in (a network run in parts: nr_present_pieces.hpp), found as that
+// recording: each of its submissions is the recording's too, which is done only when all of them are.
+inline void share(const void* key, const Ticket& t) {
+    if (!t) return;
+    std::lock_guard<std::mutex> guard(registry_mutex);
+    recordings[key] = t;
+}
 inline void inherit(const void* parent, const void* child) {
     if (const auto c = find(child)) {
         auto p = recording(parent);
@@ -165,6 +176,11 @@ struct Uses {
     }
     bool ready() const {
         return std::all_of(tickets.begin(), tickets.end(), [](const Ticket& t) { return t->ready(); });
+    }
+    bool untracked = false;
+    bool proven() const {
+        return !untracked &&
+               std::all_of(tickets.begin(), tickets.end(), [](const Ticket& t) { return t && t->capture_ready(); });
     }
 };
 } // namespace nr::gpu

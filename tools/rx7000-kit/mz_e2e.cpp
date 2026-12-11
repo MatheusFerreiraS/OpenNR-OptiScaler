@@ -194,9 +194,12 @@ int main(int argc, char** argv)
     td.Height = h;
     td.DepthOrArraySize = td.MipLevels = 1;
     const bool f32 = std::getenv("E2E_FORMAT") && !strcmp(std::getenv("E2E_FORMAT"), "f32");
-    td.Format = r10 ? DXGI_FORMAT_R10G10B10A2_UNORM : f32 ? DXGI_FORMAT_R32G32B32A32_FLOAT : DXGI_FORMAT_R16G16B16A16_FLOAT;
+    // r9e5: RE Engine's R9G9B9E5 colour (no UAV on it)
+    const bool r9e5 = std::getenv("E2E_FORMAT") && !strcmp(std::getenv("E2E_FORMAT"), "r9e5");
+    td.Format = r10 ? DXGI_FORMAT_R10G10B10A2_UNORM : f32 ? DXGI_FORMAT_R32G32B32A32_FLOAT
+              : r9e5 ? DXGI_FORMAT_R9G9B9E5_SHAREDEXP : DXGI_FORMAT_R16G16B16A16_FLOAT;
     td.SampleDesc.Count = 1;
-    td.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+    td.Flags = r9e5 ? D3D12_RESOURCE_FLAG_NONE : D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
     ID3D12Resource* color = nullptr;
     Check(device->CreateCommittedResource(&def, D3D12_HEAP_FLAG_NONE, &td, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&color)), "color");
     D3D12_PLACED_SUBRESOURCE_FOOTPRINT fp {};
@@ -230,6 +233,25 @@ int main(int argc, char** argv)
                         v *= 1.f + float(int((x * 7 + y * 13 + UINT(c)) % 3u) - 1) * 0.0003f;
                         memcpy(row + size_t(x) * 16 + c * 4, &v, 4); if (y == 540 && x == 960 && shift == 0) std::printf("in px %d = %g\n", c, v);
                     }
+                continue;
+            }
+            if (r9e5)
+            {
+                for (UINT x = 0; x < w; ++x)
+                {
+                    const uint16_t* p = &pixels[(size_t(y) * w + (x + w - UINT(shift) % w) % w) * 4];
+                    float c[3];
+                    for (int k = 0; k < 3; ++k)
+                        c[k] = std::clamp(h2f(p[k]), 0.f, 65408.f);
+                    const float mx = (std::max)({ c[0], c[1], c[2] });
+                    int e = mx > 0.f ? (std::max)(-16, int(std::floor(std::log2(mx)))) + 16 : 0;
+                    if (mx > 0.f && int(std::floor(mx / std::ldexp(1.f, e - 24) + .5f)) == 512)
+                        ++e;
+                    uint32_t v = uint32_t((std::min)(e, 31)) << 27;
+                    for (int k = 0; k < 3; ++k)
+                        v |= (std::min)(511u, uint32_t(std::floor(c[k] / std::ldexp(1.f, e - 24) + .5f))) << (9 * k);
+                    memcpy(row + x * 4, &v, 4);
+                }
                 continue;
             }
             if (!r10)

@@ -1,6 +1,9 @@
 // Vulkan (v8.1): vk_binding.hlsli (std430 puts Padding at byte 64, as the
 // D3D12 cbuffer does).
 #include "vk_binding.hlsli"
+#ifdef NR_FOVEATE
+#include "fov_map.hlsli"   // DLSSNR-AMD: peripheral compression (NR_FOVEATE builds only)
+#endif
 VK_BINDING(0) Texture2D<float4> Original : register(t0);
 VK_BINDING(1) Texture2D<float4> Proxy : register(t1);
 VK_BINDING(2) Texture2D<float4> Neural : register(t2);
@@ -32,7 +35,14 @@ PUSH_CONSTANTS(CodecConstants) {
   // legacy_encode's area-footprint switch.
   // Padding.y (dword 17): legacy_apply's smooth dark-gate switch (mode 2).
   float4 Padding;
+#ifdef NR_FOVEATE
+  // DLSSNR-AMD (NR_FOVEATE builds): the packed layout, bytes 80..175 (fov_map.hlsli)
+  NR_FOV_CONSTANTS
+#endif
 };
+#ifdef NR_FOVEATE
+#include "fov_frame.hlsli"
+#endif
 
 #include "codec_math.hlsli"
 
@@ -147,6 +157,14 @@ float3 UpgradeToneMap(float3 original, float3 proxy, float3 neural) {
 // black-level restore measuring NR's own lift while the look shapes).
 float3 ResolvePixel(uint2 pixel, float3 source) {
   const uint2 proxy_size = max(ProxySize, uint2(1, 1));
+#ifdef NR_FOVEATE
+  // DLSSNR-AMD: below the frame's extent the network's images are packed: the network pixel this pixel's centre maps to
+  // (at the frame's extent, P_up / N'_up: the pixel itself)
+  const float2 packed = max(FovToNet(float2(pixel) + 0.5), 0.0);
+  const uint2 proxy_pixel = all(proxy_size == Size) ? pixel : min(uint2(packed), proxy_size - 1);
+  const uint2 neural_size = max(NeuralSize, uint2(1, 1));
+  const uint2 neural_pixel = all(neural_size == Size) ? pixel : min(uint2(packed), neural_size - 1);
+#else
   const uint2 proxy_pixel = min(
       uint2(((float2(pixel) + 0.5) * float2(proxy_size)) / float2(Size)),
       proxy_size - 1);
@@ -157,6 +175,7 @@ float3 ResolvePixel(uint2 pixel, float3 source) {
   const uint2 neural_pixel = min(
       uint2(((float2(pixel) + 0.5) * float2(neural_size)) / float2(Size)),
       neural_size - 1);
+#endif
 
   float3 original;
   float3 proxy;

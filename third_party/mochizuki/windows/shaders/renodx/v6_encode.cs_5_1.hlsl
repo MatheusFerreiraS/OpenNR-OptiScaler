@@ -5,10 +5,16 @@ void main(uint3 dispatch_id : SV_DispatchThreadID) {
   const uint2 pixel = dispatch_id.xy;
   if (any(pixel >= Size)) return;
   const uint2 source_size = max(SourceSize, uint2(1, 1));
+#ifdef NR_FOVEATE
+  // DLSSNR-AMD: the network's grid packed (fov_map.hlsli) - the frame's area this network pixel covers
+  const float2 footprint_min = max(FovToFrame(float2(pixel)), float2(0.0, 0.0));
+  const float2 footprint_max = min(FovToFrame(float2(pixel) + 1.0), float2(source_size));
+#else
   const float2 scale = float2(source_size) / float2(Size);
   const float2 center = (float2(pixel) + 0.5) * scale;
   const float2 footprint_min = max(center - 0.5 * scale, float2(0.0, 0.0));
   const float2 footprint_max = min(center + 0.5 * scale, float2(source_size));
+#endif
   const int2 first = int2(floor(footprint_min));
   const int2 last = int2(ceil(footprint_max));
   float3 sum = float3(0.0, 0.0, 0.0);

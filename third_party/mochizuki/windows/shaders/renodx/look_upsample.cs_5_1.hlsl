@@ -49,8 +49,14 @@ uint TileIndex(int2 local) {
 void main(uint3 dispatch_id : SV_DispatchThreadID, uint3 group_id : SV_GroupID,
           uint group_index : SV_GroupIndex) {
   const int2 last = int2(NrSize) - 1;
+#ifdef NR_FOVEATE
+  // DLSSNR-AMD: the network's grid packed (fov_map.hlsli); its density is at most the frame's, so the tile holds the
+  // group's taps as below
+  const int2 origin = int2(floor(FovToNet(float2(group_id.xy * 16u) + 0.5) - 0.5)) - 1;
+#else
   const int2 origin = int2(floor((float2(group_id.xy * 16u) + 0.5) * float2(NrSize)
                                  / float2(Size) - 0.5)) - 1;
+#endif
   for (uint i = group_index; i < uint(kTile * kTile); i += 256u) {
     const int2 tap = clamp(origin + int2(i % uint(kTile), i / uint(kTile)), 0, last);
     const float4 neural = Neural.Load(int3(tap, 0));
@@ -63,7 +69,11 @@ void main(uint3 dispatch_id : SV_DispatchThreadID, uint3 group_id : SV_GroupID,
   GroupMemoryBarrierWithGroupSync();
   const int2 pixel = int2(dispatch_id.xy);
   if (any(dispatch_id.xy >= Size)) return;
+#ifdef NR_FOVEATE
+  const float2 position = FovToNet(float2(pixel) + 0.5) - 0.5;   // DLSSNR-AMD: the packed grid
+#else
   const float2 position = (float2(pixel) + 0.5) * float2(NrSize) / float2(Size) - 0.5;
+#endif
   const int2 base = int2(floor(position));
   const bool linear_reference = (Flags & kFlagRefLinear) != 0u;
   const float3 reference = Reference.Load(int3(pixel, 0)).rgb;
@@ -74,6 +84,11 @@ void main(uint3 dispatch_id : SV_DispatchThreadID, uint3 group_id : SV_GroupID,
   float joint_weight = 0.0;
   float3 spatial = 0.0;
   float spatial_weight = 0.0;
+#ifdef NR_FOVEATE
+  // DLSSNR-AMD: NRLookUpsample Classic with the network's grid packed - the edit bilinear, below (no guide)
+  const bool bilinear = (Flags & kFlagFovBilinear) != 0u;
+  [branch] if (!bilinear)
+#endif
   for (int dy = -1; dy <= 2; ++dy) {
     for (int dx = -1; dx <= 2; ++dx) {
       const int2 tap = base + int2(dx, dy);
@@ -90,14 +105,27 @@ void main(uint3 dispatch_id : SV_DispatchThreadID, uint3 group_id : SV_GroupID,
       spatial_weight += ws;
     }
   }
+#ifdef NR_FOVEATE
+  float3 edit_up = 0.0;
+  if (!bilinear)
+    edit_up = joint_weight > 1e-6 ? joint / joint_weight : spatial / spatial_weight;
+#else
   const float3 edit_up = joint_weight > 1e-6 ? joint / joint_weight
                                              : spatial / spatial_weight;
+#endif
 
   // The resolve's own bilinear reconstruction of P at this pixel.
   const float2 clamped = clamp(position, 0.0, float2(last));
   const int2 b0 = int2(floor(clamped));
   const int2 b1 = min(b0 + 1, last);
   const float2 f = clamped - float2(b0);
+#ifdef NR_FOVEATE
+  if (bilinear)
+    edit_up = tile_edit[TileIndex(b0 - origin)].rgb * (1.0 - f.x) * (1.0 - f.y)
+        + tile_edit[TileIndex(int2(b1.x, b0.y) - origin)].rgb * f.x * (1.0 - f.y)
+        + tile_edit[TileIndex(int2(b0.x, b1.y) - origin)].rgb * (1.0 - f.x) * f.y
+        + tile_edit[TileIndex(b1 - origin)].rgb * f.x * f.y;
+#endif
   const float3 proxy_up =
       tile_proxy[TileIndex(b0 - origin)] * (1.0 - f.x) * (1.0 - f.y)
       + tile_proxy[TileIndex(int2(b1.x, b0.y) - origin)] * f.x * (1.0 - f.y)

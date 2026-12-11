@@ -27,8 +27,14 @@ void main(uint3 dispatch_id : SV_DispatchThreadID, uint3 group_id : SV_GroupID,
   // ---- look_upsample, its N'_up (SDR reference) ----
   const uint2 NrSize = ProxySize;
   const int2 last = int2(NrSize) - 1;
+#ifdef NR_FOVEATE
+  // DLSSNR-AMD: the network's grid packed (fov_map.hlsli); its density is at most the frame's, so the tile holds the
+  // group's taps as below
+  const int2 origin = int2(floor(FovToNet(float2(group_id.xy * 16u) + 0.5) - 0.5)) - 1;
+#else
   const int2 origin = int2(floor((float2(group_id.xy * 16u) + 0.5) * float2(NrSize)
                                  / float2(Size) - 0.5)) - 1;
+#endif
   for (uint i = group_index; i < uint(kTile * kTile); i += 256u) {
     const int2 tap = clamp(origin + int2(i % uint(kTile), i / uint(kTile)), 0, last);
     const float4 neural = Neural.Load(int3(tap, 0));
@@ -41,7 +47,11 @@ void main(uint3 dispatch_id : SV_DispatchThreadID, uint3 group_id : SV_GroupID,
   GroupMemoryBarrierWithGroupSync();
   const int2 pixel = int2(dispatch_id.xy);
   if (any(dispatch_id.xy >= Size)) return;
+#ifdef NR_FOVEATE
+  const float2 position = FovToNet(float2(pixel) + 0.5) - 0.5;   // DLSSNR-AMD: the packed grid
+#else
   const float2 position = (float2(pixel) + 0.5) * float2(NrSize) / float2(Size) - 0.5;
+#endif
   const int2 base = int2(floor(position));
   const float3 reference = Original.Load(int3(pixel, 0)).rgb;
   const float3 original_up = SrgbDecode(reference);

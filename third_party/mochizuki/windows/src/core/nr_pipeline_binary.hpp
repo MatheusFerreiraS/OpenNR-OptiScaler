@@ -13,7 +13,8 @@
 #include <set>
 
 namespace nr::binary {
-// The ACO network for the whole process: the bundle directory (records/ + shaders/), empty when off.
+// The ACO network for the whole process: its architecture's folder in the bundle (dlssnr-amd/aco/rdna4 or
+// dlssnr-amd/aco/rdna3: records/ + shaders/), empty when off.
 // NR_ACO_DIR (tests) wins; otherwise the product's switch sets it with configure() before the first
 // device is created. disable() turns it off for the rest of the process (a GPU, driver or device that
 // cannot take it): every network built afterwards uses the driver's own compiler.
@@ -27,15 +28,25 @@ struct Mode {
     uint64_t identity = 0;             // the GPU and driver the device was made on (cache key part)
 };
 inline Mode& mode() { static Mode s; return s; }
-// The bundle's own ACO network of RDNA3 (nr_gpu_arch.hpp) in its rdna3 folder: its records, its SPIR-V, its templates
+// The bundle holds one folder per architecture side by side (rdna4/, rdna3/: nr_gpu_arch_ids.hpp aco_folder). Whether
+// `dir` is the one named `folder`, and that one's path beside `dir`.
+inline bool is_arch_dir(const std::string& dir, const char* folder) {
+    const size_t cut=dir.find_last_of("/\\");
+    return dir.compare(cut==std::string::npos?0:cut+1,std::string::npos,folder)==0;
+}
+inline std::string arch_dir_beside(const std::string& dir, const char* folder) {
+    const size_t cut=dir.find_last_of("/\\");
+    return (cut==std::string::npos?std::string():dir.substr(0,cut+1))+folder;
+}
+// The bundle's ACO network of RDNA3 (nr_gpu_arch.hpp) in its rdna3 folder: its records, its SPIR-V, its templates
 // (shells: small shaders with the network's interfaces, since RDNA3 has no native network to take them from) and
 // their aliases. The first device's architecture decides it for the process. False (and the ACO network off: RDNA3
 // then has no NR) when the bundle has none.
 inline bool use_rdna3(std::string* why) {
     auto& s=mode();std::lock_guard<std::mutex> l(s.m);
     if(s.disabled || !s.configured){*why="ACO Mode is off";return false;}
-    if(s.dir.size()>6 && s.dir.compare(s.dir.size()-6,6,"/rdna3")==0)return true;
-    const std::string dir=s.dir+"/rdna3";
+    if(is_arch_dir(s.dir,"rdna3"))return true;
+    const std::string dir=arch_dir_beside(s.dir,"rdna3");
     std::ifstream probe(nr::u8::path(dir+"/shell-aliases.txt"));
     if(!probe){s.disabled=true;s.why=*why="the ACO network has no RDNA3 records ("+dir+")";return false;}
     std::map<std::string,std::string> aliases;
@@ -464,7 +475,7 @@ inline VkResult create_aco(VkDevice device,VkPipelineCache cache,const VkCompute
     }
     pal::require(workgroup[0]!=0,"literal SPIR-V local size required");
     // The PAL container comes from the driver's own compile of a template SPIR-V with the same interface:
-    // the first shell directory holding the name (NR_ACO_SHELL_DIR, or the product's aco/shell then the
+    // the first shell directory holding the name (NR_ACO_SHELL_DIR, or the product's aco/rdna4/shell then the
     // native network shaders), else the Linux SPIR-V itself.
     std::string shell_path;
     {

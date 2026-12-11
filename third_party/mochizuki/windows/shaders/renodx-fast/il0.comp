@@ -168,8 +168,17 @@ void lvgeo(uint l, vec2 p, out ivec2 c[4], out int wx, out vec2 t) {
     wx = int(w.x);
 }
 // near >= 0 (flags & 67108864): the four texels weighted also by how close their usable pixels' mean nearness is to this
-// pixel's (joint bilateral) - a hole the camera or a person uncovers is filled from what lies at its depth, not from the
-// person beside it. The weights are the same for every slot: made once a level (wb, their sum in w).
+// pixel's (joint bilateral, dsoft) - a hole the camera or a person uncovers is filled from what lies at its depth, not from
+// the person beside it. The weights are the same for every slot: made once a level.
+// The depth weight of a level texel: a Gaussian of log(its usable pixels' mean nearness / this pixel's nearness), wider at
+// coarser levels (a coarse texel spans more depth - a ground seen at a low angle). A texel at another depth only fades out
+// as the depth moves away, so no straight band appears where a texel's depth crosses a fixed threshold (the bands along the
+// lines of equal depth of a ground or a wall). No usable pixel in the texel: weight 0.
+float dsoft(uint l, float nk, float near) {
+    if (nk <= 0.0 || near <= 0.0) return nk < 0.0 ? 0.0 : 1.0;
+    const float r = log(nk / near), sg = 0.03 * float(l);
+    return exp(-r * r / (2.0 * sg * sg));
+}
 vec4 lvw(uint l, vec2 p, float near) {
     ivec2 c[4]; int wx; vec2 t;
     lvgeo(l, p, c, wx, t);
@@ -177,26 +186,66 @@ vec4 lvw(uint l, vec2 p, float near) {
     for (int k = 0; k < 4; ++k) {
         const vec2 dn = dlv(l, c[k]);
         const float nk = dn.y > 1e-6 ? dn.x / dn.y : -1.0;
-        const float rel = nk < 0.0 ? 1.0 : abs(nk - near) / max(max(nk, near), 1e-7);
-        wb[k] *= 1.0 - smoothstep(0.05, 0.2, rel);
+        wb[k] *= dsoft(l, nk, near);
     }
     return wb;
 }
-// level l of slot i at full-size position p: bilinear, or (bil) with the level's bilateral weights wb
+// level l of slot i at full-size position p: bilinear, or (bil) with the level's bilateral weights wb - not renormalised: a
+// texel at another depth only lowers the weight and the coarser estimate takes over smoothly (renormalised, a lone texel at
+// the depth was stretched flat over the others' place: flat squares)
 vec4 lvb(uint l, uint i, vec2 p, bool bil, vec4 wb) {
     ivec2 c[4]; int wx; vec2 t;
     lvgeo(l, p, c, wx, t);
     const ivec2 off = ivec2(int(i) * wx, 0);
     const vec4 a = lv(l, c[0] + off), b = lv(l, c[1] + off), cc = lv(l, c[2] + off), d = lv(l, c[3] + off);
     if (!bil) return mix(mix(a, b, t.x), mix(cc, d, t.x), t.y);
-    const float sw = wb.x + wb.y + wb.z + wb.w;
-    return sw > 1e-4 ? (a * wb.x + b * wb.y + cc * wb.z + d * wb.w) / sw * min(sw * 4.0, 1.0) : vec4(0.0);
+    return a * wb.x + b * wb.y + cc * wb.z + d * wb.w;
 }
-// slot i's usable increments around p, filled from the coarsest level down; wl[l - 1]: level l's bilateral weights
-vec3 pull(uint i, vec2 p, bool bil, const vec4 wl[6]) {
-    const vec4 top0 = lvb(6u, i, p, false, vec4(0.0)), topd = bil ? lvb(6u, i, p, true, wl[5]) : top0;
-    const vec4 top = topd.a > 1e-4 ? topd : top0;   // (nothing at its depth even at the top: the plain mean)
-    vec3 e = top.a > 1e-4 ? top.rgb / top.a : vec3(0.0);
+// The quadratic B-spline weight of a lattice point at distance d (in lattice steps): it falls to 0 exactly where a point
+// leaves the 3 x 3 window and the weights of a window always sum to 1 - so the estimate moves continuously with p.
+float bq(float d) { d = abs(d); return d < 0.5 ? 0.75 - d * d : d < 1.5 ? 0.5 * (1.5 - d) * (1.5 - d) : 0.0; }
+// Level l of slot i around full-size position p on a lattice of every s-th texel: the 3 x 3 lattice points nearest p, B-spline
+// weights (with depthw, each also by dsoft at its depth), premultiplied (rgb = increment x usable share, a = usable share).
+vec4 lvq(uint l, uint i, vec2 p, float near, int s, bool depthw) {
+    uvec2 w = pc.size;
+    for (uint k = 0u; k < l; ++k) w = (w + 1u) / 2u;
+    const vec2 f = (p / float(1u << l) - 0.5) / float(s);   // (in lattice units)
+    const ivec2 m0 = ivec2(floor(f + 0.5));
+    vec4 acc = vec4(0.0);
+    for (int dy = -1; dy <= 1; ++dy)
+        for (int dx = -1; dx <= 1; ++dx) {
+            const ivec2 m = m0 + ivec2(dx, dy), c = m * s;
+            if (any(lessThan(c, ivec2(0))) || any(greaterThanEqual(c, ivec2(w)))) continue;
+            float g = bq(float(m.x) - f.x) * bq(float(m.y) - f.y);
+            if (g <= 0.0) continue;
+            if (depthw) {
+                const vec2 dn = dlv(l, c);
+                g *= dsoft(l, dn.y > 1e-6 ? dn.x / dn.y : -1.0, near);
+            }
+            acc += g * lv(l, c + ivec2(int(i) * int(w.x), 0));
+        }
+    return acc;
+}
+// Slot i's usable increments around p - a fill with no jump anywhere as p moves (a jump = a straight edge, the squares):
+// the top from level 6 (64 px texels) on lattices of stride 1, 2 and 4 (~1.5 / 3 / 6 texels around p), what lies at this
+// pixel's depth, each mixed in with confidence min(1, 16 x its usable share) over the wider ones; under them all, where none
+// is fully confident, the plain mean (any depth) at stride 4 - so a wide hole is never left at 0 (the dark blotches).
+// Evaluated narrowest first: a stride at full confidence hides everything under it. Then levels 5 .. 1 over it (wl[l - 1]:
+// level l's bilateral weights).
+vec3 pull(uint i, vec2 p, bool bil, float near, const vec4 wl[6]) {
+    vec4 t[3]; float c[3]; int k = 0;
+    for (int s = 1; s <= 4; s *= 2, ++k) {
+        t[k] = lvq(6u, i, p, near, s, bil);
+        c[k] = t[k].a > 1e-6 ? min(t[k].a * 16.0, 1.0) : 0.0;
+        if (c[k] >= 1.0) break;
+    }
+    vec3 e = vec3(0.0);
+    if (k == 3) {
+        const vec4 t0 = lvq(6u, i, p, near, 4, false);
+        e = t0.a > 1e-6 ? t0.rgb / t0.a : vec3(0.0);
+        k = 2;
+    }
+    for (; k >= 0; --k) if (t[k].a > 1e-6) e = mix(e, t[k].rgb / t[k].a, c[k]);
     for (uint l = 5u; l >= 1u; --l) {
         const vec4 m = lvb(l, i, p, bil, wl[l - 1u]);
         e = m.rgb + (1.0 - m.a) * e;
@@ -298,7 +347,7 @@ void body(uvec2 px) {
         const bool keep = (pc.flags & 268435456u) != 0u;
         vec3 z = keep ? imageLoad(Proxy, ip).rgb : imageLoad(Base, ip).rgb;
         for (uint i = 0u; i < pc.n; ++i) {
-            const vec3 v = mix(pull(i, vec2(px) + 0.5, bil, wl), ld(i, ip), trust);
+            const vec3 v = mix(pull(i, vec2(px) + 0.5, bil, bil ? imageLoad(DepthCur, ip).r : 0.0, wl), ld(i, ip), trust);
             st(i, ip, v);
             if (i < pc.slot) z = post(i, z, z + v);
         }

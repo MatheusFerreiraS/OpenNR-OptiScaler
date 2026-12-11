@@ -1,4 +1,7 @@
 #include "vk_binding.hlsli"
+#ifdef NR_FOVEATE
+#include "fov_map.hlsli"   // DLSSNR-AMD: peripheral compression (NR_FOVEATE builds only)
+#endif
 VK_BINDING(0) Texture2D<float4> Original : register(t0);
 VK_BINDING(1) Texture2D<float4> Proxy : register(t1);
 VK_BINDING(2) Texture2D<float4> Neural : register(t2);
@@ -72,7 +75,14 @@ PUSH_CONSTANTS(CodecConstants) {
   float PrepSaturation;
   float PrepFloor;
 #endif
+#ifdef NR_FOVEATE
+  // DLSSNR-AMD (NR_FOVEATE builds): the packed layout (fov_map.hlsli), at byte 112 (128 in the _prep builds)
+  NR_FOV_CONSTANTS
+#endif
 };
+#ifdef NR_FOVEATE
+#include "fov_frame.hlsli"
+#endif
 // Display proxy curve (the Curve == 1 branch of v6_encode) as a function of
 // the max channel m in proxy units: f = shoulder(toe(m)).  The encode scales
 // all three channels by g(m) = f(m) / m, so P = x * g(m) and max(P) = f(m):
@@ -308,7 +318,11 @@ float3 SampleProxyLinearBilinear(uint2 tex_size, uint2 pixel) {
   if (all(tex_size == Size)) {
     result = DecodeProxyLinear(Proxy.Load(int3(pixel, 0)).rgb);
   } else {
+#ifdef NR_FOVEATE
+  const float2 pos = FovToNet(float2(pixel) + 0.5) - 0.5;   // DLSSNR-AMD: the network's packed grid
+#else
   const float2 pos = ((float2(pixel) + 0.5) * float2(tex_size)) / float2(Size) - 0.5;
+#endif
   const int2 max_coord = int2(tex_size) - int2(1, 1);
   const int2 b0 = clamp(int2(floor(pos)), int2(0, 0), max_coord);
   const int2 b1 = min(b0 + int2(1, 1), max_coord);
@@ -328,7 +342,11 @@ float3 SampleNeuralLinearBilinear(uint2 tex_size, uint2 pixel) {
   if (all(tex_size == Size)) {
     result = DecodeProxyLinear(Neural.Load(int3(pixel, 0)).rgb);
   } else {
+#ifdef NR_FOVEATE
+  const float2 pos = FovToNet(float2(pixel) + 0.5) - 0.5;   // DLSSNR-AMD: the network's packed grid
+#else
   const float2 pos = ((float2(pixel) + 0.5) * float2(tex_size)) / float2(Size) - 0.5;
+#endif
   const int2 max_coord = int2(tex_size) - int2(1, 1);
   const int2 b0 = clamp(int2(floor(pos)), int2(0, 0), max_coord);
   const int2 b1 = min(b0 + int2(1, 1), max_coord);
