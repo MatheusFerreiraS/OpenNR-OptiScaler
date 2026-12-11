@@ -146,7 +146,7 @@ int main()
         // All paths exercise input/MV/output; depth-aware variants also exercise
         // the depth cache. Replace views, then destroy/rebuild the whole helper.
         const SharpenShader modes[] = { SharpenShader::RCAS, SharpenShader::DepthAware,
-                                         SharpenShader::LocalContrastDepthAware };
+                                         SharpenShader::DepthAwareDAS };
         for (const auto mode : modes)
         {
             Config::Instance()->SharpnessShader = mode;
