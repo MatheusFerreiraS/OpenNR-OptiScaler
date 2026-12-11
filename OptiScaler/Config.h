@@ -1305,6 +1305,9 @@ class Config
     // cheaper approximation (about 0.4 ms less at 1080p Quality on an RX 9070 XT)
     CustomOptional<bool> OpenSrHistoryFilter { false };
     CustomOptional<bool> OpenSrFast { true };
+    // L and M, experimental: the history kept in textures read through the hardware sampler; RX 9000 and the fast
+    // history filter only (HistoryFilter false), a little faster, not bit-identical
+    CustomOptional<bool> OpenSrHistoryTexture { false };
 
     // FSR-RR
     CustomOptional<int> FfxDenoiserIndex { 0 };
