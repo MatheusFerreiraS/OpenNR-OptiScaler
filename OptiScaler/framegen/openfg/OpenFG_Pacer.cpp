@@ -2944,6 +2944,17 @@ class Pacer final : public IDXGISwapChain4
     std::atomic<HRESULT> _lost { S_OK };
 };
 
+// Generated frames per real one from which the pacer presents under the game's DLSS-FG: 3 (4X), or 1 with ReShade
+// loaded by OptiScaler (Cyberpunk, SL 2.14.1: Streamline's 2X / 3X generated presents never reached the screen)
+uint32_t SlOwnFrom()
+{
+#ifndef OPENFG_PACER_STANDALONE
+    return reshadeModule != nullptr ? 1u : 3u;
+#else
+    return 3u;
+#endif
+}
+
 bool Wanted()
 {
 #ifndef OPENFG_PACER_STANDALONE
@@ -2959,7 +2970,7 @@ bool Wanted()
                 (config->OpenFGFinalImage.value_or_default() && config->DlssNrPresent.value_or_default()));
 
     return state.activeFgNvngx == FGNvngxReplacement::OpenFG && config->OpenFGOwnPacing.value_or_default() &&
-           config->OpenFGMaxGenerated.value_or_default() >= 3;
+           config->OpenFGMaxGenerated.value_or_default() >= (int) SlOwnFrom();
 #else
     return true;
 #endif
@@ -3043,6 +3054,9 @@ IDXGISwapChain1* WrapWithPacer(IDXGISwapChain1* inner, IUnknown* gameQueueUnknow
         s_fed = fed;
     }
 
+    if (!fed && SlOwnFrom() == 1)
+        LOG_INFO("OpenFG pacer: ReShade loaded by OptiScaler, the pacer presents 2X and 3X too (Streamline is told 1)");
+
     return pacer;
 }
 
@@ -3055,23 +3069,26 @@ uint32_t PacerForwardFrames(uint32_t frames)
 
     const uint32_t before = s_gameFrames.exchange(frames);
     const bool fed = s_fed.load();
+    const uint32_t from = SlOwnFrom();
 
     if (before != frames)
     {
         s_lastChange = Clock::now().time_since_epoch().count();
         LOG_INFO("OpenFG pacer: {} generated frames per real one, {}", frames,
-                 fed           ? "the pacer presents them (FFX swapchain)"
-                 : frames >= 3 ? "OptiScaler presents them (Streamline is told 1)"
-                               : "Streamline presents");
+                 fed              ? "the pacer presents them (FFX swapchain)"
+                 : frames >= from ? "OptiScaler presents them (Streamline is told 1)"
+                                  : "Streamline presents");
     }
 
-    return fed || frames < 3 ? frames : 1;
+    return fed || frames < from ? frames : 1;
 }
 
 uint32_t PacerOwnFrames()
 {
     const uint32_t frames = s_gameFrames.load();
-    return s_installed.load() && frames >= (s_fed.load() || s_dynamic.load() ? 1u : 3u) ? std::min(frames, MaxGen) : 0;
+    return s_installed.load() && frames >= (s_fed.load() || s_dynamic.load() ? 1u : SlOwnFrom())
+               ? std::min(frames, MaxGen)
+               : 0;
 }
 
 void PacerSetDynamic(bool on, uint32_t maxFrames, float targetFps)

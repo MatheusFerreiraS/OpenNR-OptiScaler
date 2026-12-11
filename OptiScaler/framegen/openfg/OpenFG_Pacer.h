@@ -21,6 +21,8 @@
 // shown the waits are skipped (catch-up) instead of dropping or slowing anything. Below 4X (or with the game's
 // DLSS-FG off) every present goes straight through, as before, with one copy from the pacer's buffer.
 // Installed only with OpenFGMaxGenerated >= 3 and OpenFGOwnPacing on: by default nothing changes.
+// With ReShade loaded by OptiScaler it presents 2X and 3X as well (installed from OpenFGMaxGenerated >= 1): there
+// Streamline's own generated presents never reached the screen (Cyberpunk, SL 2.14.1).
 
 #include <d3d12.h>
 #include <dxgi1_6.h>

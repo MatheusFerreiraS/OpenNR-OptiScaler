@@ -32,7 +32,10 @@ inline HRESULT AntiLag2::al2_sleep()
     // OpenFG 4X and up: no latency sleep at the start of the game's frame unless asked for (the driver's sleep held the
     // game ~190 ms every few seconds there, test 15); an fps limit set through it stays
     bool enabled = is_enabled();
-    const bool at4X = OpenFG::PacerOwnFrames() >= 3 || OpenFG::PacerOwnRecently() || OpenFG::PacerDynamic() ||
+    // (under the game's DLSS-FG "4X" means the pacer is in charge: from 3 generated frames, or from 1 with ReShade
+    // loaded by OptiScaler; PacerOwnFrames is 0 below that)
+    const bool at4X = OpenFG::PacerOwnFrames() >= (OpenFG::PacerFed() ? 3u : 1u) || OpenFG::PacerOwnRecently() ||
+                      OpenFG::PacerDynamic() ||
                       (State::Instance().openFgActive && ReflexHooks::dlssgFrameCountToGenerate() >= 3);
 
     // OpenFGAntiLagAt4X on: the first two holds over 2.5 real frames (and 40 ms) within 10 s turn the driver's sleep off
@@ -325,8 +328,8 @@ void AntiLag2::set_async_marker(IUnknown* pCommandQueue, const MarkerParams& mar
         // The same for 3 s after any multiplier change (2X -> 3X: the first 3X presents of Streamline's waited the
         // driver's 200 ms with its pacing thread inside them, test 24 21:35:12 / 21:36:28 / 21:39:54)
         const bool pacer =
-            OpenFG::PacerOwnFrames() >= 3 || OpenFG::PacerOwnRecently() || OpenFG::MultiplierChangedRecently() ||
-            OpenFG::PacerDynamic();
+            OpenFG::PacerOwnFrames() >= (OpenFG::PacerFed() ? 3u : 1u) || OpenFG::PacerOwnRecently() ||
+            OpenFG::MultiplierChangedRecently() || OpenFG::PacerDynamic();
         const bool multiFrame = ReflexHooks::dlssgFrameCountToGenerate() > 1 || pacer;
 
         // A present with the previous one's frame id is a generated frame
