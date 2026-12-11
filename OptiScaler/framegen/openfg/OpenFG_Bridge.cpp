@@ -279,7 +279,7 @@ DXGI_FORMAT RuntimeFormat(DXGI_FORMAT format)
 }
 
 // Caller holds s_mutex
-void StartBuild(ID3D12Device* device, uint32_t width, uint32_t height, DXGI_FORMAT format)
+void StartBuild(ID3D12Device* device, uint32_t width, uint32_t height, DXGI_FORMAT format, const FrameInputs& in)
 {
     if (s_ctx != nullptr)
     {
@@ -342,10 +342,27 @@ void StartBuild(ID3D12Device* device, uint32_t width, uint32_t height, DXGI_FORM
             shaderDir = dir.wstring();
     }
 
-    std::thread(
-        [device, width, height, format, dlssg, id, shaderDir, preset = s_preset, guard = s_guard, hdr10 = s_hdr10, sharp = s_sharp, uiRecompose = s_uiRecompose, estimate]()
+    // The inputs as this frame gives them: the runtime makes their buffers while it builds, not at the first frames on
+    // the game's thread with its list open (Pragmata: 55 ms there, right before Streamline failed to close that list)
+    OfgCreateInfo pre {};
+    ID3D12Resource* const inputs[4] = { in.depth, in.motionVectors, in.hudless, in.ui };
+
+    for (int i = 0; i < 4; ++i)
+    {
+        if (inputs[i] != nullptr)
         {
-            OfgCreateInfo ci {};
+            const auto d = inputs[i]->GetDesc();
+            pre.inputs[i] = { (uint32_t) d.Format, (uint32_t) d.Width, d.Height };
+        }
+    }
+
+    pre.render_width = in.renderWidth;
+    pre.render_height = in.renderHeight;
+
+    std::thread(
+        [device, width, height, format, dlssg, id, shaderDir, pre, preset = s_preset, guard = s_guard, hdr10 = s_hdr10, sharp = s_sharp, uiRecompose = s_uiRecompose, estimate]()
+        {
+            OfgCreateInfo ci = pre;
             ci.size = sizeof(ci);
             ci.device = device;
             ci.width = width;
@@ -531,7 +548,7 @@ bool RecordInputs(ID3D12Device* device, ID3D12GraphicsCommandList* list, uint32_
     if (s_ctx == nullptr || device != s_device || width != s_width || height != s_height || format != s_format ||
         PresetFor(height) != s_preset || ConfigGuard() != s_guard || Hdr10(format) != s_hdr10)
     {
-        StartBuild(device, width, height, format);
+        StartBuild(device, width, height, format, in);
         return false;
     }
 
@@ -543,7 +560,7 @@ bool RecordInputs(ID3D12Device* device, ID3D12GraphicsCommandList* list, uint32_
     {
         if (s_setOptions == nullptr)
         {
-            StartBuild(device, width, height, format);
+            StartBuild(device, width, height, format, in);
             return false;
         }
 

@@ -119,6 +119,12 @@ typedef struct OfgCreateInfo {
                                     these still differ (mean |difference| above this, full at twice it, e.g. 0.2), the
                                     nearer real frame's side instead of their blend by t: a mirror shows once, at the
                                     real frames' pace, instead of twice */
+    /* optional (in `size`, added 2026-12): depth, motion vectors, HUD-less and UI as OfgRecordFrameInputs will give
+       them (format: DXGI_FORMAT, VkFormat for OfgCreateVk; 0 = none), and its render_width / render_height. The
+       buffers those inputs need are then made here instead of while the host's list records the first frames; inputs
+       that come different later still work (their buffers are made then, as without this). */
+    struct { uint32_t format, width, height; } inputs[4];
+    uint32_t render_width, render_height;
 } OfgCreateInfo;
 
 typedef struct OfgFrameInputs {
