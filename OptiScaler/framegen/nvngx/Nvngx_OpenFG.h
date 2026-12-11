@@ -77,6 +77,7 @@ class Nvngx_OpenFG : public IFGNvngx
     FGNvngxReplacement getType() override { return FGNvngxReplacement::OpenFG; }
     // Real frames per second while it serves the game's DLSS-FG, 0 when unknown
     static float RealFps();
+    static void* LastList(); // the list of the last Evaluate (a failed Close of it is logged)
     // The last frame Streamline asked for was generated (false: it got the real frame again)
     static bool Generating();
 };

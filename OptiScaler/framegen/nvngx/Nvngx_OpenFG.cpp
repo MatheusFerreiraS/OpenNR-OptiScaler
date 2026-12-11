@@ -131,6 +131,8 @@ static std::atomic<float> s_realFps { 0.0f };
 float Nvngx_OpenFG::RealFps() { return s_realFps.load(); }
 static std::atomic<bool> s_generating { true };
 bool Nvngx_OpenFG::Generating() { return s_generating.load(); }
+static std::atomic<void*> s_lastList { nullptr };
+void* Nvngx_OpenFG::LastList() { return s_lastList.load(); }
 
 static void LogEvaluate(const Nvngx_OpenFG_Handle* h, NVSDK_NGX_Parameter* p, bool hasIndex, bool hasCount,
                         uint32_t index, uint32_t count, const OpenFG::FrameInputs& in, const float* ngxM,
@@ -182,6 +184,7 @@ NVSDK_NGX_Result Nvngx_OpenFG::D3D12_EvaluateFeature(ID3D12GraphicsCommandList* 
 
     const auto t0 = std::chrono::steady_clock::now();
     double inputsMs = 0.0;
+    s_lastList = InCmdList;
 
     ID3D12Resource* backbuffer = nullptr;
     ID3D12Resource* output = nullptr;
