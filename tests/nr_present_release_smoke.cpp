@@ -8,8 +8,10 @@
 //   after     the feature released: the Present path builds again.
 // What each path did is in OptiScaler.log and mochizuki_nr.log; the test only drives the frames and samples the VRAM.
 //
-//   nr_present_release_smoke.exe [--size W H] [--render W H] [--seconds S] [--cycles N]
+//   nr_present_release_smoke.exe [--size W H] [--render W H] [--seconds S] [--cycles N] [--created] [--r11]
 //
+// --created adds a phase after each CreateFeature with presents and no evaluate (an upscaler made at a menu);
+// --r11 hands an R11G11B10 colour instead of RGBA16F.
 // --cycles runs the upscaler and after phases N times (a game that makes and frees its upscaler on every menu).
 //
 // MZ_TEST_VRAM_BUDGET_MB in the environment gives mochizuki's VRAM check a smaller budget.
@@ -86,6 +88,7 @@ int main(int argc, char** argv)
     uint32_t sw = 1920, sh = 1080, rw = 1920, rh = 1080;
     double seconds = 12;
     int cycles = 1;
+    bool created = false, r11 = false;
     for (int i = 1; i < argc; ++i)
     {
         if (!strcmp(argv[i], "--size") && i + 2 < argc)
@@ -96,6 +99,10 @@ int main(int argc, char** argv)
             seconds = atof(argv[++i]);
         else if (!strcmp(argv[i], "--cycles") && i + 1 < argc)
             cycles = std::max(1, atoi(argv[++i]));
+        else if (!strcmp(argv[i], "--created"))
+            created = true;
+        else if (!strcmp(argv[i], "--r11"))
+            r11 = true;
     }
     try
     {
@@ -193,7 +200,7 @@ int main(int argc, char** argv)
             return r;
         };
         // The inputs stay as made (cleared): this checks who holds the network, not the picture.
-        ID3D12Resource* colour = tex(rw, rh, DXGI_FORMAT_R16G16B16A16_FLOAT, SRV);
+        ID3D12Resource* colour = tex(rw, rh, r11 ? DXGI_FORMAT_R11G11B10_FLOAT : DXGI_FORMAT_R16G16B16A16_FLOAT, SRV);
         ID3D12Resource* depth = tex(rw, rh, DXGI_FORMAT_R32_FLOAT, SRV);
         ID3D12Resource* motion = tex(rw, rh, DXGI_FORMAT_R16G16_FLOAT, SRV);
         ID3D12Resource* exposure = tex(1, 1, DXGI_FORMAT_R32_FLOAT, SRV);
@@ -245,6 +252,8 @@ int main(int argc, char** argv)
             if (!handle)
                 throw std::runtime_error("CreateFeature gave no handle");
             printf("feature created, handle %u\n", handle->Id);
+            if (created)
+                run("created", [](int) {});
             run("upscaler",
                 [&](int fi)
                 {

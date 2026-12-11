@@ -55,10 +55,15 @@ bool NgxHostInstalled();
 // For a Vulkan or D3D11 game, whose NGX calls never reach EnsureNgxHost: arms the host on OptiScaler's D3D12 device
 // before a w/Dx12 DLSS feature is made. True when armed.
 bool EnsureNgxHostForInterop();
-// [DlssNr] ReserveAtStart, from the game's first D3D12 Present: with NR on and mochizuki before or after the upscaler,
-// its backend starts on this queue and builds the network for a frame of the swapchain's size, before the game sizes
-// its streaming to the VRAM left. Once per process; a refusal leaves NR to start at its first frame as before.
-void ReserveAtStart(IDXGISwapChain*, ID3D12CommandQueue*);
+// [DlssNr] ReserveAtStart, when the first D3D12 upscaler is made with NR on and mochizuki before or after it: the
+// backend its frames use starts and builds the network for the render size (the output size after the upscaler),
+// before the first frame. Once per process; a refusal leaves NR to start at its first frame as before. OpenRR runs
+// mochizuki before its upscale in a session of its own, so nothing is reserved for it here.
+void ReserveForUpscaler(ID3D12Device*, UINT renderWidth, UINT renderHeight, UINT outputWidth, UINT outputHeight,
+                        bool openRr);
+// NR without upscaling is about to build its mochizuki network: the one the upscaler path kept after its upscaler went
+// is released first. Skipped while an upscaler frame is being recorded.
+void ReleaseForPresent();
 bool Before(ID3D12GraphicsCommandList*, NVSDK_NGX_Parameter*, ID3D12CommandQueue*);
 // Post-upscale placement: runs the model over the frame the upscaler (or Ray Reconstruction) has
 // already finished, and hands its answer back instead of substituting the upscaler's input. The

@@ -318,8 +318,9 @@ LmxxfBackend::LmxxfBackend(ID3D12Device* dev, ID3D12CommandQueue* q, const std::
 }
 
 // Like Shutdown, only once no other thread can be inside the backend: a ListRecycled already running is not waited
-// for. The upscaler path never destroys its backend; NR without upscaling destroys its own when the upscaler path
-// takes NR over (AmdPresentExperimental::ReleaseForUpscaler).
+// for. The upscaler path never destroys its backend, only frees its network when NR without upscaling takes NR over
+// (ReleaseNetwork); NR without upscaling destroys its own when the upscaler path takes NR over
+// (AmdPresentExperimental::ReleaseForUpscaler).
 LmxxfBackend::~LmxxfBackend()
 {
     UnregisterListRecycled();
@@ -1324,6 +1325,28 @@ bool LmxxfBackend::Reserve(UINT width, UINT height, DXGI_FORMAT format)
         return false;
     }
     LOG_INFO("mochizuki: reserved at start for {}x{} DXGI {}", width, height, UINT(format));
+    return true;
+}
+
+// The queue migration's teardown, without a new queue (AmdBridge::ReleaseForPresent).
+bool LmxxfBackend::ReleaseNetwork()
+{
+    std::lock_guard recordLock(recordMutex);
+    if (Lmxxf() || !session || exiting.load(std::memory_order_acquire) || !api->table.Drain)
+        return false;
+    {
+        std::lock_guard lock(jobMutex);
+        if (pendingJobInfo.job || migrateTo)
+            return false;
+    }
+    LmxxfCut::ClearPendingEnqueue();
+    if (!DrainQueue(device, queue) || api->table.Drain(session) != LMXXF_NR_OK)
+        return false;
+    api->table.Destroy(session);
+    session = nullptr;
+    sessionReady = false;
+    ClearRuntimeStatus();
+    SetStatus("mochizuki: network released for NR without upscaling");
     return true;
 }
 
