@@ -55,6 +55,7 @@ class CommandListProxy final : public ID3D12GraphicsCommandList10, public ILogic
     std::atomic<bool> rawInterfaceEscaped { false }; // Lifetime-wide; an alias can outlive Reset.
     const char* splitIneligibleReason = nullptr;
     char openQueryReason[80] {};
+    char escapedReason[48] {};
 
     void MarkSplitIneligible(const char* reason)
     {
@@ -156,6 +157,10 @@ class CommandListProxy final : public ID3D12GraphicsCommandList10, public ILogic
             AddRef();
             return S_OK;
         }
+        // Records nothing, and the producer lives as long as the proxy: its callback fires when the proxy goes. OptiFG's
+        // HUD tracking asks every list for it (FGInput=upscaler), which made them all unsplittable.
+        if (riid == __uuidof(ID3DDestructionNotifier))
+            return logical.Producer() ? logical.Producer()->QueryInterface(riid, ppv) : E_NOINTERFACE;
         // Streamline / debug / vendor QIs: forward to the live producer/continuation list
         // instead of E_NOINTERFACE (燕云 crash with ArmCreate + wrap).
         if (auto* cur = logical.Current())
@@ -167,7 +172,8 @@ class CommandListProxy final : public ID3D12GraphicsCommandList10, public ILogic
             const HRESULT hr = cur->QueryInterface(riid, ppv);
             if (SUCCEEDED(hr))
             {
-                rawInterfaceEscaped = true;
+                if (!rawInterfaceEscaped.exchange(true))
+                    snprintf(escapedReason, sizeof(escapedReason), "native_interface_escaped (riid %08lX)", riid.Data1);
                 static std::atomic<uint32_t> s_escapeWarnCount { 0 };
                 const uint32_t c = s_escapeWarnCount.fetch_add(1, std::memory_order_relaxed) + 1;
                 if (c <= 10 || (c <= 100 && (c % 20 == 0)) || (c <= 1000 && (c % 100 == 0)) || (c % 1000 == 0))
@@ -287,7 +293,7 @@ class CommandListProxy final : public ID3D12GraphicsCommandList10, public ILogic
     const char* STDMETHODCALLTYPE SplitRejectionReason() override
     {
         if (rawInterfaceEscaped)
-            return "native_interface_escaped";
+            return escapedReason[0] ? escapedReason : "native_interface_escaped";
         if (logical.WasSplit())
             return "already_split";
         if (splitIneligibleReason)
