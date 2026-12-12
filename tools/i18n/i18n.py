@@ -115,7 +115,14 @@ NOT_KEYS = {"ON {}x", "OpenNR v", "RDNA3 network off: ", "RDNA2 network off: ", 
             "Pass ", "NR ", ", ACO", "es", "aco", "dlssnr-amd", "libxess", "daniel", "danielblnc", "lmxxf", "mochizuki",
             # INI values, folders and ID suffixes
             "accent", "bg", "auto", "denoised", "display", "exact", "experimental", "legacy", "new", "optimized",
-            "output", "present", "records", "shaders", "vulkan"}
+            "output", "present", "records", "shaders", "vulkan",
+            # FPS overlay row keys and preset codes
+            "fps", "upscale", "frametime", "frametimegraph", "upscaler", "upscalergraph", "lowlatency", "unispace bd.ttf",
+            "OverlaysUseTheme=false;Type=3;CompactLabels=true;Font=unispace bd.ttf;Alpha=0;Rounding=0;LabelColor=0xFF9C00;"
+            "ValueColor=0xFFFFFF;GraphColor=0xFF9C00;Shadow=2;ShadowStrength=0.5;ShadowColor=0x000000;UpdateInterval=500",
+            "Pos=4;Type=7;Horizontal=true;Rows=upscale,-frametime,-frametimegraph,fps,upscaler,-upscalergraph,-lowlatency;"
+            "FpsRow=1;Alpha=0.12;Font=unispace bd.ttf;ValueColor=0xC9DF21;ShadowStrength=0.59;ShadowColor=0x866767;"
+            "Rounding=7;HideAverages=true"}
 
 
 def looks_technical(key):
