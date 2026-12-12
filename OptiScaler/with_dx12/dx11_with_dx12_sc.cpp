@@ -581,7 +581,8 @@ HRESULT STDMETHODCALLTYPE Dx11wDx12SC::Present(UINT SyncInterval, UINT Flags)
                         Config::Instance()->OpenFGFinalImage.value_or_default();
     const bool fgOn = openFg ? Config::Instance()->OpenFGEnabled.value_or_default()
                              : Config::Instance()->FGEnabled.value_or_default();
-    if (fgHookedPresenter && (State::Instance().activeFgOutput == FGOutput::XeFG || dlssg || openFg) &&
+    // Not on a frame the copy missed: the FG back buffer still holds the last frame, NR already ran on it
+    if (frameCopied && fgHookedPresenter && (State::Instance().activeFgOutput == FGOutput::XeFG || dlssg || openFg) &&
         !State::Instance().currentFeature &&
         AmdPresentExperimental::IsTarget() && DlssNr::Backend::PresentRuntimeSupported())
     {

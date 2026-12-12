@@ -199,7 +199,10 @@ uint32_t EditFromConfig(std::string* why)
 // shown in the menu
 void NoteDenoisedOff(const std::string& why)
 {
+    // Two OpenRR features may evaluate on different threads
+    static std::mutex loggedMutex;
     static std::string logged;
+    std::lock_guard guard(loggedMutex);
     if (why == logged)
         return;
     logged = why;

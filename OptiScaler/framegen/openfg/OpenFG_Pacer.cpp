@@ -2949,7 +2949,7 @@ class Pacer final : public IDXGISwapChain4
 uint32_t SlOwnFrom()
 {
 #ifndef OPENFG_PACER_STANDALONE
-    return reshadeModule != nullptr ? 1u : 3u;
+    return reshadeModule != nullptr && Config::Instance()->OpenFGPacerWithReShade.value_or_default() ? 1u : 3u;
 #else
     return 3u;
 #endif

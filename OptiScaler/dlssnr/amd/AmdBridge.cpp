@@ -858,15 +858,25 @@ void ReserveForUpscaler(ID3D12Device* device, UINT renderWidth, UINT renderHeigh
         LOG_INFO("AMD neural: no reservation: OpenRR builds its own mochizuki network at its first frame");
         return;
     }
+    // Held for the call. The queue must be on the device Run will see (COM identity, as Run checks), not just
+    // the same adapter; otherwise the reservation waits for the first frame.
     ID3D12CommandQueue* q = s_confirmedRenderQueue.Get();
     if (!q && (q = reinterpret_cast<ID3D12CommandQueue*>(State::Instance().currentCommandQueue)))
         q->AddRef();
     ID3D12Device* queueDevice = nullptr;
-    const bool usable = q && SUCCEEDED(q->GetDevice(IID_PPV_ARGS(&queueDevice))) &&
-                        queueDevice->GetAdapterLuid().LowPart == device->GetAdapterLuid().LowPart &&
-                        queueDevice->GetAdapterLuid().HighPart == device->GetAdapterLuid().HighPart && IsAmd(device);
-    if (queueDevice)
+    IUnknown* id1 = nullptr;
+    IUnknown* id2 = nullptr;
+    if (q && SUCCEEDED(q->GetDevice(IID_PPV_ARGS(&queueDevice))))
+    {
+        queueDevice->QueryInterface(IID_IUnknown, reinterpret_cast<void**>(&id1));
+        device->QueryInterface(IID_IUnknown, reinterpret_cast<void**>(&id2));
         queueDevice->Release();
+    }
+    const bool usable = id1 && id1 == id2 && IsAmd(device);
+    if (id1)
+        id1->Release();
+    if (id2)
+        id2->Release();
     if (!usable)
     {
         if (q)
@@ -892,6 +902,9 @@ void ReserveForUpscaler(ID3D12Device* device, UINT renderWidth, UINT renderHeigh
 
 void ReleaseForPresent()
 {
+    // Only with [DlssNr] ReserveAtStart: off, the upscaler path keeps its network as in 0.7.2
+    if (!Config::Instance()->DlssNrReserveAtStart.value_or_default())
+        return;
     std::unique_lock frameGuard(frameMutex, std::try_to_lock);
     auto b = backend.load();
     if (!frameGuard || !b || Exiting())

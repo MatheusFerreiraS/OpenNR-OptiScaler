@@ -1553,6 +1553,8 @@ class Config
     // With OpenFGMaxGenerated >= 3: OptiScaler presents and paces 4X and up itself (Streamline is told 2X), the
     // OpenFG pacer under Streamline's swapchain (framegen/openfg/OpenFG_Pacer.h); false = Streamline's own MFG pacing
     CustomOptional<bool> OpenFGOwnPacing { true };
+    // With ReShade loaded by OptiScaler the pacer presents 2X and 3X too (Streamline's did not reach the screen)
+    CustomOptional<bool> OpenFGPacerWithReShade { true };
     // FG Input Upscaler / FSR FG (OpenFG on the FSR FG swapchain): output frames per real one, 2..6 (2X..6X). 3 and up
     // at the swapchain's creation put the OpenFG pacer under the FFX swapchain (it presents the frames, FFX only feeds
     // them); with it there the multiplier changes live, 2X included. Default 2: the FFX swapchain alone, as before

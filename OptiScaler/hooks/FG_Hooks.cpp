@@ -321,7 +321,9 @@ bool FGHooks::RtssLoaded()
 
 bool FGHooks::IsOtherWindowThanFG(HWND hwnd)
 {
-    return State::Instance().currentFGSwapchain != nullptr && _hwnd != nullptr && hwnd != _hwnd;
+    // Same rule as IsSecondWindow: a hidden or destroyed FG window (splash, launcher) is not a live FG window
+    return State::Instance().currentFGSwapchain != nullptr && _hwnd != nullptr && hwnd != _hwnd && IsWindow(_hwnd) &&
+           IsWindowVisible(_hwnd);
 }
 
 void FGHooks::ReleaseUnusableFGSwapchain(HWND hwnd, IUnknown* pDevice)

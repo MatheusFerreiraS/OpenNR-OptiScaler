@@ -946,7 +946,9 @@ static bool DredRequested()
     static const bool enabledByEnvironment = []
     {
         wchar_t value[2] {};
-        return GetEnvironmentVariableW(L"OPTISCALER_DRED", value, _countof(value)) == 1 && value[0] == L'1';
+        // A file named OptiScaler.dred beside OptiScaler too (our kits and instructions)
+        return (GetEnvironmentVariableW(L"OPTISCALER_DRED", value, _countof(value)) == 1 && value[0] == L'1') ||
+               std::filesystem::exists(Util::DllPath().parent_path() / L"OptiScaler.dred");
     }();
     return enabledByEnvironment || Config::Instance()->LogD3D12Dred.value_or_default();
 }

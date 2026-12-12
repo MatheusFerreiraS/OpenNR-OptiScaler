@@ -193,6 +193,7 @@ bool Config::Reload(std::filesystem::path iniPath)
                 OpenFGPreset.set_from_config(*preset == "a" ? 1 : 0);
             OpenFGMaxGenerated.set_from_config(readInt("FrameGen", "OpenFGMaxGenerated"));
             OpenFGOwnPacing.set_from_config(readBool("FrameGen", "OpenFGOwnPacing"));
+            OpenFGPacerWithReShade.set_from_config(readBool("FrameGen", "OpenFGPacerWithReShade"));
             OpenFGMultiplier.set_from_config(readInt("FrameGen", "OpenFGMultiplier"));
             OpenFGAntiLagAt4X.set_from_config(readBool("FrameGen", "OpenFGAntiLagAt4X"));
             OpenFGFrameBrake.set_from_config(readInt("FrameGen", "OpenFGFrameBrake"));
@@ -1933,6 +1934,8 @@ bool Config::SaveIni()
             ini.SetValue("FrameGen", "OpenFGPreset", "auto");
         ini.SetValue("FrameGen", "OpenFGMaxGenerated", GetIntValue(Instance()->OpenFGMaxGenerated.value_for_config()).c_str());
         ini.SetValue("FrameGen", "OpenFGOwnPacing", GetBoolValue(Instance()->OpenFGOwnPacing.value_for_config()).c_str());
+        ini.SetValue("FrameGen", "OpenFGPacerWithReShade",
+                     GetBoolValue(Instance()->OpenFGPacerWithReShade.value_for_config()).c_str());
         ini.SetValue("FrameGen", "OpenFGMultiplier", GetIntValue(Instance()->OpenFGMultiplier.value_for_config()).c_str());
         ini.SetValue("FrameGen", "OpenFGAntiLagAt4X", GetBoolValue(Instance()->OpenFGAntiLagAt4X.value_for_config()).c_str());
         ini.SetValue("FrameGen", "OpenFGFrameBrake", GetIntValue(Instance()->OpenFGFrameBrake.value_for_config()).c_str());
