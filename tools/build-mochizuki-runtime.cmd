@@ -59,6 +59,10 @@ rem LLPC as the Windows network is (it crashes on their rolled loops), without t
 python "%UP%\windows\build\build_network.py" rdna3 --tree linux --no-quad --out "%OUT%\dlssnr-amd\shaders-rdna3" || goto fail
 rem Its ACO code (MochizukiAco on an RX 7000) in aco-gfx11\: records only for the kernels ACO runs faster there.
 python tools\build-mochizuki-aco-gfx11.py "%OUT%\dlssnr-amd\shaders-rdna3" "%UP%\windows\data\aco\gfx11" "%OUT%\dlssnr-amd\aco-gfx11" || goto fail
+rem Upstream's own RDNA3 network in aco-rdna3\, the one RX 7000 and RDNA 3/3.5 APUs run with ACO (shaders-rdna3 and
+rem aco-gfx11 are its fallback): the stand-ins that name their gfx11 records, and those records.
+if exist "%OUT%\dlssnr-amd\aco-rdna3" rmdir /s /q "%OUT%\dlssnr-amd\aco-rdna3"
+xcopy /e /i /q /y "%UP%\windows\data\aco\rdna3" "%OUT%\dlssnr-amd\aco-rdna3" >nul || goto fail
 rem The RDNA2 network (RX 6000, no FP8 and no matrices) in shaders-rdna2\: linux\shaders\rdna2, the RDNA3 network with
 rem its matrix fragments emulated in ALU, built the same way.
 python "%UP%\windows\build\build_network.py" rdna2 --tree linux --no-quad --out "%OUT%\dlssnr-amd\shaders-rdna2" || goto fail

@@ -161,16 +161,36 @@ int main(int argc, char** argv)
 
     IDXGIFactory4* factory = nullptr;
     Check(CreateDXGIFactory1(IID_PPV_ARGS(&factory)), "factory");
+    // The AMD adapter with the most dedicated memory: a card before the APU beside it, and an APU alone whatever
+    // its BIOS carve-out (a Radeon 780M often reports 512 MB).
     IDXGIAdapter1* adapter = nullptr;
     ID3D12Device* device = nullptr;
-    for (UINT i = 0; factory->EnumAdapters1(i, &adapter) != DXGI_ERROR_NOT_FOUND; ++i)
     {
-        DXGI_ADAPTER_DESC1 d {};
-        adapter->GetDesc1(&d);
-        if (d.VendorId == 0x1002 && d.DedicatedVideoMemory > (1ull << 30) &&
-            SUCCEEDED(D3D12CreateDevice(adapter, D3D_FEATURE_LEVEL_12_0, IID_PPV_ARGS(&device))))
-            break;
-        adapter->Release();
+        IDXGIAdapter1* best = nullptr;
+        SIZE_T bestMem = 0;
+        for (UINT i = 0; factory->EnumAdapters1(i, &adapter) != DXGI_ERROR_NOT_FOUND; ++i)
+        {
+            DXGI_ADAPTER_DESC1 d {};
+            adapter->GetDesc1(&d);
+            if (d.VendorId == 0x1002 && !(d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) && (!best || d.DedicatedVideoMemory > bestMem))
+            {
+                if (best)
+                    best->Release();
+                best = adapter;
+                bestMem = d.DedicatedVideoMemory;
+            }
+            else
+                adapter->Release();
+        }
+        adapter = best;
+        if (adapter)
+        {
+            DXGI_ADAPTER_DESC1 d {};
+            adapter->GetDesc1(&d);
+            std::printf("adapter: %ls, device 0x%04X, %llu MB dedicated\n", d.Description, d.DeviceId,
+                        static_cast<unsigned long long>(d.DedicatedVideoMemory >> 20));
+            D3D12CreateDevice(adapter, D3D_FEATURE_LEVEL_12_0, IID_PPV_ARGS(&device));
+        }
     }
     Require(device, "device");
     D3D12_COMMAND_QUEUE_DESC qd {};

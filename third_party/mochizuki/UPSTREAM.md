@@ -205,6 +205,28 @@ at 1152x648 and 1080p, and at 1152x648 with `NR_RDNA3_PERSIST=1` (the layout fix
 harness cannot show the fill fix. `prewarm\manifest.txt` made again (ACO off, 720p, 1080p, 1440p, 4K and the 310.8 model
 at 1080p): the same 40 pipelines as 0.7.2's list, `shaders ... 140`.
 
+### Upstream's RDNA3 network on RX 7000 (2026-12-12)
+
+Vendored from `9419050`: `windows/data/aco/rdna3/shaders/` (62 stand-ins that name their record with
+`OpModuleProcessed "nr-aco-record <hash>"`, the two `temporal/motion_*` kernels, the tables) and the 62 records of
+`records/` they name, in `windows/data/aco/rdna3/`; `record_reference` and its use in `create_aco`
+(`nr_pipeline_binary.hpp`). Left out: the OPTIMIZED levels' stand-ins, `int4/records`, `shells/`,
+`shell-aliases.txt` (no stand-in needs them) and `d3d12_outer.nra` (upstream's host).
+
+The build copies it to `dlssnr-amd\aco-rdna3\`. With ACO on and a real gfx11 device (not `MZ_FORCE_RDNA3`, not
+0x75xx) the host takes it in place of `shaders-rdna3` (`nr::rdna3_upstream`): no `aco_push_gap` for its records (made
+with the Windows push block: `g_gemmproj` push 96, dwords 22-23), persistent runs on as upstream ships them
+(`NR_RDNA3_PERSIST=0` turns them off), never its stand-ins compiled by the driver. Ours (`shaders-rdna3` +
+`aco-gfx11`, local patches 12-13) is its fallback: ACO off, no `aco-rdna3`, `MZ_RDNA3_NET=ours`, or a record that
+does not import (`nr::binary::Error`: the build makes ours, and the process keeps it). The upstream records are
+`NRPAL002` gfx1103 code; the PAL adapter takes them on every gfx11 machine (gfx1100-1103, gfx1150-1153).
+`MZ_RDNA3_NET_DRYRUN=1` with `NR_ACO_NATIVE_KERNELS=*` runs the network's graph on any GPU without importing a
+record (the stand-ins compute nothing).
+
+OPTIMIZED on RX 7000 stays as before: CC_SMALL_FP8_OPTIMIZED runs CC_SMALL_FP8 and CC_SILVER_AARDWOLD_OPTIMIZED runs
+CC_SILVER_AARDWOLD ("it is RDNA4's network"); upstream's RDNA3 levels need its per-level folders and int4 on the
+FP16 network, which our runtime does not have, and nothing of them ran on an RX 7000 here.
+
 ### Sync to v0.1.0-hotfix (2026-11-29)
 
 Upstream v0.1.0 (`a0b75c3`, `3913439`) and its hotfix (`c538883`) over v0.0.9 (`9503f6b`). Merged three ways (base
