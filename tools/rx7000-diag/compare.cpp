@@ -7,6 +7,7 @@
 // compare <out.bin> <w> <h> <prefix> [diff.png] [view.jpg]
 //   The output reduced the same way against the reference: per area PSNR (peak 1.0), mean and max |d|,
 //   correlation, identical values; the quarter area's PSNR in 8 horizontal bands, top to bottom; NaN/Inf count.
+//   Only <prefix>_q.jxr is required: a missing _b / _r strip is left out.
 //   diff.png: |out - ref| x 16 over the quarter area; view.jpg: the whole output as 8-bit.
 // compare --bins <a.bin> <b.bin> <w> <h>
 //   Two outputs at full resolution (run to run): PSNR, identical values, the box of pixels that differ, and PSNR in
@@ -369,6 +370,9 @@ int main(int argc, char** argv)
         const auto ref = ReadRef((std::string(argv[4]) + "_" + areas[k] + ".jxr").c_str(), rw, rh);
         if (ref.empty() || rw != aw || rh != ah)
         {
+            // Only the quarter area is required: a reference set may leave out the two strips (a kit kept small).
+            if (k > 0 && GetFileAttributesA((std::string(argv[4]) + "_" + areas[k] + ".jxr").c_str()) == INVALID_FILE_ATTRIBUTES)
+                continue;
             std::printf("COMPARE SKIPPED no usable reference %s_%c.jxr\n", argv[4], areas[k]);
             return 3;
         }
