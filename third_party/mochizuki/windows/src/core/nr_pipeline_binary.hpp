@@ -577,7 +577,12 @@ inline VkResult create_or_default(VkDevice device,VkPipelineCache cache,const Vk
     const std::string tag=fallback_bundle(dir);
     if(!tag.empty())return create_fallback(device,cache,ci,dir,tag,path,code,bytes,out,push_bytes);
     try {
-        return create_aco(device,cache,ci,dir,path,code,bytes,out,push_bytes);
+        const VkResult r=create_aco(device,cache,ci,dir,path,code,bytes,out,push_bytes);
+        if(is_arch_dir(dir,"aco-rdna3")) {   // upstream's RDNA3 network (the RX 7000 one): a line a pipeline
+            const auto name=path.substr(path.find_last_of("/\\")+1);
+            nr::logf("[nr] ACO rdna3 %s: %s",name.c_str(),native_shell(name)?"driver (NR_ACO_NATIVE_KERNELS)":"imported");
+        }
+        return r;
     } catch(const Error&) {
         throw;
     } catch(const std::bad_alloc&) {

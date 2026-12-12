@@ -22,6 +22,10 @@ constexpr const char* arch_name(Arch a) {
 // pipeline-rdna2-int8.cache. The host sets it before the runtime starts, for an RDNA2 device that has the folder,
 // offers shaderIntegerDotProduct and was asked for it (MZ_RDNA2_INT8=1, OptiScaler's MochizukiRdna2Int8).
 inline bool rdna2_int8 = false;
+// Upstream's own RDNA3 network (9419050, windows/data/aco/rdna3) in dlssnr-amd/aco-rdna3 in place of shaders-rdna3, the
+// RDNA3 network by default. It is ACO's gfx11 machine code only (no driver fallback), takes Windows' push layout and
+// runs with persistent runs. The host sets it before the runtime starts, on a real gfx11 device with ACO only.
+inline bool rdna3_upstream = false;
 
 inline const char* arch_shaders(Arch a) {
     return a == Arch::rdna3 ? "shaders-rdna3"

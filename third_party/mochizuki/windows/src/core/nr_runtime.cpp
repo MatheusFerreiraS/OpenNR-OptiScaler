@@ -2404,9 +2404,15 @@ Runtime::Runtime(const HostDevice& host, const RuntimeConfig& config, const Cont
         nr::binary::disable("the device was created without pipeline binaries");
     // The RDNA3 network runs only gfx11 records (the host's dlssnr-amd/aco-gfx11), the RDNA2 network only gfx10.3
     // ones (dlssnr-amd/aco-gfx103x), never RDNA4's.
+    const char* rdna3_bundle = nr::rdna3_upstream ? "aco-rdna3" : "aco-gfx11";
     if (config.arch == Arch::rdna3 && !nr::binary::directory().empty() &&
-        std::filesystem::path(nr::binary::directory()).filename() != "aco-gfx11")
+        std::filesystem::path(nr::binary::directory()).filename() != rdna3_bundle)
         nr::binary::disable("the RDNA3 network has no ACO records");
+    // Upstream's RDNA3 network is ACO's gfx11 machine code only: its SPIR-V files are shells naming their records,
+    // which the driver must never compile and run in their place (Error: the host builds ours instead).
+    if (config.arch == Arch::rdna3 && nr::rdna3_upstream && nr::binary::directory().empty())
+        throw nr::binary::Error("upstream's RDNA3 network runs as ACO's machine code only, and ACO is off (" +
+                                 nr::binary::disabled_why() + ")");
     if (config.arch == Arch::rdna2 && !nr::binary::directory().empty() &&
         std::filesystem::path(nr::binary::directory()).filename() != "aco-gfx103x")
         nr::binary::disable("the RDNA2 network has no ACO records");

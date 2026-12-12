@@ -231,6 +231,7 @@ const TestHooks& Hooks()
     return hooks;
 }
 std::atomic<bool> g_buildOomInjected { false }; // MZ_TEST_BUILD_OOM_ONCE: once per process
+std::atomic<bool> g_rdna3UpstreamFailed { false }; // upstream's RDNA3 network did not build: ours from then on
 
 // The FP16 networks' checks (mz_rdna3.h): their verdicts, by device and driver, in dlssnr-amd\rdna3-check.txt or
 // rdna2-check.txt. MZ_RDNA3_CHECK=0 (MZ_RDNA2_CHECK=0) skips them, MZ_RDNA3_CHECK=pipelines the RDNA3 layout probes
@@ -1253,16 +1254,22 @@ struct Vulkan
             Fp16Checks();
     }
 
-    // ACO for the RDNA3 network, when it was asked for (ConfigureAco set dlssnr-amd\aco up): Mesa ACO gfx11 machine code
-    // in dlssnr-amd\aco-gfx11\. As shipped (tools\build-mochizuki-runtime.cmd) it holds records\ only for the kernels
-    // ACO runs faster on RX 7000 and shaders\ with the ACO SPIR-V of those that differ from shaders-rdna3's
+    // The RDNA3 network (RX 7000, RDNA 3 and 3.5 APUs): upstream's own (Rdna3Upstream) when it can run, else ours.
+    void Rdna3Aco()
+    {
+        if (!Rdna3Upstream(nr::binary::directory()))
+            Rdna3Ours();
+    }
+
+    // Ours, mauri870's port (shaders-rdna3), with ACO when it was asked for (ConfigureAco set dlssnr-amd\aco up): Mesa ACO
+    // gfx11 machine code in dlssnr-amd\aco-gfx11\. As shipped (tools\build-mochizuki-runtime.cmd) it holds records\ only
+    // for the kernels ACO runs faster on RX 7000 and shaders\ with the ACO SPIR-V of those that differ from shaders-rdna3's
     // (vitattn's matrix body among them; nr::binary::gfx11_slim); a kit's full bundle is laid out as aco\ is. It is taken when
     // its records are there and the PAL adapter takes this GPU's code objects (nr::pal::takes_machine); a pipeline
     // whose record is missing or does not import is compiled by the driver from shaders-rdna3 (nr_pipeline_binary.hpp).
-    void Rdna3Aco()
+    void Rdna3Ours()
     {
-        const std::string asked = nr::binary::directory();
-        if (asked.empty())
+        if (nr::binary::directory().empty())
         {
             nr::binary::disable("the RDNA3 network has no ACO records");
             return;
@@ -1287,6 +1294,44 @@ struct Vulkan
                               nr::binary::cache_dir(), {});
         rdna3Aco = true;
         nr::logf("[mochizuki] ACO: the RDNA3 network runs ACO's gfx11 machine code from %s", bundle.c_str());
+    }
+
+    // Upstream's own RDNA3 network (mochizuki 9419050, windows/data/aco/rdna3) from dlssnr-amd\aco-rdna3\, in place of
+    // shaders-rdna3: stand-ins that name their record (nr::binary::record_reference), the records ACO's gfx11 code,
+    // with persistent runs (nr_graph.cpp). It is machine code only, so it is taken with ACO asked for, its folder
+    // installed and a real gfx11 device; otherwise, or with MZ_RDNA3_NET=ours, ours runs (false), and the log says why.
+    // A record that does not import falls back to ours too (Session::Build). Never its stand-ins compiled by the driver.
+    bool Rdna3Upstream(const std::string& asked)
+    {
+        const std::string bundle = RootUtf8(DataDirectory()) + "\\dlssnr-amd\\aco-rdna3";
+        char net[16] {}, forced[4] {}, dry[4] {}, native[4] {};
+        // Our own dry run on any GPU: MZ_RDNA3_NET_DRYRUN=1 with NR_ACO_NATIVE_KERNELS=* imports no record at all (every
+        // record is still read and checked); the driver compiles the stand-ins, whose bodies store only for invocation
+        // 999999999, so the graph, its layouts and its dispatches run and compute nothing.
+        const bool dryRun = GetEnvironmentVariableA("MZ_RDNA3_NET_DRYRUN", dry, sizeof dry) && dry[0] == '1' &&
+                            GetEnvironmentVariableA("NR_ACO_NATIVE_KERNELS", native, sizeof native) == 1 && native[0] == '*';
+        const char* why = GetEnvironmentVariableA("MZ_RDNA3_NET", net, sizeof net) && !_stricmp(net, "ours")
+                              ? "MZ_RDNA3_NET=ours"
+                          : g_rdna3UpstreamFailed ? "it did not build earlier in this process"
+                          : asked.empty() ? "ACO is off (MochizukiAco, or no pipeline binaries)"
+                          : !dryRun && ((GetEnvironmentVariableA("MZ_FORCE_RDNA3", forced, sizeof forced) && forced[0] == '1') ||
+                                        (deviceId & 0xFF00) == 0x7500)
+                              ? "not a real RDNA3 GPU (its records are gfx11 code)"
+                          : GetFileAttributesA((bundle + "\\records").c_str()) == INVALID_FILE_ATTRIBUTES ||
+                                    GetFileAttributesA((bundle + "\\shaders").c_str()) == INVALID_FILE_ATTRIBUTES
+                              ? "no dlssnr-amd\\aco-rdna3\\records\\ or shaders\\"
+                              : nullptr;
+        if (why)
+        {
+            nr::logf("[mochizuki] upstream's RDNA3 network not taken (%s): ours", why);
+            return false;
+        }
+        nr::binary::configure(bundle, {}, nr::binary::cache_dir(), {});
+        nr::rdna3_upstream = true;
+        rdna3Aco = true;
+        nr::logf("[mochizuki] ACO: the RDNA3 network is upstream's own (9419050), gfx11 machine code from %s%s",
+                 bundle.c_str(), dryRun ? " (DRY RUN: no record imported, the stand-ins compute nothing)" : "");
+        return true;
     }
 
     // ACO for the RDNA2 network, when it was asked for: the network as Mesa ACO gfx10.3 machine code in
@@ -3501,7 +3546,7 @@ struct Session
                            // Without RDNA4's bundle an FP16 network's own one is enough: Rdna2Aco / Rdna3Aco take it
                            // once the device says which network runs (an RDNA4 device then has none: Vulkan::Create).
                            if (!has(bundle))
-                               for (const char* own : { "\\aco-gfx103x", "\\aco-gfx11" })
+                               for (const char* own : { "\\aco-gfx103x", "\\aco-gfx11", "\\aco-rdna3" })
                                    if (has(data + own))
                                    {
                                        bundle = data + own;
@@ -4121,9 +4166,21 @@ struct Session
                     // not Error and stay this build's failure.
                     if (abandon)
                         throw;
-                    nr::binary::disable(std::string("the ACO network did not build (") + e.what() + ")");
-                    nr::logf("[mochizuki] ACO off: %s; building with the driver's compiler",
-                             nr::binary::disabled_why().c_str());
+                    // Upstream's RDNA3 network: ours instead, from now on in this process, as it runs without it.
+                    if (nr::rdna3_upstream)
+                    {
+                        nr::rdna3_upstream = false;
+                        g_rdna3UpstreamFailed = true;
+                        nr::logf("[mochizuki] upstream's RDNA3 network did not build (%s): ours", e.what());
+                        vk.rdna3Aco = false;
+                        vk.Rdna3Ours();
+                    }
+                    else
+                    {
+                        nr::binary::disable(std::string("the ACO network did not build (") + e.what() + ")");
+                        nr::logf("[mochizuki] ACO off: %s; building with the driver's compiler",
+                                 nr::binary::disabled_why().c_str());
+                    }
                     made = std::make_unique<ProductRuntime>(host, made_config, temporal, key, vk);
                 }
             }
