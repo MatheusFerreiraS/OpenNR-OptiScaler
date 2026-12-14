@@ -370,11 +370,32 @@ inline void ResolveAll()
         Config::Instance()->CustomRRUpscaler.reset();
 }
 
+// Names the ini reads as a built-in module: Dx12Upscaler=OpenSR is the built-in OpenSR, FGNvngxReplacement=OpenFG the
+// built-in OpenFG, and OpenRR is the built-in RR. A plugin with one of them would be a second runtime that the menu
+// could pick but the ini never brings back.
+inline bool IsBuiltInName(const std::string& name, Kind kind)
+{
+    if (kind == Kind::Dlssg)
+        return CodeToEnum<FGNvngxReplacement>(name) != FGNvngxReplacement::Custom;
+
+    if (kind == Kind::Dlssd && _stricmp(name.c_str(), "OpenRR") == 0)
+        return true;
+
+    return kind != Kind::FfxFg && kind != Kind::FfxFgVk && CodeToUpscalerFfx(name) != Upscaler::Reset;
+}
+
 // From the plugin API, a plugin's name replaces a folder with the same name
 inline bool Register(const std::string& name, Kind kind, OptiGetProcFn getProc, void* userData)
 {
     if (name.empty() || kind >= Kind::Count || getProc == nullptr)
         return false;
+
+    if (IsBuiltInName(name, kind))
+    {
+        LOG_WARN("Custom {} ({}) not registered: {} is built into this OptiScaler, the built-in one is used", name,
+                 wstring_to_string(Info(kind).folder), name);
+        return false;
+    }
 
     {
         std::scoped_lock lock(pluginMutex);

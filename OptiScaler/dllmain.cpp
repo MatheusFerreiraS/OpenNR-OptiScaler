@@ -315,6 +315,14 @@ void LoadAsiPlugins()
                 continue;
             }
 
+            // Plugin editions of the modules built into this OptiScaler would hook and allocate beside them
+            if (fileName == L"opensr-amd.asi" || fileName == L"openfg-amd.asi" || fileName == L"openrr-amd.asi" ||
+                fileName == L"otterrr.asi")
+            {
+                LOG_INFO(L"Skipped: {}, this OptiScaler has the module built in", entry.path().wstring());
+                continue;
+            }
+
             HMODULE hMod = NtdllProxy::LoadLibraryExW_Ldr(entry.path().c_str(), NULL, 0);
 
             if (hMod != nullptr)
