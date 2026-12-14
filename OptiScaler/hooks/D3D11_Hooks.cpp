@@ -179,9 +179,12 @@ static HRESULT hkD3D11On12CreateDevice(IUnknown* pDevice, UINT Flags, const D3D_
     // I am changing it's CommandQueue with current swapchain's command queue
     // Not the OpenFG pacer's queue: the real swapchain presents on it, and RTSS drawing its overlay into that
     // swapchain's buffer from another queue removed the device (DXGI_ERROR_ACCESS_DENIED).
+    // Same for the FG library's present queue (FSR FG's own PresentQueue): State keeps the game's queue since the FFX
+    // swapchain no longer overwrites it.
     if (State::Instance().currentCommandQueue != nullptr && !copyCommandQueues.empty() &&
         copyCommandQueues[0] != State::Instance().currentCommandQueue && !OpenFG::PacerPresentsOn(copyCommandQueues[0]) &&
-        GetModuleHandle(L"RTSSHooks64.dll") != nullptr && pDevice == State::Instance().currentD3D12Device)
+        !FGHooks::PresentsOn(copyCommandQueues[0]) && GetModuleHandle(L"RTSSHooks64.dll") != nullptr &&
+        pDevice == State::Instance().currentD3D12Device)
     {
         LOG_INFO("Replaced RTSS CommandQueue with correct one {0:X} -> {1:X}", (UINT64) *ppCommandQueues,
                  (UINT64) State::Instance().currentCommandQueue);

@@ -1034,7 +1034,6 @@ WrappedIDXGISwapChain4::WrappedIDXGISwapChain4(IDXGISwapChain* real, IUnknown* p
         {
             LOG_INFO("{} unwrapped foreign swapchain {:X} -> DXGI {:X}", _id, (size_t) _real, (size_t) inner);
 
-            _foreignOwner = _real;
             _real = inner;
 
             _real->QueryInterface(IID_PPV_ARGS(&_real1));

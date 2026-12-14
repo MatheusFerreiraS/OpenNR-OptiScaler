@@ -724,8 +724,38 @@ struct ForwardedMessage
 
 static thread_local const ForwardedMessage* _forwarded = nullptr;
 
+// A WndProc whose module was loaded when first seen and is gone now (a mod freed its DLL while we chain to it). Procs
+// outside any module (CallWindowProc handles, thunks) are never judged.
+static bool ProcUnloaded(WNDPROC proc)
+{
+    static std::mutex mutex;
+    static std::unordered_map<WNDPROC, HMODULE> owners;
+    HMODULE now = nullptr;
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                       reinterpret_cast<LPCWSTR>(proc), &now);
+    std::lock_guard lock(mutex);
+    const auto [it, added] = owners.try_emplace(proc, now);
+    return !added && it->second != nullptr && it->second != now;
+}
+
 static LRESULT ForwardMessage(WNDPROC wndProc, HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
 {
+    if (ProcUnloaded(wndProc))
+    {
+        WNDPROC inner = nullptr;
+        {
+            std::unique_lock lock(_state.Mutex);
+            inner = _state.InnerWndProc;
+        }
+        static std::atomic<bool> logged { false };
+        if (!logged.exchange(true))
+            LOG_WARN("WndProc {:X} belongs to an unloaded module, skipping it",
+                     reinterpret_cast<std::uintptr_t>(wndProc));
+        if (inner == nullptr || inner == wndProc || ProcUnloaded(inner))
+            return DefWindowProcW(hwnd, msg, wParam, lParam);
+        wndProc = inner;
+    }
+
     const ForwardedMessage current { hwnd, msg, wParam, lParam };
     const ForwardedMessage* outer = std::exchange(_forwarded, &current);
     const LRESULT result = CallWindowProcW(wndProc, hwnd, msg, wParam, lParam);
@@ -753,7 +783,8 @@ LRESULT CALLBACK OptiInputWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPa
         }
 
         if (innerWndProc != nullptr)
-            return CallWindowProcW(innerWndProc, hwnd, msg, wParam, lParam);
+            return ProcUnloaded(innerWndProc) ? DefWindowProcW(hwnd, msg, wParam, lParam)
+                                              : CallWindowProcW(innerWndProc, hwnd, msg, wParam, lParam);
     }
 
     if (msg == WM_NULL)
