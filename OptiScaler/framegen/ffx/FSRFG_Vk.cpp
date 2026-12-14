@@ -1181,7 +1181,8 @@ void FSRFG_Vk::RecordOpenFGInputs(VkCommandBuffer cmdBuffer, int fIndex, UINT64 
     in.reset = !config->FGSkipReset.value_or_default() && _reset[fIndex] != 0;
 
     // HDR10 (PQ BT.2020) is worked on in the runtime's SDR-like space unless PQ is asked
-    const bool hdr10 = _swapchainFormat == VK_FORMAT_A2B10G10R10_UNORM_PACK32 &&
+    const bool hdr10 = (_swapchainFormat == VK_FORMAT_A2B10G10R10_UNORM_PACK32 ||
+                        _swapchainFormat == VK_FORMAT_A2R10G10B10_UNORM_PACK32) &&
                        _swapchainColorSpace == VK_COLOR_SPACE_HDR10_ST2084_EXT &&
                        !config->OpenFGHdrPQ.value_or_default();
 

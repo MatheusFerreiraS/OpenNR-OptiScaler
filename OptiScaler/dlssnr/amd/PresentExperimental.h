@@ -55,6 +55,8 @@ inline std::mutex mutex;
 inline bool runtimeLoaded = false;
 // A context holds a mochizuki network: read by the upscaler path every frame without taking `mutex`.
 inline std::atomic<bool> holdsNetwork { false };
+// Motion and depth made shareable (Vulkan OpenFG native route takes the flow from NR instead of making its own)
+inline bool shareGuides = false;
 inline void Check(HRESULT h)
 {
     if (FAILED(h))
@@ -299,7 +301,8 @@ struct Context
         pd.CS = { b->GetBufferPointer(), b->GetBufferSize() };
         Check(d->CreateComputePipelineState(&pd, IID_PPV_ARGS(&pipeline)));
     }
-    ComPtr<ID3D12Resource> Texture(DXGI_FORMAT f, D3D12_RESOURCE_FLAGS flags, UINT w = 0, UINT h = 0)
+    ComPtr<ID3D12Resource> Texture(DXGI_FORMAT f, D3D12_RESOURCE_FLAGS flags, UINT w = 0, UINT h = 0,
+                                   bool shared = false)
     {
         D3D12_HEAP_PROPERTIES hp {};
         hp.Type = D3D12_HEAP_TYPE_DEFAULT;
@@ -313,8 +316,8 @@ struct Context
         r.SampleDesc.Count = 1;
         r.Flags = flags;
         ComPtr<ID3D12Resource> out;
-        Check(device->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &r, D3D12_RESOURCE_STATE_COMMON, nullptr,
-                                              IID_PPV_ARGS(&out)));
+        Check(device->CreateCommittedResource(&hp, shared ? D3D12_HEAP_FLAG_SHARED : D3D12_HEAP_FLAG_NONE, &r,
+                                              D3D12_RESOURCE_STATE_COMMON, nullptr, IID_PPV_ARGS(&out)));
         return out;
     }
     bool FlowReady()
@@ -715,8 +718,8 @@ struct Context
             // BGRA is drawn back (ComposeBgra); RGBA8 and R10G10B10A2 are written by the compose shader and copied.
             if (format != DXGI_FORMAT_B8G8R8A8_UNORM)
                 output = Texture(format, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
-            motion = Texture(DXGI_FORMAT_R16G16_FLOAT, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
-            depth = Texture(DXGI_FORMAT_R32_FLOAT, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+            motion = Texture(DXGI_FORMAT_R16G16_FLOAT, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, 0, 0, shareGuides);
+            depth = Texture(DXGI_FORMAT_R32_FLOAT, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, 0, 0, shareGuides);
             if (!stabilizer)
                 stabilizer = std::make_unique<AmdPreSr::ResidualStabilizer>(device.Get());
         }

@@ -828,6 +828,88 @@ struct Bridge
     ComPtr<ID3D11Device> d11;
     ComPtr<ID3D11DeviceContext> immediate;
     ComPtr<ID3D11Texture2D> colour, readback;
+    // [FrameGen] OpenFGVulkanNative with NR on: NR's motion and depth imported for the FG output, so the native route
+    // makes no optical flow of its own. Kept over swapchains while NR keeps the same D3D12 textures.
+    struct Guide
+    {
+        ComPtr<ID3D12Resource> source;
+        VkImage image = VK_NULL_HANDLE;
+        VkDeviceMemory memory = VK_NULL_HANDLE;
+        VkImageView view = VK_NULL_HANDLE;
+        bool initialized = false;
+        uint64_t retireAt = 0;
+    };
+    Guide guides[2]; // motion, depth
+    std::vector<Guide> retiredGuides;
+    bool guidesFailed = false, guidesAcquired = false, guidesValid = false;
+    uint64_t presents = 0;
+
+    void DestroyGuide(Guide& g)
+    {
+        if (g.view)
+            vkDestroyImageView(device, g.view, nullptr);
+        if (g.image)
+            vkDestroyImage(device, g.image, nullptr);
+        if (g.memory)
+            vkFreeMemory(device, g.memory, nullptr);
+        g = {};
+    }
+
+    // NR's motion and depth as Vulkan images, imported once per D3D12 texture; one replaced goes 16 presents later,
+    // when the FG output no longer reads it
+    bool ImportGuides()
+    {
+        std::erase_if(retiredGuides, [&](Guide& g) { return presents >= g.retireAt && (DestroyGuide(g), true); });
+        const auto* c = AmdPresentExperimental::context;
+        if (guidesFailed || !c || !c->motion || !c->depth)
+            return false;
+        ID3D12Resource* sources[2] = { c->motion.Get(), c->depth.Get() };
+        const VkFormat formats[2] = { VK_FORMAT_R16G16_SFLOAT, VK_FORMAT_R32_SFLOAT };
+        for (int i = 0; i < 2; ++i)
+        {
+            Guide& g = guides[i];
+            if (g.source.Get() == sources[i])
+                continue;
+            if (g.image)
+            {
+                g.retireAt = presents + 16;
+                retiredGuides.push_back(g);
+            }
+            g = {};
+            g.source = sources[i];
+            VkImageViewCreateInfo view { VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO };
+            view.viewType = VK_IMAGE_VIEW_TYPE_2D;
+            view.format = formats[i];
+            view.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
+            if (Import(sources[i], formats[i],
+                       VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT, g.image,
+                       g.memory) &&
+                (view.image = g.image, vkCreateImageView(device, &view, nullptr, &g.view) == VK_SUCCESS))
+                continue;
+            DestroyGuide(g);
+            guidesFailed = true;
+            LOG_ERROR("Vulkan final-image NR: its optical flow could not be shared with OpenFG; OpenFG makes its own");
+            return false;
+        }
+        return true;
+    }
+
+    // Queue family ownership of the imported guides: taken after NR's frame, given back before the next one
+    void GuidesBarrier(VkCommandBuffer cmd, bool acquire)
+    {
+        for (auto& g : guides)
+        {
+            SharedBarrier(cmd, acquire && !g.initialized ? VK_IMAGE_LAYOUT_UNDEFINED : VK_IMAGE_LAYOUT_GENERAL,
+                          VK_IMAGE_LAYOUT_GENERAL, acquire ? VK_QUEUE_FAMILY_EXTERNAL : family,
+                          acquire ? family : VK_QUEUE_FAMILY_EXTERNAL,
+                          acquire ? 0 : VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_TRANSFER_READ_BIT,
+                          acquire ? VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_TRANSFER_READ_BIT : 0,
+                          acquire ? VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT : VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                          acquire ? VK_PIPELINE_STAGE_ALL_COMMANDS_BIT : VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, g.image);
+            g.initialized = true;
+        }
+        guidesAcquired = acquire;
+    }
 
     void Release()
     {
@@ -1039,8 +1121,6 @@ struct Bridge
     // A D3D12 texture of the swapchain size, imported into Vulkan as `target`.
     bool CreateShared(VkImage& target, VkDeviceMemory& targetMemory, ComPtr<ID3D12Resource>& target12)
     {
-        auto getHandleProperties = reinterpret_cast<PFN_vkGetMemoryWin32HandlePropertiesKHR>(
-            vkGetDeviceProcAddr(device, "vkGetMemoryWin32HandlePropertiesKHR"));
         const bool bgra = format == VK_FORMAT_B8G8R8A8_UNORM || format == VK_FORMAT_B8G8R8A8_SRGB;
         D3D12_HEAP_PROPERTIES heapProperties {};
         heapProperties.Type = D3D12_HEAP_TYPE_DEFAULT;
@@ -1055,22 +1135,35 @@ struct Bridge
                              (bgra ? D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET : D3D12_RESOURCE_FLAG_NONE);
         ComPtr<ID3D12Resource> candidate;
         if (FAILED(d12->CreateCommittedResource(&heapProperties, D3D12_HEAP_FLAG_SHARED, &resourceDesc,
-                                                D3D12_RESOURCE_STATE_COMMON, nullptr, IID_PPV_ARGS(&candidate))))
+                                                D3D12_RESOURCE_STATE_COMMON, nullptr, IID_PPV_ARGS(&candidate))) ||
+            !Import(candidate.Get(), bgra ? VK_FORMAT_B8G8R8A8_UNORM : VK_FORMAT_R8G8B8A8_UNORM,
+                    VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, target, targetMemory))
             return false;
+        target12 = candidate;
+        return true;
+    }
+
+    // A D3D12 resource made with D3D12_HEAP_FLAG_SHARED as a VkImage of the same size
+    bool Import(ID3D12Resource* resource, VkFormat imageFormat, VkImageUsageFlags usage, VkImage& target,
+                VkDeviceMemory& targetMemory)
+    {
+        auto getHandleProperties = reinterpret_cast<PFN_vkGetMemoryWin32HandlePropertiesKHR>(
+            vkGetDeviceProcAddr(device, "vkGetMemoryWin32HandlePropertiesKHR"));
         HANDLE handle = nullptr;
-        if (FAILED(d12->CreateSharedHandle(candidate.Get(), nullptr, GENERIC_ALL, nullptr, &handle)))
+        if (FAILED(d12->CreateSharedHandle(resource, nullptr, GENERIC_ALL, nullptr, &handle)))
             return false;
+        const auto desc = resource->GetDesc();
         VkExternalMemoryImageCreateInfo external { VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO };
         external.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_D3D12_RESOURCE_BIT;
         VkImageCreateInfo imageInfo { VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO };
         imageInfo.pNext = &external;
         imageInfo.imageType = VK_IMAGE_TYPE_2D;
-        imageInfo.format = bgra ? VK_FORMAT_B8G8R8A8_UNORM : VK_FORMAT_R8G8B8A8_UNORM;
-        imageInfo.extent = { extent.width, extent.height, 1 };
+        imageInfo.format = imageFormat;
+        imageInfo.extent = { uint32_t(desc.Width), desc.Height, 1 };
         imageInfo.mipLevels = imageInfo.arrayLayers = 1;
         imageInfo.samples = VK_SAMPLE_COUNT_1_BIT;
         imageInfo.tiling = VK_IMAGE_TILING_OPTIMAL;
-        imageInfo.usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+        imageInfo.usage = usage;
         imageInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
         VkImage image = VK_NULL_HANDLE;
         VkDeviceMemory memory = VK_NULL_HANDLE;
@@ -1116,7 +1209,6 @@ struct Bridge
         }
         target = image;
         targetMemory = memory;
-        target12 = candidate;
         return true;
     }
 
@@ -1354,6 +1446,9 @@ struct Bridge
         if (!Begin(in))
             return false;
         auto image = images[imageIndex];
+        ++presents;
+        if (guidesAcquired && guides[0].image)
+            GuidesBarrier(in.buffer, false);
         CopyShared(in.buffer, image, sharedImage, true, sharedInitialized);
         // Besides the game's semaphores the copy waits until queue12 has read the shared images of the last frame.
         // A value is waited for once, as a binary semaphore requires: when the last copy back already waited for it
@@ -1383,6 +1478,8 @@ struct Bridge
         settings.spinDraw = 0;
         if (link && FAILED(queue12->Wait(link12.Get(), copied)))
             return false;
+        const bool native = OpenFG::VkNative() && neural;
+        AmdPresentExperimental::shareGuides = native;
         if (!AmdPresentExperimental::RenderResource(shared12.Get(), d12.Get(), queue12.Get(),
                                                     Util::DllPath().parent_path(), settings, &fgGuides, neural,
                                                     link != VK_NULL_HANDLE))
@@ -1447,6 +1544,12 @@ struct Bridge
 
         if (!Begin(out))
             return false;
+        if (native && ImportGuides())
+        {
+            GuidesBarrier(out.buffer, true);
+            guidesValid = fgGuides.motion.Get() == guides[0].source.Get() && fgGuides.width == extent.width &&
+                          fgGuides.height == extent.height;
+        }
         CopyShared(out.buffer, sharedImage, image, false, true);
         if (!Submit(out, link ? std::vector { link } : std::vector<VkSemaphore> {}, { processed },
                     { ready[imageIndex] }, { 0 }))
@@ -1594,6 +1697,14 @@ void Created(VkInstance instance, VkPhysicalDevice physicalDevice, VkDevice devi
     std::lock_guard lock(mutex);
     const bool sameDevice = bridge.device == device;
     bridge.Release();
+    if (!sameDevice)
+    {
+        // made on the other device, which the game may have destroyed already
+        for (auto& g : bridge.guides)
+            g = {};
+        bridge.retiredGuides.clear();
+        bridge.guidesFailed = bridge.guidesAcquired = false;
+    }
     if (!sameDevice && !bridge.SameAdapter(physicalDevice))
     {
         bridge.queue12.Reset();
@@ -1700,6 +1811,26 @@ bool Process(VkQueue queue, VkPresentInfoKHR& present)
         LOG_INFO("Vulkan final-image bridge: first frame processed using {}",
                  bridge.gpuInterop ? "shared D3D12 image" : "host readback");
     });
+    return true;
+}
+
+bool SharesGuides(const VkPresentInfoKHR& present)
+{
+    auto config = Config::Instance();
+    std::lock_guard lock(mutex);
+    bridge.guidesValid = false;
+    return OpenFG::VkNative() && config->DlssNrEnabled.value_or_default() && config->DlssNrPresent.value_or_default() &&
+           DlssNr::Backend::PresentRuntimeSupported() && present.swapchainCount == 1 && bridge.gpuInterop &&
+           !bridge.stopped && !bridge.guidesFailed && bridge.swapchain == present.pSwapchains[0];
+}
+
+bool SharedGuides(VkImage& motion, VkImageView& motionView, VkImage& depth, VkImageView& depthView)
+{
+    std::lock_guard lock(mutex);
+    if (!bridge.guidesValid)
+        return false;
+    motion = bridge.guides[0].image, motionView = bridge.guides[0].view;
+    depth = bridge.guides[1].image, depthView = bridge.guides[1].view;
     return true;
 }
 

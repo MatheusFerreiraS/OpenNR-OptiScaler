@@ -14,7 +14,8 @@ namespace OpenFG
 void VkNativeDevice(VkPhysicalDevice physicalDevice, VkDevice device, VkQueue gameQueue, uint32_t gameFamily);
 // The FG swapchain goes (before FFX destroys its images); device: the device goes too
 void VkNativeRelease(bool device);
-// hkvkQueuePresentKHR, before final-image NR: this frame's guides and the FG output's inputs
-void VkNativeFeed(VkQueue queue, VkPresentInfoKHR& present);
+// hkvkQueuePresentKHR, before final-image NR (afterNr false) and after it (true): this frame's guides and the FG
+// output's inputs, made before NR changes the image or taken from NR's own optical flow when it shares it
+void VkNativeFeed(VkQueue queue, VkPresentInfoKHR& present, bool afterNr);
 
 } // namespace OpenFG
