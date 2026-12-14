@@ -88,16 +88,13 @@ class DECLSPEC_UUID("3af622a3-82d0-49cd-994f-cce05122c222") WrappedIDXGISwapChai
   private:
     IDXGISwapChain* _real = nullptr;
 
-    // Object the game got from creation, a Streamline proxy owns the real swapchain
+    // Object the game got from creation, a Streamline proxy owns the real swapchain. Also another tool's wrapper
+    // (3DMigoto) that hid IDXGISwapChain2-4: _real is then the DXGI swapchain under it, released through the wrapper
     IUnknown* _owner = nullptr;
     IDXGISwapChain1* _real1 = nullptr;
     IDXGISwapChain2* _real2 = nullptr;
     IDXGISwapChain3* _real3 = nullptr;
     IDXGISwapChain4* _real4 = nullptr;
-
-    // Another tool's wrapper (3DMigoto) that hid IDXGISwapChain2-4; _real is the DXGI swapchain under it and our
-    // reference is released through the wrapper so it can clean up
-    IDXGISwapChain* _foreignOwner = nullptr;
 
     int _id = 0;
     bool _uwp = false;
