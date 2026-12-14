@@ -194,6 +194,12 @@ static void NeuralPassLine(Config* config, const char* help)
 // Foveated NR ([DlssNr] Foveation): before the upscaler (mochizuki) and NR without upscaling.
 static void FoveationControls(Config* config)
 {
+    if (Util::IsWine())
+    {
+        ImGui::TextDisabled("Foveated NR: off on Linux (Proton)");
+        return;
+    }
+
     int mode = std::clamp(config->NrFoveation.value_or_default(), 0, 4);
     if (ImGui::Combo("Foveated NR (experimental)", &mode, "Off\0Light\0Medium\0Strong\0Custom (INI)\0"))
         config->NrFoveation = mode;
