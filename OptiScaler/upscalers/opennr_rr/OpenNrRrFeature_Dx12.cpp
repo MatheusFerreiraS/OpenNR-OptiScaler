@@ -275,7 +275,10 @@ bool Load()
         SetEnvironmentVariableA("ONR_RR_CAPTURE_DIR", dir.c_str());
         SetEnvironmentVariableA("ONR_RR_CAPTURE_FRAMES", std::to_string(frames).c_str());
         SetEnvironmentVariableA("ONR_RR_CAPTURE_REF", std::to_string(Config::Instance()->OpenNrRrCaptureRef.value_or_default()).c_str());
-        LOG_INFO("OpenRR: frame capture on (Ctrl+Shift+F9), {} frames into {}", frames, dir);
+        const auto key = Config::Instance()->OpenNrRrCaptureKey.value_or_default();
+        if (!key.empty())
+            SetEnvironmentVariableA("ONR_RR_CAPTURE_KEY", key.c_str());
+        LOG_INFO("OpenRR: frame capture on (key {}), {} frames into {}", key.empty() ? "Pause" : key, frames, dir);
     }
 
     HMODULE module = LoadLibraryExW(path.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);

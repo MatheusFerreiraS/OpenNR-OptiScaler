@@ -569,6 +569,7 @@ bool Config::Reload(std::filesystem::path iniPath)
             OpenNrRrCaptureDir.set_from_config(readString("OpenNR-RR", "CaptureDir"));
             OpenNrRrCaptureFrames.set_from_config(readInt("OpenNR-RR", "CaptureFrames"));
             OpenNrRrCaptureRef.set_from_config(readInt("OpenNR-RR", "CaptureRef"));
+            OpenNrRrCaptureKey.set_from_config(readString("OpenNR-RR", "CaptureKey"));
         }
 
         // XeSS

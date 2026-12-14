@@ -1290,11 +1290,13 @@ class Config
     CustomOptional<bool> OpenNrRrUseDepthOfFieldGuide { true };
     CustomOptional<bool> OpenNrRrUseReflectionMotionVectors { true };
     CustomOptional<bool> OpenNrRrUseLayerOpacityAndMotion { true };
-    // diagnostics: the runtime's frame capture (Ctrl+Shift+F9 records CaptureFrames frames into CaptureDir\clip_NNNN,
-    // auto = %LOCALAPPDATA%\OpenRR\captures\<exe>). Off while CaptureDir is unset; read when the runtime loads
+    // diagnostics: the runtime's frame capture (the capture key, Pause unless CaptureKey gives a Windows virtual-key
+    // code such as 0x78 for F9, records CaptureFrames frames into CaptureDir\clip_NNNN, auto =
+    // %LOCALAPPDATA%\OpenRR\captures\<exe>). Off while CaptureDir is unset; read when the runtime loads
     CustomOptional<std::string> OpenNrRrCaptureDir { "" };
     CustomOptional<int> OpenNrRrCaptureFrames { 16 };
     CustomOptional<int> OpenNrRrCaptureRef { 1 };
+    CustomOptional<std::string> OpenNrRrCaptureKey { "" };
 
     // OpenSR: DLSS Super Resolution (presets K, L, M) on AMD (OpenSrRuntime.dll), D3D12, RDNA4. Off by default: when on, a DLSS
     // SR request runs it where the runtime takes the GPU and an nvngx_dlss.dll it knows, FSR otherwise
