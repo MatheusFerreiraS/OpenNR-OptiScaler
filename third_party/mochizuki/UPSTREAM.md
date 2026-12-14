@@ -146,7 +146,13 @@ The new passes are in both `build_network.py` `RUNTIME` lists.
     plain fswin256 without `NR_SWQ4` (upstream gave RDNA3 one, route `q`, not RDNA4, still so in 0.1.1-hotfix), so
     the decoder's C=256 layers (b49-b55, no int4 QKV tables) stay off it only inside their persistent run; without it
     the int4 QKV guard refused the build ("b49@fswin256 ... b55@fswin256"). Seen on an RX 9060 XT with a leftover
-    NR_NO_PERSIST from a diagnostic.
+    NR_NO_PERSIST from a diagnostic. Since patch 40 every int4 level runs at Quality there.
+40. `nr_runtime.cpp` (int4 level) and `nr_graph.cpp` (int4 expansion guard): Balanced and Performance without the C=256
+    persistent runs ran the decoder's C=256 layers (b50-b55 in the guard's words; int4 expansion records at Ultra only) on the plain
+    fswin256, built with `NR_SWI4`, which reads `pc.e_off` as an int4 record: there it is the layer's FP8 expansion
+    matrix, so the picture was 38 dB from Quality with no error. A Swin pipeline with an iu4 marker
+    (`g_<kernel>.spv.iu4`) now runs only layers with a record (else the build fails and names them), and the int4
+    levels run at Quality when the C=256 runs are off.
 
 ### Sync to v0.1.1-alpha-hotfix (2026-12-11)
 

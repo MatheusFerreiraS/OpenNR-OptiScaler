@@ -2615,17 +2615,18 @@ Runtime::Runtime(const HostDevice& host, const RuntimeConfig& config, const Cont
         level = iv >= 0 ? iv : installed ? nr::kLayersDefault : nr::kLayersQuality;
     }
     if (level < 0) level = nr::kLayersQuality;   // DLSSNR_INT4 neither a level nor a level's word
-    // Local patch: Ultra Performance's plain fswin256 carries the int4 QKV products (int4-ultra/shaders/int4-qkv.txt),
-    // whose tables only the encoder's C=256 layers have; the decoder's C=256 layers stay off it only inside their
-    // persistent run. Without C=256 runs (NR_NO_PERSIST, NR_PERSIST_LEVELS) nr_graph's int4 QKV guard refuses the
-    // build, so those run at Performance.
-    if (level == nr::kLayersUltra) {
+    // Local patch: the int4 levels' plain fswin256 carries the int4 expansion (and at Ultra Performance the int4 QKV
+    // products), whose records only the encoder's C=256 layers have below Ultra (and its QKV tables at Ultra); the
+    // decoder's C=256 layers stay off it only inside their persistent run. Without C=256 runs (NR_NO_PERSIST,
+    // NR_PERSIST_LEVELS) Ultra's build was refused and Balanced / Performance read garbage records (38 dB from
+    // Quality; nr_graph's int4 guards now refuse both), so those run at Quality.
+    if (level >= nr::kLayersBalanced) {
         const char* np = std::getenv("NR_NO_PERSIST");
         const char* pl = std::getenv("NR_PERSIST_LEVELS");
         if ((np && *np) || (pl && *pl && !std::strstr(pl, "256"))) {
-            nr::logf("[nr] optimized layers ultra performance need the C=256 persistent runs, off here (%s): performance",
+            nr::logf("[nr] optimized layers with int4 need the C=256 persistent runs, off here (%s): quality",
                      np && *np ? "NR_NO_PERSIST" : "NR_PERSIST_LEVELS");
-            level = nr::kLayersPerformance;
+            level = nr::kLayersQuality;
         }
     }
     // What the build reads for int4 (nr_build_cfg.hpp): installed, only this map - empty without int4 layers, so
