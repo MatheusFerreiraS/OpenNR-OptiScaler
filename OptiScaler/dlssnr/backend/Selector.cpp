@@ -77,10 +77,15 @@ const char* LinuxUnavailableNote()
 
 // The runtimes that run between the two halves of the game's command list need the split: lmxxf, mochizuki and
 // OpenRR. Like NrBackend, OpenRR's and NR's Enabled count as the game started with them: NR off at launch leaves
-// the game's lists unwrapped for the session.
+// the game's lists unwrapped for the session. OpenRR is on by default, so it only counts with its runtime installed.
 bool SubmissionHooksWanted()
 {
-    static const bool openNrRr = Config::Instance()->OpenNrRrEnabled.value_or_default();
+    static const bool openNrRr = []
+    {
+        std::error_code ec;
+        return Config::Instance()->OpenNrRrEnabled.value_or_default() &&
+               std::filesystem::exists(Util::DllPath().parent_path() / L"OpenNrRrRuntime.dll", ec);
+    }();
     static const bool nr = Config::Instance()->DlssNrEnabled.value_or_default();
     const auto kind = ActiveKindFromConfig();
     return (nr && ((LmxxfWired() && kind == Kind::Lmxxf) || kind == Kind::Mochizuki)) || openNrRr;
