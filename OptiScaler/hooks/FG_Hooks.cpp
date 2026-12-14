@@ -305,6 +305,17 @@ bool FGHooks::IsSecondWindow(HWND hWnd)
            IsWindow(_hwnd) && IsWindowVisible(_hwnd);
 }
 
+bool FGHooks::PresentsOn(IUnknown* queue)
+{
+    ID3D12CommandQueue* q = nullptr;
+    if (queue == nullptr || queue->QueryInterface(IID_PPV_ARGS(&q)) != S_OK)
+        return false;
+
+    q->Release();
+    std::scoped_lock lock(resizeFenceMutex);
+    return fgPresentQueue != nullptr && q == fgPresentQueue && State::Instance().currentFGSwapchain != nullptr;
+}
+
 bool FGHooks::RtssLoaded()
 {
     // RTSS can be started or closed while the game runs, so look again every couple of seconds.

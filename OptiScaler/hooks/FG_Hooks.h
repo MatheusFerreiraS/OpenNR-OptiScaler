@@ -28,6 +28,9 @@ class FGHooks
     // (Cities: Skylines: 235 fps out with it closed, 88-138 and constant stutter with it open).
     static bool RtssLoaded();
 
+    // The queue the FG library's real swapchain presents on, while an FG swapchain is up
+    static bool PresentsOn(IUnknown* queue);
+
     // Registers a plain/external DX12 presenting swapchain used by DX11->DX12 interop fallback.
     // This must not mark State::currentFGSwapchain and must not install FG present hooks.
     static void SetDx12InteropPresentSC(IDXGISwapChain* pSwapChain, HWND hWnd);
