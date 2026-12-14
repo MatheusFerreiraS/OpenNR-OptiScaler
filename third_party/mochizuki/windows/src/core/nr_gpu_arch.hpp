@@ -209,7 +209,7 @@ inline uint32_t compiled_machine(HMODULE icd, const uint8_t* luid) {
 #endif
 }  // namespace detail
 
-// The architecture of `physical` (the loader's), and how it was found (for the log). Asked once per GPU (LUID).
+// The architecture of `physical` (the loader's), and how it was found (for the log). Asked once per GPU (LUID) once known.
 inline GpuArch of(VkPhysicalDevice physical, std::string* how = nullptr) {
     VkPhysicalDeviceIDProperties id{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES};
     VkPhysicalDeviceProperties2 asked{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &id};
@@ -258,7 +258,9 @@ inline GpuArch of(VkPhysicalDevice physical, std::string* how = nullptr) {
                       driver ? "as AMD's driver reports it" : "as the Vulkan loader reports it");
         said = text;
     }
-    if (id.deviceLUIDValid) {
+    // An unknown answer is not kept: with the IDs spoofed (AmdSpoofing.asi) and no AMD driver module loaded yet, the
+    // next call, once one is, can still find the GPU.
+    if (id.deviceLUIDValid && arch != GpuArch::unknown) {
         Known k{};
         std::memcpy(k.luid, id.deviceLUID, VK_LUID_SIZE);
         k.arch = arch;

@@ -258,6 +258,7 @@ static std::map<int, bool> g_hs_folded;
 // below refuses an int4-QKV pipeline on any other block (its words would be 0 - the tables read from the buffer's start)
 static std::set<int> g_qkv4_blocks;
 static std::set<uint32_t> g_swi4_eoff;
+static std::set<int> g_swi4_blocks;   // the blocks whose expansion is such a record
 // The int4 pipelines are their base kernels for every table keyed on kernel names.
 static std::string i4base(const std::string& k) {
     static const std::map<std::string, std::string> m = {
@@ -1939,7 +1940,7 @@ int NrSession::build(int argc, char** argv, const std::vector<Step>* prepared_pl
     // layers switch)
     // The installed int4 weights file is read once per build (the arena probe build inside it uses the same copy) and
     // let go when the build ends, as are the ViT weight copies: nothing int4 stays in host memory after a build.
-    g_hs_folded.clear(); g_qkv4_blocks.clear(); g_swi4_eoff.clear();
+    g_hs_folded.clear(); g_qkv4_blocks.clear(); g_swi4_eoff.clear(); g_swi4_blocks.clear();
     if (!arena_probe) { g_i4_wsave.clear(); i4_store_reset(); }
     struct I4OutScope {
         std::string path; std::vector<I4Entry> list; bool out = false, top = false;
@@ -2688,6 +2689,7 @@ int NrSession::build(int argc, char** argv, const std::vector<Step>* prepared_pl
                     std::memcpy(rec.data(), rv, sizeof rv);
                     p.e_off = uint32_t(put(rec, 256));
                     g_swi4_eoff.insert(p.e_off);
+                    g_swi4_blocks.insert(s.block);
                 }
             }
 #endif
@@ -5911,6 +5913,26 @@ int NrSession::build(int argc, char** argv, const std::vector<Step>* prepared_pl
             if (!bad.empty()) throw std::runtime_error("int4 QKV pipeline on a layer without its int4 QKV tables:" + bad);
             nr::logf("int4 QKV guard: %zu pipelines, %zu layers with tables, consistent", q4.size(), g_qkv4_blocks.size());
         }
+    }
+    // guard: a Swin pipeline with the int4 expansion (NR_SWI4, marker g_<kernel>.spv.iu4) reads pc.e_off as an int4
+    // record, so it runs only layers that have one. Below Ultra the decoder's C=256 layers have none and stay off it
+    // only inside their persistent run; without it (NR_NO_PERSIST) they ran the plain fswin256 on their FP8 expansion
+    // matrix read as a record: a picture 38 dB from Quality and no error.
+    {
+        std::map<std::string, bool> iu4;
+        std::string bad;
+        for (const Disp& d : disp) {
+            if (d.kern.rfind("fswin", 0) != 0) continue;
+            const auto it = iu4.try_emplace(d.kern, false);
+            if (it.second) it.first->second = std::filesystem::exists(nr::u8::path(spv_dir + "/g_" + d.kern + ".spv.iu4"));
+            if (!it.first->second) continue;
+            std::vector<int> blocks;
+            if (d.lo >= 0) for (int q = d.lo; q <= d.hi; ++q) blocks.push_back(run[size_t(q)]->block);
+            else if (d.s) blocks.push_back(d.s->block);
+            for (int b : blocks)
+                if (!g_swi4_blocks.count(b)) bad += " b" + std::to_string(b) + "@" + d.kern;
+        }
+        if (!bad.empty()) throw std::runtime_error("int4 expansion pipeline on a layer without its int4 tables:" + bad);
     }
 #endif
     // One pass of the graph a submit. A pass is a few milliseconds, which is

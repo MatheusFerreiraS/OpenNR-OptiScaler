@@ -1329,10 +1329,19 @@ ID3D12Resource* CreateScratch(ID3D12Device* device, DXGI_FORMAT format, unsigned
 void Barrier(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* res, D3D12_RESOURCE_STATES from,
              D3D12_RESOURCE_STATES to)
 {
-    if (from == to)
-        return;
-
     D3D12_RESOURCE_BARRIER b {};
+    if (from == to)
+    {
+        // UAV to UAV: the writes before (the upscaler's, or this pass's) finish before the ones after.
+        if (from != D3D12_RESOURCE_STATE_UNORDERED_ACCESS || res == nullptr ||
+            !(res->GetDesc().Flags & D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS))
+            return;
+        b.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
+        b.UAV.pResource = res;
+        cmdList->ResourceBarrier(1, &b);
+        return;
+    }
+
     b.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
     b.Transition.pResource = res;
     b.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
@@ -2037,7 +2046,7 @@ void DlssNr_Dx12::Dispatch(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* c
     // XeSS equivalents), and leaves it in UNORDERED_ACCESS -- what its own compute wrote -- when they
     // did not. This pass then reads and writes the output as a UAV, so it normalises to that here and
     // restores the arrival state before every exit. When the config is unset the two states are equal
-    // and Barrier() skips the no-op, so the default path is byte-identical.
+    // and Barrier() puts a UAV barrier in place of the transition.
     //
     // A split target is not the upscaler's output but its colour input, so it rests where a colour
     // input rests and the output key does not apply to it.

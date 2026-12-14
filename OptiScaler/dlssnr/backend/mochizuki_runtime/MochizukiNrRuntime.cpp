@@ -658,11 +658,12 @@ struct SessionControls
     uint32_t maxPasses = 0;  // 0: the frame's passes
     uint32_t drsMode = 0;    // MochizukiNrControls::drs_mode: 0 exact, 1 auto, 2 always (Session::DrsExtent)
     bool renodx = true;      // MochizukiNrControls::renodx: the RenoDX stage, with `reno` in place of `model`
-    // The stage's own defaults but SDR black restore and HDR dark pedestal Auto (3), as before its 0.0.8.3 Off.
+    // The stage's own defaults but HDR dark pedestal Auto (3), as before its 0.0.8.3 Off. SDR black restore is Off,
+    // as upstream's (Auto lifted Batman: Arkham City's blacks).
     nr::renodx::Settings reno = []
     {
         nr::renodx::Settings r;
-        r.sdr_black_restore = r.display_pedestal = 3;
+        r.display_pedestal = 3;
         return r;
     }();
     bool styleGrade = true;  // Runtime::set_style_grade
@@ -2578,7 +2579,7 @@ struct Session
         // frame was not one of them, or the allocation changed), and the largest subrect among them.
         ULONGLONG lowSince = 0;
         UINT lowWidth = 0, lowHeight = 0;
-        UINT loggedWidth = 0, loggedHeight = 0; // the bucket the log last showed
+        UINT loggedWidth = 0, loggedHeight = 0; // the bucket the last frame ran at (and the log last showed)
     } bucket;
     // Colour and motion formats the bucket may blit (Blittable), render thread only.
     std::vector<std::pair<VkFormat, VkFormatFeatureFlags>> formatFeatures;
@@ -4459,6 +4460,7 @@ struct Session
         if (!b.engaged)
         {
             b.lowSince = 0; // a whole frame is not inside the bucket
+            b.loggedWidth = b.loggedHeight = 0;
             return;
         }
         // What the bucket may grow to: this allocation, or the largest of its kind once it is reallocated (auto), or
@@ -4467,10 +4469,23 @@ struct Session
         { return mode == 2 ? cap : b.reallocated ? big : alloc; };
         const auto extent = [&](UINT seen, UINT most)
         { return std::min(most, (seen + kBucketAlign - 1) / kBucketAlign * kBucketAlign); };
+        const UINT heldWidth = b.limitWidth, heldHeight = b.limitHeight;
         b.limitWidth = limit(b.capWidth, b.bigWidth, allocWidth);
         b.limitHeight = limit(b.capHeight, b.bigHeight, allocHeight);
         W = extent(b.maxWidth, b.limitWidth);
         H = extent(b.maxHeight, b.limitHeight);
+        // A bucket that fits in the one the network runs at, close to it on one axis at least (one the shrink would
+        // not count), keeps that one and its buffers. Star Wars Zero Company renders one subrect into two colour
+        // allocations of other aspects in turn (1972x1108 and 1972x2048): a bucket of 1108 rows, then one of 1152,
+        // a rebuild at every switch.
+        if (b.loggedWidth && W <= b.loggedWidth && H <= b.loggedHeight &&
+            (W + kBucketShrinkMargin > b.loggedWidth || H + kBucketShrinkMargin > b.loggedHeight))
+        {
+            W = b.loggedWidth;
+            H = b.loggedHeight;
+            b.limitWidth = std::max(b.limitWidth, heldWidth);
+            b.limitHeight = std::max(b.limitHeight, heldHeight);
+        }
         const ULONGLONG now = GetTickCount64();
         if (w + kBucketShrinkMargin > W || h + kBucketShrinkMargin > H)
             b.lowSince = 0;

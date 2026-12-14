@@ -944,6 +944,7 @@ struct Runtime::Impl {
         uint64_t written_at{~0ull};   // the recording that copied, until read
         uint64_t feature{};           // the feature bound at that recording
         bool hist{};                  // that copy took the history
+        bool hist16{};                // in RGBA16F (History Precision; ACO's folders have its post, the driver's not)
         size_t tc_errors{}, persist_errors{};
         size_t off_count{~size_t(0)};
         uint64_t beat_at{};
@@ -988,6 +989,7 @@ struct Runtime::Impl {
             r.push_back({VkDeviceSize(s.persist_err[i]) - 4, k.persist_at + VkDeviceSize(i) * 8, 8});
         if (!r.empty()) vkCmdCopyBuffer(cmd, s.act.handle, k.buf.handle, uint32_t(r.size()), r.data());
         k.hist = temporal.enabled;
+        k.hist16 = temporal.h16;
         if (k.hist) {
             const auto& h = temporal.hist(temporal.hcur);   // what the next frame reads
             std::vector<VkBufferImageCopy> ir;
@@ -1082,14 +1084,21 @@ struct Runtime::Impl {
         }
         // The history the next frame reads.
         if (!k.hist) return;
-        const float* h = reinterpret_cast<const float*>(w + k.hist_at / 4);
+        // A texel a 16-byte slot: RGBA32F fills it, RGBA16F its first 8 bytes.
+        const uint8_t* h = reinterpret_cast<const uint8_t*>(w) + k.hist_at;
         const uint32_t n = Check::kGrid * Check::kGrid;
         uint32_t nonfinite = 0;
         float peak = 0.0f;
         double mean[3] = {};
         for (uint32_t i = 0; i < n; ++i)
             for (uint32_t c = 0; c < 4; ++c) {
-                const float x = h[i * 4 + c];
+                float x;
+                if (k.hist16) {
+                    uint16_t b;
+                    std::memcpy(&b, h + i * 16 + c * 2, 2);
+                    x = incheck::h2f(b);
+                } else
+                    std::memcpy(&x, h + i * 16 + c * 4, 4);
                 if (!std::isfinite(x)) { ++nonfinite; continue; }
                 peak = std::max(peak, std::fabs(x));
                 if (c < 3) mean[c] += x / n;
@@ -2615,17 +2624,18 @@ Runtime::Runtime(const HostDevice& host, const RuntimeConfig& config, const Cont
         level = iv >= 0 ? iv : installed ? nr::kLayersDefault : nr::kLayersQuality;
     }
     if (level < 0) level = nr::kLayersQuality;   // DLSSNR_INT4 neither a level nor a level's word
-    // Local patch: Ultra Performance's plain fswin256 carries the int4 QKV products (int4-ultra/shaders/int4-qkv.txt),
-    // whose tables only the encoder's C=256 layers have; the decoder's C=256 layers stay off it only inside their
-    // persistent run. Without C=256 runs (NR_NO_PERSIST, NR_PERSIST_LEVELS) nr_graph's int4 QKV guard refuses the
-    // build, so those run at Performance.
-    if (level == nr::kLayersUltra) {
+    // Local patch: the int4 levels' plain fswin256 carries the int4 expansion (and at Ultra Performance the int4 QKV
+    // products), whose records only the encoder's C=256 layers have below Ultra (and its QKV tables at Ultra); the
+    // decoder's C=256 layers stay off it only inside their persistent run. Without C=256 runs (NR_NO_PERSIST,
+    // NR_PERSIST_LEVELS) Ultra's build was refused and Balanced / Performance read garbage records (38 dB from
+    // Quality; nr_graph's int4 guards now refuse both), so those run at Quality.
+    if (level >= nr::kLayersBalanced) {
         const char* np = std::getenv("NR_NO_PERSIST");
         const char* pl = std::getenv("NR_PERSIST_LEVELS");
         if ((np && *np) || (pl && *pl && !std::strstr(pl, "256"))) {
-            nr::logf("[nr] optimized layers ultra performance need the C=256 persistent runs, off here (%s): performance",
+            nr::logf("[nr] optimized layers with int4 need the C=256 persistent runs, off here (%s): quality",
                      np && *np ? "NR_NO_PERSIST" : "NR_PERSIST_LEVELS");
-            level = nr::kLayersPerformance;
+            level = nr::kLayersQuality;
         }
     }
     // What the build reads for int4 (nr_build_cfg.hpp): installed, only this map - empty without int4 layers, so

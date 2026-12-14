@@ -223,6 +223,26 @@ int main(int argc, char** argv)
     td.Flags = r9e5 ? D3D12_RESOURCE_FLAG_NONE : D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
     ID3D12Resource* color = nullptr;
     Check(device->CreateCommittedResource(&def, D3D12_HEAP_FLAG_NONE, &td, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&color)), "color");
+    // E2E_ALT_H=n: odd frames hand the same picture in a second colour allocation n rows tall (a game that renders one
+    // subrect into two allocations in turn, Star Wars Zero Company); E2E_SUBW=n: the subrect n columns narrower.
+    const UINT altH = envU("E2E_ALT_H", 0), subW = envU("E2E_SUBW", 0);
+    ID3D12Resource* color2 = nullptr;
+    if (altH)
+    {
+        D3D12_RESOURCE_DESC t2 = td;
+        t2.Height = (std::max)(altH, h);
+        Check(device->CreateCommittedResource(&def, D3D12_HEAP_FLAG_NONE, &t2, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, nullptr, IID_PPV_ARGS(&color2)), "color2");
+    }
+    const auto copyAlt = [&](ID3D12GraphicsCommandList* l) {
+        if (!color2) return;
+        Barrier(l, color, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        Barrier(l, color2, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_DEST);
+        D3D12_TEXTURE_COPY_LOCATION d { color2, D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX }, s { color, D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX };
+        const D3D12_BOX box { 0, 0, 0, w, h, 1 };
+        l->CopyTextureRegion(&d, 0, 0, 0, &s, &box);
+        Barrier(l, color, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        Barrier(l, color2, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+    };
     D3D12_PLACED_SUBRESOURCE_FOOTPRINT fp {};
     UINT64 total = 0;
     device->GetCopyableFootprints(&td, 0, 1, 0, &fp, nullptr, nullptr, &total);
@@ -337,6 +357,7 @@ int main(int argc, char** argv)
         ms.PlacedFootprint = mfp;
         list->CopyTextureRegion(&md, 0, 0, 0, &ms, nullptr);
         Barrier(list, motion, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        copyAlt(list);
         Check(list->Close(), "close");
         ID3D12CommandList* l[] = { list };
         queue->ExecuteCommandLists(1, l);
@@ -365,7 +386,8 @@ int main(int argc, char** argv)
     // E2E_IL_PRESET / E2E_IL_DEPTH Interleaved's settings. E2E_SMALL_LAYERS=n: CC_SMALL_FP8_OPTIMIZED's level (0 Quality,
     // 2 Performance, 3 Ultra Performance; with E2E_FLAGS 65536); E2E_GRADE_ACCEL=0/1: the Style grade's closed form.
     if (std::getenv("E2E_PREP") || std::getenv("E2E_RENO_STYLE") || std::getenv("E2E_FAST_METHOD") ||
-        std::getenv("E2E_SMALL_LAYERS") || std::getenv("E2E_GRADE_ACCEL"))
+        std::getenv("E2E_SMALL_LAYERS") || std::getenv("E2E_GRADE_ACCEL") || std::getenv("E2E_DRS") ||
+        std::getenv("E2E_OPT_LAYERS"))
     {
         auto defs = reinterpret_cast<PFN_MochizukiNrGetControlDefaults>(GetProcAddress(dll, "MochizukiNrGetControlDefaults"));
         auto set = reinterpret_cast<PFN_MochizukiNrSetControls>(GetProcAddress(dll, "MochizukiNrSetControls"));
@@ -397,6 +419,10 @@ int main(int argc, char** argv)
             c.small_optimized_layers = uint32_t(std::atoi(v));
         if (const char* v = std::getenv("E2E_GRADE_ACCEL"))
             c.style_grade_accel = uint32_t(std::atoi(v));
+        if (const char* v = std::getenv("E2E_DRS"))   // dynamic resolution: 0 exact, 1 auto, 2 always
+            c.drs_mode = uint32_t(std::atoi(v));
+        if (const char* v = std::getenv("E2E_OPT_LAYERS"))   // CC_SILVER_AARDWOLD_OPTIMIZED's level (E2E_FLAGS 256)
+            c.optimized_layers = uint32_t(std::atoi(v));
         Require(set(ctx, &c) == LMXXF_NR_OK, "SetControls");
         std::printf("controls: preprocess %u curve %u, RenoDX style %u, passes mode %u method %u edit %.2f\n", c.preprocess,
                     c.preprocess_curve, c.reno_style, c.reno_passes_mode, c.reno_fast_method, c.reno_fast_edit_strength);
@@ -418,15 +444,16 @@ int main(int argc, char** argv)
             s.PlacedFootprint = fp;
             list->CopyTextureRegion(&d, 0, 0, 0, &s, nullptr);
             Barrier(list, color, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+            copyAlt(list);
         }
         LmxxfNrFrameInfo fi {};
         fi.struct_size = sizeof(fi);
         fi.session_id = 1;
         fi.frame_id = uint64_t(f + 1);
         fi.command_list = list;
-        fi.color_width = w;
+        fi.color_width = w - (std::min)(subW, w - 1);
         fi.color_height = h;
-        fi.color = color;
+        fi.color = color2 && (f & 1) ? color2 : color;
         fi.color_state = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
         fi.flags = LMXXF_NR_FRAME_FLAG_STRENGTH;
         fi.transfer_strength = std::getenv("E2E_STRENGTH") ? float(std::atof(std::getenv("E2E_STRENGTH"))) : 1.f;
@@ -438,7 +465,7 @@ int main(int argc, char** argv)
             fi.flags |= LMXXF_NR_FRAME_FLAG_TEMPORAL;
             fi.motion = motion;
             fi.motion_state = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
-            fi.motion_width = w;
+            fi.motion_width = fi.color_width;
             fi.motion_height = h;
             fi.motion_scale_x = 1.f;
             fi.motion_scale_y = 1.f;
@@ -495,16 +522,21 @@ int main(int argc, char** argv)
         if (last)
         {
             Barrier(list, out, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_SOURCE);
-            const auto od = out->GetDesc();
-            Require(od.Width == w && od.Height == h, "output at the input size");
+            D3D12_RESOURCE_DESC od = out->GetDesc();
+            // With dynamic resolution the texture may be larger (the largest allocation the bucket holds): its top-left.
+            Require(od.Width >= w && od.Height >= h && (od.Width == w && od.Height == h || altH || subW), "output at the input size");
             outBpp = od.Format == DXGI_FORMAT_R32G32B32A32_FLOAT ? 16 : od.Format == DXGI_FORMAT_R16G16B16A16_FLOAT ? 8 : 4;
             if (f + 1 == frames)
-                std::printf("output format %d, %zu bytes a pixel\n", int(od.Format), outBpp);
+                std::printf("output format %d, %zu bytes a pixel, %llux%u\n", int(od.Format), outBpp,
+                            static_cast<unsigned long long>(od.Width), od.Height);
+            od.Width = w;
+            od.Height = h;
             device->GetCopyableFootprints(&od, 0, 1, 0, &ofp, nullptr, nullptr, nullptr);
             D3D12_TEXTURE_COPY_LOCATION d { readback, D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT }, s { out, D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX };
             d.PlacedFootprint = ofp;
             s.SubresourceIndex = 0;
-            list->CopyTextureRegion(&d, 0, 0, 0, &s, nullptr);
+            const D3D12_BOX box { 0, 0, 0, w, h, 1 };
+            list->CopyTextureRegion(&d, 0, 0, 0, &s, &box);
             Barrier(list, out, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
         }
         Check(list->Close(), "close out");
