@@ -39,6 +39,8 @@ namespace
 HWND game = nullptr;
 std::atomic<bool> stopRender { false }, recreate { false }, renderFailed { false };
 std::atomic<int> frames { 0 };
+// the longest time between two of the game's presents in the current phase (a stall at a switch shows there), us
+std::atomic<long long> lastPresentUs { 0 }, longestUs { 0 };
 // "immediate": the game presents without vsync, as Detroit: Become Human was set up
 bool immediate = false;
 bool native = false, live = false, validate = false, allQueues = false, failSwap = false, toggle = false,
@@ -472,6 +474,10 @@ struct Renderer
         present.pImageIndices = &index;
         result = vkQueuePresentKHR(queue, &present);
         ++frames;
+        const long long nowUs = std::chrono::duration_cast<std::chrono::microseconds>(
+                                    std::chrono::steady_clock::now().time_since_epoch()).count();
+        if (const long long lastUs = lastPresentUs.exchange(nowUs); lastUs && nowUs - lastUs > longestUs)
+            longestUs = nowUs - lastUs;
         if (result == VK_ERROR_OUT_OF_DATE_KHR || result == VK_SUBOPTIMAL_KHR)
             return Recreate();
         if (result != VK_SUCCESS)
@@ -647,6 +653,7 @@ Shown ReadShown()
 double Phase(const char* name, int seconds, bool live = true, bool paced = true, bool counted = true)
 {
     const int before = frames;
+    longestUs = 0;
     const size_t lines = PacingLines().size();
     const auto start = std::chrono::steady_clock::now();
     Shown shown;
@@ -670,7 +677,7 @@ double Phase(const char* name, int seconds, bool live = true, bool paced = true,
     }
     const double elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
     const double reals = (frames - before) / elapsed;
-    Print("phase %s: %.1f real frames/s", name, reals);
+    Print("phase %s: %.1f real frames/s, longest frame %.1f ms", name, reals, longestUs / 1000.0);
     if (!native)
     {
         Step(name, !renderFailed && (!live || (frames > before && ChildShown())));
