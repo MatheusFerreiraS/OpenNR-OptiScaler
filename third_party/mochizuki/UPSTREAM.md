@@ -153,6 +153,9 @@ The new passes are in both `build_network.py` `RUNTIME` lists.
     matrix, so the picture was 38 dB from Quality with no error. A Swin pipeline with an iu4 marker
     (`g_<kernel>.spv.iu4`) now runs only layers with a record (else the build fails and names them), and the int4
     levels run at Quality when the C=256 runs are off.
+41. `nr_gpu_arch.hpp` `of`: an unknown architecture is not cached (the IDs spoofed and no amdvlk64.dll loaded yet left
+    it unknown for the process; upstream's 0.0.8.4-t17 note). Only the standalone tools call it; the host asks the
+    driver module itself each time (`MochizukiNrRuntime.cpp`, `nr_driver_identity.hpp`).
 
 ### Sync to v0.1.1-alpha-hotfix (2026-12-11)
 
