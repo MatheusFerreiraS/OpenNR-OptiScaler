@@ -14,7 +14,7 @@ extern "C" {
 #endif
 
 #define OSR_ABI_VERSION 1
-#define OSR_RUNTIME_VERSION "0.1.2"
+#define OSR_RUNTIME_VERSION "0.1.3"
 
 enum OsrResult {
     OSR_OK = 0,
