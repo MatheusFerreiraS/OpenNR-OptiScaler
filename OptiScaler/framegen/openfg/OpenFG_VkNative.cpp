@@ -7,6 +7,7 @@
 #include <Config.h>
 #include <framegen/IFGFeature_Vk.h>
 #include <hooks/Vulkan_Hooks.h>
+#include <dlssnr/amd/VulkanPresentExperimental.h>
 
 namespace OpenFG
 {
@@ -33,6 +34,8 @@ bool s_usable = false;
 std::vector<VkImage> s_images;
 std::vector<VkImageView> s_views;
 std::vector<VkSemaphore> s_done; // per image: what the present waits for instead of the game's semaphores
+// This present's guides come from final-image NR's optical flow (AmdVkPresent::SharesGuides)
+bool s_viaNr = false;
 
 bool Formats(VkFormat format)
 {
@@ -287,7 +290,7 @@ void VkNativeRelease(bool device)
     s_device = VK_NULL_HANDLE;
 }
 
-void VkNativeFeed(VkQueue queue, VkPresentInfoKHR& present)
+void VkNativeFeed(VkQueue queue, VkPresentInfoKHR& present, bool afterNr)
 {
     auto& state = State::Instance();
     auto fg = state.currentVkFG;
@@ -316,8 +319,27 @@ void VkNativeFeed(VkQueue queue, VkPresentInfoKHR& present)
     const uint32_t index = present.pImageIndices[0];
     bool valid = false;
 
+    // NR's optical flow when it makes one for this present (after NR), else our own (before NR changes the image)
+    if (!afterNr)
+        s_viaNr = enabled && s_usable && AmdVkPresent::SharesGuides(present);
+
+    if (afterNr != s_viaNr)
+        return;
+
+    VkImage motion = s_guides.Motion(), depth = s_guides.Depth();
+    VkImageView motionView = s_guides.MotionView(), depthView = s_guides.DepthView();
+
+    if (s_viaNr)
+    {
+        valid = AmdVkPresent::SharedGuides(motion, motionView, depth, depthView);
+        static bool logged = false;
+
+        if (valid && !std::exchange(logged, true))
+            LOG_INFO("OpenFG Vulkan native: the guides are final-image NR's optical flow");
+    }
     // the guides only while FG is on, as on D3D12
-    if (enabled && s_usable && index < s_images.size() && !s_guides.Failed() && !Record(queue, present, index, valid))
+    else if (enabled && s_usable && index < s_images.size() && !s_guides.Failed() &&
+             !Record(queue, present, index, valid))
     {
         LOG_ERROR("OpenFG Vulkan native: {}", s_guides.Failed() ? s_guides.Status() : "recording the guides failed");
         s_usable = false;
@@ -377,8 +399,8 @@ void VkNativeFeed(VkQueue queue, VkPresentInfoKHR& present)
     fg->SetJitter(0.0f, 0.0f);
     fg->SetReset(0);
     fg->SetInterpolationRect(extent.width, extent.height);
-    SetGuide(fg, FG_ResourceType::Velocity, s_guides.Motion(), s_guides.MotionView(), VK_FORMAT_R16G16_SFLOAT);
-    SetGuide(fg, FG_ResourceType::Depth, s_guides.Depth(), s_guides.DepthView(), VK_FORMAT_R32_SFLOAT);
+    SetGuide(fg, FG_ResourceType::Velocity, motion, motionView, VK_FORMAT_R16G16_SFLOAT);
+    SetGuide(fg, FG_ResourceType::Depth, depth, depthView, VK_FORMAT_R32_SFLOAT);
 }
 
 } // namespace OpenFG

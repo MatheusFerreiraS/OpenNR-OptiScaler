@@ -1407,10 +1407,13 @@ static VkResult hkvkQueuePresentKHR(VkQueue queue, const VkPresentInfoKHR* pPres
 
     // the guides are made from the game's image, before final-image NR changes it
     if (!dxgiBacked)
-        OpenFG::VkNativeFeed(queue, localPresentInfo);
+        OpenFG::VkNativeFeed(queue, localPresentInfo, false);
 
     if (!AmdVkPresent::Process(queue, localPresentInfo))
         return VK_ERROR_DEVICE_LOST;
+
+    if (!dxgiBacked)
+        OpenFG::VkNativeFeed(queue, localPresentInfo, true);
 
     // render menu if needed
     if (Config::Instance()->OverlayMenu.value_or_default() && !dxgiBacked &&
