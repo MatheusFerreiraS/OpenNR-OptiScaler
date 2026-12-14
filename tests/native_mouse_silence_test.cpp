@@ -66,6 +66,13 @@ int main()
         Expect(Run(t, start, 600, true, false, true) != 0, "tick wrap");
     }
 
+    // InProcessHookWanted(wndProcOurs, silent, clicksOnlyInHook, onWindowThread)
+    Expect(!InProcessHookWanted(true, false, false, true), "our WndProc, messages arrive, other games: no hook");
+    Expect(InProcessHookWanted(true, false, true, true), "Assetto: hook while moves still arrive");
+    Expect(!InProcessHookWanted(true, false, true, false), "Assetto: never from another thread");
+    Expect(InProcessHookWanted(true, true, false, true), "silent: hook");
+    Expect(InProcessHookWanted(false, false, false, false), "WndProc lost: hook as before");
+
     std::printf(failures ? "SOME FAILED\n" : "ALL PASSED\n");
     return failures ? 1 : 0;
 }

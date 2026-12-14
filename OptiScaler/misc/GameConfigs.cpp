@@ -638,6 +638,13 @@ const std::vector<GameConfig> gameConfigs = {
         .defaults = { DxgiSpoofing = false },
     },
 
+    // Assetto Corsa
+    // With Custom Shaders Patch the menu sees the cursor but its clicks reach neither the window nor GetAsyncKeyState
+    {
+        .exes = { "acs.exe" },
+        .quirks = { MenuClicksFromLowLevelHook },
+    },
+
     // Assetto Corsa EVO
     // SL spoof enough to unlock everything DLSS, AE required to fix FSR4 ghosting
     {
