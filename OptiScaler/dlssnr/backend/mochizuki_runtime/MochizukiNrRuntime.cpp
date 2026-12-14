@@ -658,11 +658,12 @@ struct SessionControls
     uint32_t maxPasses = 0;  // 0: the frame's passes
     uint32_t drsMode = 0;    // MochizukiNrControls::drs_mode: 0 exact, 1 auto, 2 always (Session::DrsExtent)
     bool renodx = true;      // MochizukiNrControls::renodx: the RenoDX stage, with `reno` in place of `model`
-    // The stage's own defaults but SDR black restore and HDR dark pedestal Auto (3), as before its 0.0.8.3 Off.
+    // The stage's own defaults but HDR dark pedestal Auto (3), as before its 0.0.8.3 Off. SDR black restore is Off,
+    // as upstream's (Auto lifted Batman: Arkham City's blacks).
     nr::renodx::Settings reno = []
     {
         nr::renodx::Settings r;
-        r.sdr_black_restore = r.display_pedestal = 3;
+        r.display_pedestal = 3;
         return r;
     }();
     bool styleGrade = true;  // Runtime::set_style_grade
