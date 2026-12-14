@@ -558,6 +558,7 @@ bool Config::Reload(std::filesystem::path iniPath)
             OpenNrRrVkInputLayout.set_from_config(readString("OpenNR-RR", "VkInputLayout", true));
             OpenNrRrUseDisocclusionMask.set_from_config(readBool("OpenNR-RR", "UseDisocclusionMask"));
             OpenNrRrUseSssGuide.set_from_config(readBool("OpenNR-RR", "UseSssGuide"));
+            OpenNrRrClampSssGuide.set_from_config(readInt("OpenNR-RR", "ClampSssGuide"));
             OpenNrRrInvertDisocclusionMask.set_from_config(readBool("OpenNR-RR", "InvertDisocclusionMask"));
             OpenNrRrClampDisocclusionMask.set_from_config(readBool("OpenNR-RR", "ClampDisocclusionMask"));
             OpenNrRrDisocclusionMaskScale.set_from_config(readFloat("OpenNR-RR", "DisocclusionMaskScale"));
@@ -2366,6 +2367,7 @@ bool Config::SaveIni()
         ini.SetValue("OpenNR-RR", "UseDisocclusionMask",
                      GetBoolValue(Instance()->OpenNrRrUseDisocclusionMask.value_for_config()).c_str());
         ini.SetValue("OpenNR-RR", "UseSssGuide", GetBoolValue(Instance()->OpenNrRrUseSssGuide.value_for_config()).c_str());
+        ini.SetValue("OpenNR-RR", "ClampSssGuide", GetIntValue(Instance()->OpenNrRrClampSssGuide.value_for_config()).c_str());
         ini.SetValue("OpenNR-RR", "InvertDisocclusionMask",
                      GetBoolValue(Instance()->OpenNrRrInvertDisocclusionMask.value_for_config()).c_str());
         ini.SetValue("OpenNR-RR", "ClampDisocclusionMask",

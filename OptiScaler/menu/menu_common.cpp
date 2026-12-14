@@ -4934,6 +4934,14 @@ void MenuCommon::RenderActiveUpscalerSettings(RenderMenuContext& ctx)
                 ShowTooltip("Feeds the game's subsurface scattering guide (or ColorBeforeFog) to the network, as DLSS-RR does.\n"
                             "Diagnostic: turn it off to see whether skin or trails change.\n"
                             "opennr_rr.log gets a summary of what the game puts in the mask and the guide every 3 s.");
+                const char* sssClamps[] = { "As given", "Clamp negatives (max 0)", "Clamp to 0..1" };
+                if (int sssClamp = std::clamp(config->OpenNrRrClampSssGuide.value_or_default(), 0, 2);
+                    ImGui::Combo("SSS guide values", &sssClamp, sssClamps, 3))
+                    config->OpenNrRrClampSssGuide = sssClamp;
+                ShowTooltip("A workaround, not a fix: some games send negative values in the SSS guide on purpose (RE "
+                            "Requiem on glass) and DLSS-RR takes them as they are.\n"
+                            "Clamping can calm noise on that glass, and can also change skin.\n"
+                            "Needs OpenRR with the SSS clamp (an older runtime ignores it).");
 
                 // the other DLSS-D inputs rr2 reads, each used when the game gives it (the log's inventory says which)
                 const struct { CustomOptional<bool>* opt; const char* label; const char* tip; } extras[] = {

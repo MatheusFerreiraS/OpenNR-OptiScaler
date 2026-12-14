@@ -590,6 +590,10 @@ bool OpenNrRrFeatureVk::FillFrame(const NVSDK_NGX_Parameter& params, OnrRrFrame&
         frame.flags |= ONR_RR_FRAME_DM_INVERT;
     if (cfg.OpenNrRrClampDisocclusionMask.value_or_default())
         frame.flags |= ONR_RR_FRAME_DM_CLAMP;
+    if (const int sssClamp = cfg.OpenNrRrClampSssGuide.value_or_default(); sssClamp == 1)
+        frame.flags |= ONR_RR_FRAME_SSS_POSITIVE;
+    else if (sssClamp == 2)
+        frame.flags |= ONR_RR_FRAME_SSS_CLAMP;
 
     return true;
 }

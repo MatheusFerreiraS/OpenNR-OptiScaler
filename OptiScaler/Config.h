@@ -1280,6 +1280,8 @@ class Config
     // keeps it in 0..1 afterwards (RE Requiem writes values up to 3000; DLSS-RR takes them as they are)
     CustomOptional<bool> OpenNrRrUseDisocclusionMask { true };
     CustomOptional<bool> OpenNrRrUseSssGuide { true }; // RE Requiem's image needs it; off only to compare
+    // the SSS guide as given (0), as max(x, 0) (1) or clamped to 0..1 (2); RE Requiem writes negatives on glass
+    CustomOptional<int> OpenNrRrClampSssGuide { 0 };
     CustomOptional<bool> OpenNrRrInvertDisocclusionMask { false };
     CustomOptional<bool> OpenNrRrClampDisocclusionMask { true };
     CustomOptional<float> OpenNrRrDisocclusionMaskScale { 1.0f };

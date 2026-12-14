@@ -118,6 +118,8 @@ enum OnrRrFrameFlags {
     ONR_RR_FRAME_DM_INVERT = 1u << 6,      // diagnostic: the disocclusion mask goes in as 1 - mask (NGX takes it as is)
     ONR_RR_FRAME_DM_CLAMP = 1u << 7,       // the disocclusion mask (after the scale and DM_INVERT) is clamped to 0..1
                                            // (NGX takes it as is)
+    ONR_RR_FRAME_SSS_CLAMP = 1u << 8,      // diagnostic: the SSS guide is clamped to 0..1 (NGX takes it as is)
+    ONR_RR_FRAME_SSS_POSITIVE = 1u << 9,   // diagnostic: the SSS guide goes in as max(x, 0) (NGX takes it as is)
 };
 
 // A texture of the frame: null resource = absent. state = the D3D12_RESOURCE_STATES it is in when the frame is

@@ -1147,17 +1147,18 @@ bool OpenNrRrFeatureDx12::FillFrame(const NVSDK_NGX_Parameter& params, OnrRrFram
     const bool useDof = cfg.OpenNrRrUseDepthOfFieldGuide.value_or_default();
     const bool useSmv = cfg.OpenNrRrUseReflectionMotionVectors.value_or_default();
     const bool useLayerExtras = cfg.OpenNrRrUseLayerOpacityAndMotion.value_or_default();
+    const int sssClamp = cfg.OpenNrRrClampSssGuide.value_or_default();
     if (const int switches = int(useMask) | int(useSss) << 1 | int(invertMask) << 2 | int(clampMask) << 3 |
                              int(useResp) << 4 | int(useCbt) << 5 | int(useDof) << 6 | int(useSmv) << 7 |
-                             int(useLayerExtras) << 8;
+                             int(useLayerExtras) << 8 | sssClamp << 9;
         switches != _loggedSwitches || maskScale != _loggedMaskScale)
     {
         _loggedSwitches = switches;
         _loggedMaskScale = maskScale;
-        LOG_INFO("OpenRR: use disocclusion mask {}, scale it by {}, invert it {}, clamp it to 0..1 {}, use SSS guide {}, "
+        LOG_INFO("OpenRR: use disocclusion mask {}, scale it by {}, invert it {}, clamp it to 0..1 {}, use SSS guide {} (clamp {}), "
                  "use responsivity mask {}, colour before transparency {}, depth of field guide {}, reflection motion "
                  "vectors {}, transparency layer opacity and motion {}",
-                 useMask, maskScale, invertMask, clampMask, useSss, useResp, useCbt, useDof, useSmv, useLayerExtras);
+                 useMask, maskScale, invertMask, clampMask, useSss, sssClamp, useResp, useCbt, useDof, useSmv, useLayerExtras);
     }
     frame.disocclusion_mask_scale = maskScale > 0.0f ? maskScale : 1.0f;
     if (!useMask)
@@ -1250,6 +1251,10 @@ bool OpenNrRrFeatureDx12::FillFrame(const NVSDK_NGX_Parameter& params, OnrRrFram
         frame.flags |= ONR_RR_FRAME_DM_INVERT;
     if (clampMask)
         frame.flags |= ONR_RR_FRAME_DM_CLAMP;
+    if (sssClamp == 1)
+        frame.flags |= ONR_RR_FRAME_SSS_POSITIVE;
+    else if (sssClamp == 2)
+        frame.flags |= ONR_RR_FRAME_SSS_CLAMP;
 
     return true;
 }
