@@ -7,6 +7,7 @@
 #include <misc/IdentifyGpu.h>
 #include <imgui/ImGuiNotify.hpp>
 #include <dlssnr/amd/AmdBridge.h>
+#include <dlssnr/submission/InteropList.h>
 
 #include <cmath>
 #include <filesystem>
@@ -626,7 +627,7 @@ bool OpenSrFeatureDx12::EvaluateInternal(ID3D12GraphicsCommandList* InCommandLis
         if (m.resource != nullptr && m.from != m.to)
             ResourceBarrier(InCommandList, m.resource, m.from, m.to);
 
-    const int32_t rc = s_api.Evaluate(_context, &frame, InCommandList);
+    const int32_t rc = s_api.Evaluate(_context, &frame, DlssNr::Submission::InteropList(InCommandList));
 
     for (const auto& m : moves)
         if (m.resource != nullptr && m.from != m.to)

@@ -6,6 +6,7 @@
 #include <State.h>
 #include <Util.h>
 #include <misc/SkipSpoof.h>
+#include <dlssnr/submission/InteropList.h>
 
 #include <dxgi1_4.h>
 
@@ -590,7 +591,7 @@ bool RecordInputs(ID3D12Device* device, ID3D12GraphicsCommandList* list, uint32_
     fi.depth_inverted = in.invertedDepth ? 1 : 0;
     fi.reset = in.reset ? 1 : 0;
 
-    const auto result = s_inputs(s_ctx, list, slot, &fi);
+    const auto result = s_inputs(s_ctx, DlssNr::Submission::InteropList(list), slot, &fi);
 
     if (result == OFG_OK)
     {
@@ -695,7 +696,7 @@ bool Generate(ID3D12GraphicsCommandList* list, uint32_t slot, ID3D12Resource* ba
         d.outputs[i] = { outputs[i], (uint32_t) outputStates[i] };
 
     uint32_t interpolated = 0;
-    return Finish(s_generate(s_ctx, list, slot, &d, &interpolated), d.count, true);
+    return Finish(s_generate(s_ctx, DlssNr::Submission::InteropList(list), slot, &d, &interpolated), d.count, true);
 }
 
 bool GenerateIndexed(ID3D12GraphicsCommandList* list, uint32_t slot, uint32_t index, uint32_t count,
@@ -722,8 +723,8 @@ bool GenerateIndexed(ID3D12GraphicsCommandList* list, uint32_t slot, uint32_t in
     const OfgTexture bb { backbuffer, (uint32_t) backbufferState };
     const OfgTexture out { output, (uint32_t) outputState };
     uint32_t interpolated = 0;
-    return Finish(s_indexed(s_ctx, list, slot, &bb, &out, index, std::min<uint32_t>(count, OFG_MAX_GENERATED),
-                            &interpolated),
+    return Finish(s_indexed(s_ctx, DlssNr::Submission::InteropList(list), slot, &bb, &out, index,
+                            std::min<uint32_t>(count, OFG_MAX_GENERATED), &interpolated),
                   count, index == 1);
 }
 
@@ -750,12 +751,15 @@ bool GenerateForPacer(ID3D12GraphicsCommandList* list, uint32_t slot, ID3D12Reso
     uint32_t interpolated = 0;
 
     if (s_each == nullptr || d.count < 2 || !Config::Instance()->OpenFGEarlyStart.value_or_default())
-        return Finish(s_generate(s_ctx, list, slot, &d, &interpolated), d.count, true);
+        return Finish(s_generate(s_ctx, DlssNr::Submission::InteropList(list), slot, &d, &interpolated), d.count,
+                      true);
 
     auto after = [](void* user, void* cl, uint32_t k)
     { PacerMarkOne(static_cast<ID3D12GraphicsCommandList*>(cl), *static_cast<const PacerFrame*>(user), k); };
 
-    return Finish(s_each(s_ctx, list, slot, &d, &interpolated, after, const_cast<PacerFrame*>(&frame)), d.count, true);
+    return Finish(s_each(s_ctx, DlssNr::Submission::InteropList(list), slot, &d, &interpolated, after,
+                         const_cast<PacerFrame*>(&frame)),
+                  d.count, true);
 }
 
 bool VkUsed();

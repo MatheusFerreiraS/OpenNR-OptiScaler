@@ -42,6 +42,8 @@ ILogicalCommandList : public IUnknown
     // Borrowed pointer, only for unsplit lists: preserve the caller's Execute batch.
     virtual ID3D12CommandList* STDMETHODCALLTYPE UnsplitNativeList(void) = 0;
     virtual const char* STDMETHODCALLTYPE SplitRejectionReason(void) = 0;
+    // Borrowed pointer: the native list being recorded now (the continuation after a split).
+    virtual ID3D12GraphicsCommandList* STDMETHODCALLTYPE CurrentNativeList(void) = 0;
 };
 
 class CommandListProxy final : public ID3D12GraphicsCommandList10, public ILogicalCommandList
@@ -290,6 +292,7 @@ class CommandListProxy final : public ID3D12GraphicsCommandList10, public ILogic
     {
         return logical.WasSplit() ? nullptr : logical.Current();
     }
+    ID3D12GraphicsCommandList* STDMETHODCALLTYPE CurrentNativeList() override { return Cur(); }
     const char* STDMETHODCALLTYPE SplitRejectionReason() override
     {
         if (rawInterfaceEscaped)

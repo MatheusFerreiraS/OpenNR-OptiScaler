@@ -16,6 +16,7 @@
 #include <dlssnr/amd/AmdPreSr.h>
 #include <dlssnr/amd/Foveation.h>
 #include <dlssnr/submission/SubmissionTls.h>
+#include <dlssnr/submission/InteropList.h>
 
 #include <atomic>
 #include <cmath>
@@ -1422,7 +1423,8 @@ bool OpenNrRrFeatureDx12::EvaluateD3d12(ID3D12GraphicsCommandList* InCommandList
     const bool onOutput = edit != ONR_RR_EDIT_OFF && OnOutputFromConfig(frame);
     const uint32_t hop = onOutput ? uint32_t(ONR_RR_EDIT_OFF) : edit;
 
-    if (const int32_t rc = s_record(_context, &frame, list, hop, hop != ONR_RR_EDIT_OFF ? &image : nullptr, &job);
+    if (const int32_t rc = s_record(_context, &frame, DlssNr::Submission::InteropList(list), hop,
+                                    hop != ONR_RR_EDIT_OFF ? &image : nullptr, &job);
         rc != ONR_RR_OK)
     {
         FallBack(std::format("Record rc={}: {}", rc, RuntimeError()));
@@ -1462,7 +1464,8 @@ bool OpenNrRrFeatureDx12::EvaluateD3d12(ID3D12GraphicsCommandList* InCommandList
             why = std::format("the split for the denoised image was refused (hr {:#x}, {})", (uint32_t) hr,
                               SplitReason(list));
 
-        if (const int32_t rc = s_recordPost(_context, job, list, format); rc != ONR_RR_OK)
+        if (const int32_t rc = s_recordPost(_context, job, DlssNr::Submission::InteropList(list), format);
+            rc != ONR_RR_OK)
         {
             FallBack(std::format("RecordPost rc={}: {}", rc, RuntimeError()));
             return false;
