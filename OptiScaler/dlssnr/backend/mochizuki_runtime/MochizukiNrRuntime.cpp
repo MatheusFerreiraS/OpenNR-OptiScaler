@@ -506,6 +506,13 @@ template <typename T, typename Call> std::vector<T> VkEnumerate(const char* what
     throw std::runtime_error(std::string(what) + " kept returning VK_INCOMPLETE");
 }
 
+// Under Wine (Proton): its ntdll exports wine_get_version, unless a prefix hides Wine's exports.
+bool OnWine()
+{
+    const HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+    return ntdll && GetProcAddress(ntdll, "wine_get_version");
+}
+
 struct Format
 {
     VkFormat vk = VK_FORMAT_UNDEFINED;
@@ -815,6 +822,13 @@ struct Vulkan
     VkPhysicalDeviceMemoryProperties memory {};
     PFN_vkGetMemoryWin32HandlePropertiesKHR memoryHandleProperties {};
     PFN_vkImportSemaphoreWin32HandleKHR importSemaphore {};
+    // VK_EXT_external_memory_host, when offered under Wine: the frame's buffers as host memory both devices import,
+    // where the D3D12 device shares no buffer (SharedBuffer::CreateHost; vkd3d-proton under Proton).
+    bool hostImport = false;
+    PFN_vkGetMemoryHostPointerPropertiesEXT hostPointerProperties {};
+    // The layout vkd3d-proton keeps a shared texture in while the D3D12 device has it in COMMON (no render target or
+    // depth use): GENERAL with unified image layouts (the same driver answers both devices), else SHADER_READ_ONLY.
+    VkImageLayout sharedLayout = VK_IMAGE_LAYOUT_GENERAL;
     std::string name;
 
     // Throws "[unsupported] ..." for what cannot change while the process lives (no Vulkan 1.3 driver, no device
@@ -1213,6 +1227,41 @@ struct Vulkan
             enabled.erase(std::find(enabled.begin(), enabled.end(), VK_EXT_SHADER_FLOAT8_EXTENSION_NAME));
         if (arch == nr::Arch::rdna2)
             enabled.erase(std::find(enabled.begin(), enabled.end(), VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME));
+        // Only under Wine, whose D3D12 (vkd3d-proton) shares no buffer: Windows' drivers never need it. A prefix may
+        // hide Wine's exports; a Mesa driver says Wine as well (none of them runs games' D3D12 on Windows).
+        VkPhysicalDeviceDriverProperties driverProps { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES };
+        VkPhysicalDeviceProperties2 dp2 { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &driverProps };
+        vkGetPhysicalDeviceProperties2(physical, &dp2);
+        const bool mesa = driverProps.driverID == VK_DRIVER_ID_MESA_RADV ||
+                          driverProps.driverID == VK_DRIVER_ID_MESA_NVK ||
+                          driverProps.driverID == VK_DRIVER_ID_INTEL_OPEN_SOURCE_MESA;
+        if (std::any_of(offered.begin(), offered.end(), [](const VkExtensionProperties& x)
+                        { return !std::strcmp(x.extensionName, VK_KHR_UNIFIED_IMAGE_LAYOUTS_EXTENSION_NAME); }))
+        {
+            VkPhysicalDeviceUnifiedImageLayoutsFeaturesKHR unified {
+                VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_UNIFIED_IMAGE_LAYOUTS_FEATURES_KHR };
+            VkPhysicalDeviceFeatures2 has { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &unified };
+            vkGetPhysicalDeviceFeatures2(physical, &has);
+            sharedLayout = unified.unifiedImageLayouts ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        }
+        else
+            sharedLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        hostImport = (OnWine() || mesa) && std::any_of(offered.begin(), offered.end(), [](const VkExtensionProperties& x)
+                                             { return !std::strcmp(x.extensionName, VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME); });
+        if (hostImport)
+        {
+            // CreateHost imports VirtualAlloc's memory, aligned to 64 KB, in sizes of multiples of 64 KB.
+            VkPhysicalDeviceExternalMemoryHostPropertiesEXT hostProps {
+                VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_MEMORY_HOST_PROPERTIES_EXT };
+            VkPhysicalDeviceProperties2 hp2 { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &hostProps };
+            vkGetPhysicalDeviceProperties2(physical, &hp2);
+            const VkDeviceSize align = hostProps.minImportedHostPointerAlignment;
+            hostImport = align && align <= 65536 && !(65536 % align);
+            if (!hostImport)
+                nr::logf("[mochizuki] host memory import off: alignment %llu", static_cast<unsigned long long>(align));
+        }
+        if (hostImport)
+            enabled.push_back(VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME);
         mzi::BinaryProbe probe;
         // The FP16 networks import the pipeline check's machine code (mz_interpose.h, AdoptBinaries).
         wml.pNext = probe.Prepare(physical, offered, enabled, wml.pNext, Fp16() && !MzEnvOff("MZ_CHECK_CACHE"));
@@ -1251,6 +1300,12 @@ struct Vulkan
             vkGetDeviceProcAddr(device, "vkImportSemaphoreWin32HandleKHR"));
         if (!memoryHandleProperties || !importSemaphore)
             throw std::runtime_error("the Win32 external memory entry points are missing");
+        if (hostImport)
+        {
+            hostPointerProperties = reinterpret_cast<PFN_vkGetMemoryHostPointerPropertiesEXT>(
+                vkGetDeviceProcAddr(device, "vkGetMemoryHostPointerPropertiesEXT"));
+            hostImport = hostPointerProperties != nullptr;
+        }
         if (Fp16())
             Fp16Checks();
     }
@@ -1433,16 +1488,205 @@ struct Vulkan
     }
 };
 
-// A D3D12 buffer the Vulkan device reads and writes through an imported handle.
+// A texture's top-left w x h rows, packed the way both APIs copy buffers. With dynamic resolution a frame copies only
+// its subrect, the top-left of this, at the same pitch.
+struct Footprint
+{
+    D3D12_PLACED_SUBRESOURCE_FOOTPRINT d3d {};
+    VkBufferImageCopy vk {};
+    UINT64 bytes = 0;
+
+    Footprint() = default;
+    Footprint(DXGI_FORMAT format, UINT texelBytes, UINT w, UINT h)
+    {
+        const UINT pitch =
+            (w * texelBytes + D3D12_TEXTURE_DATA_PITCH_ALIGNMENT - 1) & ~UINT(D3D12_TEXTURE_DATA_PITCH_ALIGNMENT - 1);
+        d3d.Footprint = { format, w, h, 1, pitch };
+        vk.bufferRowLength = pitch / texelBytes;
+        vk.bufferImageHeight = h;
+        vk.imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 };
+        vk.imageExtent = { w, h, 1 };
+        bytes = UINT64(pitch) * h;
+    }
+};
+
+// Host memory a D3D12 heap was opened on (OpenExistingHeapFromAddress), and that heap. The buffer placed on the heap
+// holds it as private data, so the memory goes only with the buffer's last reference: an orphaned job's list may copy
+// into the buffer after the frame's buffers were released (Session::KeepOrphaned keeps the buffer, not this). Even
+// then the pages stay for kFreeAfterMs (Retire): vkd3d-proton may drop its own import of them only later.
+struct HostMemory final : IUnknown
+{
+    static constexpr GUID kId = { 0x5f0c3a71, 0x2b9e, 0x4d1a, { 0x9c, 0x44, 0x6e, 0x8d, 0x13, 0xa2, 0x07, 0xb5 } };
+    static constexpr ULONGLONG kFreeAfterMs = 5000;
+    std::atomic<ULONG> refs { 1 };
+    void* host {};
+    ID3D12Heap* heap {};
+
+    // Throws; the result has one reference, the caller's.
+    static HostMemory* Make(ID3D12Device* d, UINT64 bytes)
+    {
+        Retire(nullptr);
+        auto* m = new HostMemory;
+        m->host = VirtualAlloc(nullptr, SIZE_T(bytes), MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+        HRESULT hr = m->host ? S_OK : E_OUTOFMEMORY;
+        ID3D12Device3* d3 = nullptr;
+        if (SUCCEEDED(hr))
+            hr = d->QueryInterface(IID_PPV_ARGS(&d3));
+        if (SUCCEEDED(hr))
+        {
+            hr = d3->OpenExistingHeapFromAddress(m->host, IID_PPV_ARGS(&m->heap));
+            d3->Release();
+        }
+        if (FAILED(hr))
+        {
+            m->Release();
+            Check(hr, "a D3D12 heap on host memory");
+        }
+        return m;
+    }
+
+    // `host`'s pages join those Release gave up (null: none join), and those older than kFreeAfterMs are freed.
+    static void Retire(void* host)
+    {
+        static std::mutex mutex;
+        static std::vector<std::pair<void*, ULONGLONG>> pending;
+        const ULONGLONG now = GetTickCount64();
+        std::lock_guard lock(mutex);
+        std::erase_if(pending,
+                      [now](const std::pair<void*, ULONGLONG>& p)
+                      {
+                          if (now - p.second < kFreeAfterMs)
+                              return false;
+                          VirtualFree(p.first, 0, MEM_RELEASE);
+                          return true;
+                      });
+        if (!host)
+            return;
+        try
+        {
+            pending.emplace_back(host, now);
+        }
+        catch (...)
+        {
+            // Left allocated: freeing them now might pull them from under vkd3d-proton.
+        }
+    }
+
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void** out) override
+    {
+        if (!out)
+            return E_POINTER;
+        if (iid == __uuidof(IUnknown))
+        {
+            AddRef();
+            *out = static_cast<IUnknown*>(this);
+            return S_OK;
+        }
+        *out = nullptr;
+        return E_NOINTERFACE;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return ++refs; }
+    ULONG STDMETHODCALLTYPE Release() override
+    {
+        const ULONG left = --refs;
+        if (!left)
+        {
+            if (heap)
+                heap->Release();
+            if (host)
+                Retire(host);
+            delete this;
+        }
+        return left;
+    }
+};
+
+// Where a D3D12 copy finds a shared buffer laid out as fp: its footprint, or all of the texture that stands in for it
+// (SharedBuffer::CreateTexture).
+D3D12_TEXTURE_COPY_LOCATION SharedLocation(ID3D12Resource* r, const Footprint& fp)
+{
+    D3D12_TEXTURE_COPY_LOCATION l { r, D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT, {} };
+    if (r->GetDesc().Dimension == D3D12_RESOURCE_DIMENSION_BUFFER)
+        l.PlacedFootprint = fp.d3d;
+    else
+    {
+        l.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+        l.SubresourceIndex = 0;
+    }
+    return l;
+}
+
+// The texture standing in for a shared buffer of DXGI format f (SharedBuffer::CreateTexture): typed, of f's copy
+// group, so D3D12 copies f's textures into and out of it unchanged; the Vulkan format vkd3d-proton makes its image
+// with, which ours must have (the bits of f's ColourFormat or MotionFormat); and its bit in
+// SharedBuffer::texturesFailed. None (bit 0) for the formats without one: their buffers are host memory.
+struct SharedTexture
+{
+    DXGI_FORMAT dxgi = DXGI_FORMAT_UNKNOWN;
+    VkFormat vk = VK_FORMAT_UNDEFINED;
+    uint32_t bit = 0;
+};
+
+SharedTexture SharedTextureOf(DXGI_FORMAT f)
+{
+    switch (f)
+    {
+    case DXGI_FORMAT_R8G8B8A8_UNORM:
+    case DXGI_FORMAT_R8G8B8A8_UNORM_SRGB:
+    case DXGI_FORMAT_R8G8B8A8_TYPELESS:
+        return { DXGI_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R8G8B8A8_UNORM, 1u << 0 };
+    case DXGI_FORMAT_B8G8R8A8_UNORM:
+    case DXGI_FORMAT_B8G8R8A8_UNORM_SRGB:
+    case DXGI_FORMAT_B8G8R8A8_TYPELESS:
+        return { DXGI_FORMAT_B8G8R8A8_UNORM, VK_FORMAT_B8G8R8A8_UNORM, 1u << 1 };
+    case DXGI_FORMAT_B8G8R8X8_UNORM:
+    case DXGI_FORMAT_B8G8R8X8_UNORM_SRGB:
+    case DXGI_FORMAT_B8G8R8X8_TYPELESS:
+        return { DXGI_FORMAT_B8G8R8X8_UNORM, VK_FORMAT_B8G8R8A8_UNORM, 1u << 2 };
+    case DXGI_FORMAT_R10G10B10A2_UNORM:
+    case DXGI_FORMAT_R10G10B10A2_TYPELESS:
+        return { DXGI_FORMAT_R10G10B10A2_UNORM, VK_FORMAT_A2B10G10R10_UNORM_PACK32, 1u << 3 };
+    case DXGI_FORMAT_R11G11B10_FLOAT:
+        return { DXGI_FORMAT_R11G11B10_FLOAT, VK_FORMAT_B10G11R11_UFLOAT_PACK32, 1u << 4 };
+    case DXGI_FORMAT_R16G16B16A16_FLOAT:
+    case DXGI_FORMAT_R16G16B16A16_TYPELESS:
+        return { DXGI_FORMAT_R16G16B16A16_FLOAT, VK_FORMAT_R16G16B16A16_SFLOAT, 1u << 5 };
+    case DXGI_FORMAT_R32G32B32A32_FLOAT:
+    case DXGI_FORMAT_R32G32B32A32_TYPELESS:
+        return { DXGI_FORMAT_R32G32B32A32_FLOAT, VK_FORMAT_R32G32B32A32_SFLOAT, 1u << 6 };
+    case DXGI_FORMAT_R16G16_FLOAT:
+    case DXGI_FORMAT_R16G16_TYPELESS:
+        return { DXGI_FORMAT_R16G16_FLOAT, VK_FORMAT_R16G16_SFLOAT, 1u << 7 };
+    case DXGI_FORMAT_R32G32_FLOAT:
+    case DXGI_FORMAT_R32G32_TYPELESS:
+        return { DXGI_FORMAT_R32G32_FLOAT, VK_FORMAT_R32G32_SFLOAT, 1u << 8 };
+    default:
+        return {};
+    }
+}
+
+// A D3D12 buffer the Vulkan device reads and writes through an imported handle. Where the D3D12 device shares no
+// buffer (vkd3d-proton), a stand-in: a shared texture in video memory the Vulkan device copies to and from a buffer of
+// its own (CreateTexture, Pull, Push), else host memory both devices import (CreateHost).
 struct SharedBuffer
 {
     ID3D12Resource* resource {};
     HANDLE handle {};
     VkBuffer buffer {};
     VkDeviceMemory memory {};
+    // CreateTexture: the shared texture as our image (buffer and memory then are our own), our queue family, the
+    // layout the D3D12 device keeps it in (Vulkan::sharedLayout), and how many more input lists touch it (Touch).
+    VkImage image {};
+    VkDeviceMemory imageMemory {};
+    uint32_t family = 0;
+    VkImageLayout external = VK_IMAGE_LAYOUT_GENERAL;
+    uint8_t touches = 0;
 
-    void Create(ID3D12Device* d, Vulkan& vk, UINT64 bytes)
+    // The buffer laid out as fp. `texture` allows a texture in its place where the D3D12 device shares no buffer; a
+    // depth plane's buffer has none (D3D12 copies depth into buffers only).
+    void Create(ID3D12Device* d, Vulkan& vk, const Footprint& fp, bool texture = false)
     {
+        const UINT64 bytes = fp.bytes;
         D3D12_HEAP_PROPERTIES hp {};
         hp.Type = D3D12_HEAP_TYPE_DEFAULT;
         D3D12_RESOURCE_DESC rd {};
@@ -1453,10 +1697,28 @@ struct SharedBuffer
         rd.Height = rd.DepthOrArraySize = rd.MipLevels = 1;
         rd.SampleDesc.Count = 1;
         rd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+        if (unshared.load())
+        {
+            CreateUnshared(d, vk, fp, rd, texture);
+            return;
+        }
         Check(d->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_SHARED, &rd, D3D12_RESOURCE_STATE_COMMON, nullptr,
                                          IID_PPV_ARGS(&resource)),
               "shared buffer");
-        if (const HRESULT hr = d->CreateSharedHandle(resource, nullptr, GENERIC_ALL, nullptr, &handle); FAILED(hr))
+        if (const HRESULT hr = d->CreateSharedHandle(resource, nullptr, GENERIC_ALL, nullptr, &handle);
+            SUCCEEDED(hr) && !handle)
+        {
+            // vkd3d-proton (Proton's D3D12) exports the memory of shared textures only: for a buffer it answers S_OK
+            // and no handle. Nor does it open a buffer from another device's handle.
+            resource->Release();
+            resource = nullptr;
+            if (!unshared.exchange(true))
+                nr::logf("[mochizuki] the D3D12 device gives no handle for a shared buffer (vkd3d-proton): the frame's "
+                         "buffers go through shared textures, else host memory");
+            CreateUnshared(d, vk, fp, rd, texture);
+            return;
+        }
+        else if (FAILED(hr))
         {
             // Seen in a game only (E_INVALIDARG); these say which of its causes it was.
             D3D12_HEAP_PROPERTIES got {};
@@ -1495,12 +1757,291 @@ struct SharedBuffer
         VkCheck(vkBindBufferMemory(vk.device, buffer, memory, 0), "vkBindBufferMemory (shared)");
     }
 
+    static inline std::atomic<bool> unshared {};           // the D3D12 device gave no handle for a shared buffer
+    static inline std::atomic<uint32_t> texturesFailed {}; // the SharedTexture bits of formats whose texture failed
+    static inline std::atomic<bool> texturesUsed {}, hostUsed {};
+
+    // Where the D3D12 device shares no buffer: a shared texture where `texture` allows one and the format has one
+    // (SharedTextureOf), else, or once a texture of the format failed for anything but the device or its memory, host
+    // memory.
+    void CreateUnshared(ID3D12Device* d, Vulkan& vk, const Footprint& fp, const D3D12_RESOURCE_DESC& rd, bool texture)
+    {
+        const DXGI_FORMAT format = fp.d3d.Footprint.Format;
+        const SharedTexture st = texture ? SharedTextureOf(format) : SharedTexture {};
+        if (st.bit && !(texturesFailed.load() & st.bit))
+        {
+            try
+            {
+                CreateTexture(d, vk, fp, st);
+                if (!texturesUsed.exchange(true))
+                    nr::logf("[mochizuki] shared buffers are textures in video memory, %ux%u DXGI %d the first, "
+                             "handed over in %s",
+                             fp.d3d.Footprint.Width, fp.d3d.Footprint.Height, int(format),
+                             external == VK_IMAGE_LAYOUT_GENERAL ? "GENERAL" : "SHADER_READ_ONLY_OPTIMAL");
+                return;
+            }
+            catch (const std::exception& e)
+            {
+                Release(vk.device);
+                const NrError::Kind kind = KindOf(e);
+                if (kind == NrError::DeviceLost || kind == NrError::Timeout || kind == NrError::OutOfMemory)
+                    throw;
+                if (!(texturesFailed.fetch_or(st.bit) & st.bit))
+                    nr::logf("[mochizuki] a shared texture of DXGI %d failed (%s): buffers of DXGI %d are host memory",
+                             int(st.dxgi), e.what(), int(format));
+            }
+        }
+        if (!vk.hostImport)
+            throw NrError(NrError::Unsupported, "[unsupported] the D3D12 device shares no buffer (no handle), and the "
+                                                "Vulkan device imports no host memory");
+        if (!hostUsed.exchange(true))
+            nr::logf("[mochizuki] shared buffers in host memory (%s, DXGI %d the first): each frame's copies of them "
+                     "cross the bus",
+                     !texture    ? "a depth plane's"
+                     : st.bit    ? "its shared texture failed"
+                                 : "no shared texture for its format",
+                     int(format));
+        CreateHost(d, vk, rd);
+    }
+
+    // A texture laid out as fp in video memory in the buffer's place, its memory shared the way vkd3d-proton shares
+    // a texture's; our image of it has the same layout (the same format, extent and usage: transfers and sampling).
+    // The D3D12 device copies textures into and out of it (SharedLocation), we copy between it and a buffer of ours
+    // (Pull, Push). On a throw what was made is left for Release.
+    void CreateTexture(ID3D12Device* d, Vulkan& vk, const Footprint& fp, const SharedTexture& st)
+    {
+        const UINT w = fp.d3d.Footprint.Width, h = fp.d3d.Footprint.Height;
+        D3D12_HEAP_PROPERTIES hp {};
+        hp.Type = D3D12_HEAP_TYPE_DEFAULT;
+        D3D12_RESOURCE_DESC td {};
+        td.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+        td.Width = w;
+        td.Height = h;
+        td.DepthOrArraySize = td.MipLevels = 1;
+        td.Format = st.dxgi;
+        td.SampleDesc.Count = 1;
+        Check(d->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_SHARED, &td, D3D12_RESOURCE_STATE_COMMON, nullptr,
+                                         IID_PPV_ARGS(&resource)),
+              "shared texture");
+        Check(d->CreateSharedHandle(resource, nullptr, GENERIC_ALL, nullptr, &handle), "shared texture handle");
+        if (!handle)
+            throw NrError(NrError::Unsupported, "[unsupported] the D3D12 device gives no handle for a shared texture");
+        ++alive;
+        family = vk.family;
+        external = vk.sharedLayout;
+
+        VkExternalMemoryImageCreateInfo external { VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO };
+        external.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_D3D12_RESOURCE_BIT;
+        VkImageCreateInfo ic { VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, &external };
+        ic.imageType = VK_IMAGE_TYPE_2D;
+        ic.format = st.vk;
+        ic.extent = { w, h, 1 };
+        ic.mipLevels = ic.arrayLayers = 1;
+        ic.samples = VK_SAMPLE_COUNT_1_BIT;
+        ic.tiling = VK_IMAGE_TILING_OPTIMAL;
+        // As vkd3d-proton makes it for a texture without render target or depth use (mutable, its views may cast).
+        ic.flags = VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT;
+        ic.usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+        if (const VkResult r = vkCreateImage(vk.device, &ic, nullptr, &image); r != VK_SUCCESS)
+        {
+            image = {};
+            VkCheck(r, "vkCreateImage (shared texture)");
+        }
+        VkMemoryRequirements req {};
+        vkGetImageMemoryRequirements(vk.device, image, &req);
+        VkMemoryDedicatedAllocateInfo dedicated { VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO };
+        dedicated.image = image;
+        VkImportMemoryWin32HandleInfoKHR import { VK_STRUCTURE_TYPE_IMPORT_MEMORY_WIN32_HANDLE_INFO_KHR, &dedicated };
+        import.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_D3D12_RESOURCE_BIT;
+        import.handle = handle;
+        VkMemoryAllocateInfo ai { VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, &import };
+        ai.allocationSize = req.size;
+        // Not the handle's properties: winevulkan answers handle types there, not memory types.
+        ai.memoryTypeIndex = vk.MemoryType(req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+        if (const VkResult r = vkAllocateMemory(vk.device, &ai, nullptr, &imageMemory); r != VK_SUCCESS)
+        {
+            imageMemory = {};
+            VkCheck(r, "import of a shared texture");
+        }
+        VkCheck(vkBindImageMemory(vk.device, image, imageMemory, 0), "vkBindImageMemory (shared texture)");
+
+        VkBufferCreateInfo bi { VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO };
+        bi.size = fp.bytes;
+        bi.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+        if (const VkResult r = vkCreateBuffer(vk.device, &bi, nullptr, &buffer); r != VK_SUCCESS)
+        {
+            buffer = {};
+            VkCheck(r, "vkCreateBuffer (beside a shared texture)");
+        }
+        vkGetBufferMemoryRequirements(vk.device, buffer, &req);
+        VkMemoryAllocateInfo bai { VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO };
+        bai.allocationSize = req.size;
+        bai.memoryTypeIndex = vk.MemoryType(req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+        if (const VkResult r = vkAllocateMemory(vk.device, &bai, nullptr, &memory); r != VK_SUCCESS)
+        {
+            memory = {};
+            VkCheck(r, "vkAllocateMemory (beside a shared texture)");
+        }
+        VkCheck(vkBindBufferMemory(vk.device, buffer, memory, 0), "vkBindBufferMemory (beside a shared texture)");
+        touches = 4; // not only the first input list: one may never run (an orphaned job's)
+    }
+
+    // CreateTexture's: the texture's contents into our buffer, before anything reads the buffer in c. The texture is
+    // taken from the D3D12 device (the external queue family) and given back as it was found, in `external`.
+    void Pull(VkCommandBuffer c, const Footprint& fp) const
+    {
+        if (!image)
+            return;
+        VkImageMemoryBarrier ib { VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER };
+        ib.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+        ib.oldLayout = external;
+        ib.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+        ib.srcQueueFamilyIndex = VK_QUEUE_FAMILY_EXTERNAL;
+        ib.dstQueueFamilyIndex = family;
+        ib.image = image;
+        ib.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
+        VkBufferMemoryBarrier bb { VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER };
+        bb.srcAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
+        bb.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        bb.srcQueueFamilyIndex = bb.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        bb.buffer = buffer;
+        bb.size = VK_WHOLE_SIZE;
+        vkCmdPipelineBarrier(c, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 1,
+                             &bb, 1, &ib);
+        vkCmdCopyImageToBuffer(c, image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, buffer, 1, &fp.vk);
+        ib.srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+        ib.dstAccessMask = 0;
+        ib.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+        ib.newLayout = external;
+        ib.srcQueueFamilyIndex = family;
+        ib.dstQueueFamilyIndex = VK_QUEUE_FAMILY_EXTERNAL;
+        bb.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        bb.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
+        vkCmdPipelineBarrier(c, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 1,
+                             &bb, 1, &ib);
+    }
+
+    // CreateTexture's: our buffer into the texture, after everything that writes the buffer in c, and the texture
+    // given to the D3D12 device in `external`.
+    void Push(VkCommandBuffer c, const Footprint& fp) const
+    {
+        if (!image)
+            return;
+        VkImageMemoryBarrier ib { VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER };
+        ib.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        ib.oldLayout = external;
+        ib.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+        ib.srcQueueFamilyIndex = VK_QUEUE_FAMILY_EXTERNAL;
+        ib.dstQueueFamilyIndex = family;
+        ib.image = image;
+        ib.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
+        VkBufferMemoryBarrier bb { VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER };
+        bb.srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT;
+        bb.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+        bb.srcQueueFamilyIndex = bb.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        bb.buffer = buffer;
+        bb.size = VK_WHOLE_SIZE;
+        vkCmdPipelineBarrier(c, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 1,
+                             &bb, 1, &ib);
+        vkCmdCopyBufferToImage(c, buffer, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &fp.vk);
+        ib.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        ib.dstAccessMask = 0;
+        ib.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+        ib.newLayout = external;
+        ib.srcQueueFamilyIndex = family;
+        ib.dstQueueFamilyIndex = VK_QUEUE_FAMILY_EXTERNAL;
+        vkCmdPipelineBarrier(c, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, nullptr, 0,
+                             nullptr, 1, &ib);
+    }
+
+    // The buffer placed on a heap of host memory, which the Vulkan device imports as well (VK_EXT_external_memory_host).
+    // The GPU reaches it over the bus, both devices: slower than video memory, the one way under vkd3d-proton.
+    void CreateHost(ID3D12Device* d, Vulkan& vk, const D3D12_RESOURCE_DESC& rd)
+    {
+        HostMemory* memoryOwner = HostMemory::Make(d, rd.Width);
+        void* const host = memoryOwner->host;
+        D3D12_RESOURCE_DESC placed = rd;
+        placed.Flags |= D3D12_RESOURCE_FLAG_ALLOW_CROSS_ADAPTER; // required on a heap opened from an address
+        HRESULT hr = d->CreatePlacedResource(memoryOwner->heap, 0, &placed, D3D12_RESOURCE_STATE_COMMON, nullptr,
+                                             IID_PPV_ARGS(&resource));
+        if (SUCCEEDED(hr))
+            hr = resource->SetPrivateDataInterface(HostMemory::kId, memoryOwner);
+        if (FAILED(hr) && resource)
+        {
+            resource->Release();
+            resource = nullptr;
+        }
+        memoryOwner->Release(); // the buffer's now, or gone with it
+        Check(hr, "shared buffer in host memory");
+        // vkd3d-proton answers S_OK where it could not import the memory (or VKD3D_CONFIG=host_import_fallback), with
+        // memory of its own behind the heap: then the devices would never see each other's writes. A word written on
+        // each side must show on the other.
+        void* mapped = nullptr;
+        const D3D12_RANGE none { 0, 0 };
+        Check(resource->Map(0, &none, &mapped), "Map (shared buffer in host memory)");
+        auto* const viaHost = static_cast<volatile uint32_t*>(host);
+        auto* const viaD3d = static_cast<volatile uint32_t*>(mapped);
+        viaHost[0] = 0x6D7A6831u;
+        viaD3d[1] = 0x31687A6Du;
+        const bool sharedPages = viaD3d[0] == 0x6D7A6831u && viaHost[1] == 0x31687A6Du;
+        viaHost[0] = viaHost[1] = 0;
+        const D3D12_RANGE written { 0, 8 };
+        resource->Unmap(0, &written);
+        if (!sharedPages)
+            throw NrError(NrError::Unsupported, "[unsupported] the D3D12 heap on host memory is not that memory "
+                                                "(vkd3d-proton did not import it)");
+
+        VkMemoryHostPointerPropertiesEXT pointer { VK_STRUCTURE_TYPE_MEMORY_HOST_POINTER_PROPERTIES_EXT };
+        VkCheck(vk.hostPointerProperties(vk.device, VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT, host,
+                                         &pointer),
+                "vkGetMemoryHostPointerPropertiesEXT");
+        VkExternalMemoryBufferCreateInfo external { VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_BUFFER_CREATE_INFO };
+        external.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT;
+        VkBufferCreateInfo bi { VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, &external };
+        bi.size = rd.Width;
+        bi.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+        if (const VkResult r = vkCreateBuffer(vk.device, &bi, nullptr, &buffer); r != VK_SUCCESS)
+        {
+            buffer = {};
+            VkCheck(r, "vkCreateBuffer (host memory)");
+        }
+        VkMemoryRequirements req {};
+        vkGetBufferMemoryRequirements(vk.device, buffer, &req);
+        const uint32_t bits = req.memoryTypeBits & pointer.memoryTypeBits;
+        if (!bits || req.size > rd.Width)
+        {
+            char text[160];
+            std::snprintf(text, sizeof text,
+                          "[unsupported] host memory takes no buffer here (types 0x%X of the buffer, 0x%X of the "
+                          "memory; %llu of %llu bytes)",
+                          unsigned(req.memoryTypeBits), unsigned(pointer.memoryTypeBits),
+                          static_cast<unsigned long long>(req.size), static_cast<unsigned long long>(rd.Width));
+            throw NrError(NrError::Unsupported, text);
+        }
+        VkImportMemoryHostPointerInfoEXT import { VK_STRUCTURE_TYPE_IMPORT_MEMORY_HOST_POINTER_INFO_EXT };
+        import.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT;
+        import.pHostPointer = host;
+        VkMemoryAllocateInfo ai { VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, &import };
+        ai.allocationSize = rd.Width; // a multiple of 64 KB, so of minImportedHostPointerAlignment
+        ai.memoryTypeIndex = vk.MemoryType(bits, 0);
+        if (const VkResult r = vkAllocateMemory(vk.device, &ai, nullptr, &memory); r != VK_SUCCESS)
+        {
+            memory = {};
+            VkCheck(r, "import of host memory");
+        }
+        VkCheck(vkBindBufferMemory(vk.device, buffer, memory, 0), "vkBindBufferMemory (host memory)");
+    }
+
     void Release(VkDevice device)
     {
         if (buffer)
             vkDestroyBuffer(device, buffer, nullptr);
         if (memory)
             vkFreeMemory(device, memory, nullptr);
+        if (image)
+            vkDestroyImage(device, image, nullptr);
+        if (imageMemory)
+            vkFreeMemory(device, imageMemory, nullptr);
         if (handle)
         {
             CloseHandle(handle);
@@ -1509,6 +2050,7 @@ struct SharedBuffer
         if (resource)
             resource->Release();
         *this = {};
+        HostMemory::Retire(nullptr); // host memory given up earlier, past its wait
     }
 
     static inline std::atomic<int> alive {};
@@ -1754,41 +2296,30 @@ void Transition(ID3D12GraphicsCommandList* c, ID3D12Resource* r, D3D12_RESOURCE_
     c->ResourceBarrier(1, &b);
 }
 
-// A texture's top-left w x h rows, packed the way both APIs copy buffers. With dynamic resolution a frame copies only
-// its subrect, the top-left of this, at the same pitch.
-struct Footprint
-{
-    D3D12_PLACED_SUBRESOURCE_FOOTPRINT d3d {};
-    VkBufferImageCopy vk {};
-    UINT64 bytes = 0;
-
-    Footprint() = default;
-    Footprint(DXGI_FORMAT format, UINT texelBytes, UINT w, UINT h)
-    {
-        const UINT pitch =
-            (w * texelBytes + D3D12_TEXTURE_DATA_PITCH_ALIGNMENT - 1) & ~UINT(D3D12_TEXTURE_DATA_PITCH_ALIGNMENT - 1);
-        d3d.Footprint = { format, w, h, 1, pitch };
-        vk.bufferRowLength = pitch / texelBytes;
-        vk.bufferImageHeight = h;
-        vk.imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 };
-        vk.imageExtent = { w, h, 1 };
-        bytes = UINT64(pitch) * h;
-    }
-};
-
 // The texture's top-left w x h into the buffer laid out as fp.
 void CopyToBuffer(ID3D12GraphicsCommandList* c, ID3D12Resource* texture, D3D12_RESOURCE_STATES state,
                   ID3D12Resource* buffer, const Footprint& fp, UINT w, UINT h)
 {
     Transition(c, texture, state, D3D12_RESOURCE_STATE_COPY_SOURCE);
     Transition(c, buffer, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST);
-    D3D12_TEXTURE_COPY_LOCATION dst { buffer, D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT, {} };
-    dst.PlacedFootprint = fp.d3d;
+    const D3D12_TEXTURE_COPY_LOCATION dst = SharedLocation(buffer, fp);
     D3D12_TEXTURE_COPY_LOCATION src { texture, D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX, {} };
     const D3D12_BOX box { 0, 0, 0, w, h, 1 };
     c->CopyTextureRegion(&dst, 0, 0, 0, &src, &box);
     Transition(c, buffer, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COMMON);
     Transition(c, texture, D3D12_RESOURCE_STATE_COPY_SOURCE, state);
+}
+
+// A shared texture's first use in a D3D12 list carries its initial layout transition (vkd3d-proton), which must come
+// before our first write into it: for the ones the D3D12 device only reads (the outputs), an empty use here, in the
+// list that runs before the Vulkan side.
+void Touch(ID3D12GraphicsCommandList* c, SharedBuffer& b)
+{
+    if (!b.touches || !b.resource)
+        return;
+    Transition(c, b.resource, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_SOURCE);
+    Transition(c, b.resource, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_COMMON);
+    --b.touches;
 }
 
 struct Job
@@ -3253,7 +3784,8 @@ struct Session
         std::lock_guard lock(jobMutex);
         if (!orphaned)
             return;
-        for (ID3D12Resource* r : { input.resource, motionBuffer.resource, output.resource, result })
+        for (ID3D12Resource* r : { input.resource, motionBuffer.resource, depthBuffer.resource, output.resource, result,
+                                   firstOutput.resource, firstResult })
             if (r)
             {
                 r->AddRef();
@@ -3421,7 +3953,9 @@ struct Session
         VkCommandBufferBeginInfo bi { VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
         VkCheck(vkResetCommandBuffer(c, 0), "vkResetCommandBuffer (passthrough)");
         VkCheck(vkBeginCommandBuffer(c, &bi), "vkBeginCommandBuffer (passthrough)");
+        input.Pull(c, colourFootprint);
         vkCmdCopyBuffer(c, input.buffer, output.buffer, 1, &region);
+        output.Push(c, colourFootprint);
         VkCheck(vkEndCommandBuffer(c), "vkEndCommandBuffer (passthrough)");
         fallbackCurrent[k] = true;
     }
@@ -3435,8 +3969,8 @@ struct Session
         b.resultDesc = desc;
         b.colourFootprint = Footprint(g.colourFormat, cf.bytes, g.width, g.height);
         b.colourVk = cf.vk;
-        b.input.Create(device, vk, b.colourFootprint.bytes);
-        b.output.Create(device, vk, b.colourFootprint.bytes);
+        b.input.Create(device, vk, b.colourFootprint, true);
+        b.output.Create(device, vk, b.colourFootprint, true);
         b.colourImage.Create(vk, cf.vk, g.width, g.height);
         if (g.netFormat)
             b.netImage.Create(vk, g.netFormat, g.width, g.height);
@@ -3444,7 +3978,7 @@ struct Session
         if (mf.vk)
         {
             b.motionFootprint = Footprint(g.motionFormat, mf.bytes, g.motionWidth, g.motionHeight);
-            b.motionBuffer.Create(device, vk, b.motionFootprint.bytes);
+            b.motionBuffer.Create(device, vk, b.motionFootprint, true);
             b.motionImage.Create(vk, mf.vk, g.motionWidth, g.motionHeight);
             if (g.bucketed)
                 b.motionScaled.Create(vk, mf.vk, g.width, g.height);
@@ -3465,7 +3999,7 @@ struct Session
             D3D12_PLACED_SUBRESOURCE_FOOTPRINT plane {};
             device->GetCopyableFootprints(&dd, 0, 1, 0, &plane, nullptr, nullptr, nullptr);
             b.depthFootprint = Footprint(plane.Footprint.Format, df.bytes, g.width, g.height);
-            b.depthBuffer.Create(device, vk, b.depthFootprint.bytes);
+            b.depthBuffer.Create(device, vk, b.depthFootprint);
             b.depthImage.Create(vk, df.vk, g.width, g.height);
         }
         D3D12_HEAP_PROPERTIES hp {};
@@ -3477,7 +4011,7 @@ struct Session
         if (g.firstPass)
         {
             b.firstFootprint = Footprint(DXGI_FORMAT_R32G32B32A32_FLOAT, 16, g.width, g.height);
-            b.firstOutput.Create(device, vk, b.firstFootprint.bytes);
+            b.firstOutput.Create(device, vk, b.firstFootprint, true);
             D3D12_RESOURCE_DESC fd = desc;
             fd.Format = DXGI_FORMAT_R32G32B32A32_FLOAT;
             Check(device->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &fd,
@@ -4800,6 +5334,10 @@ struct Session
         VkCommandBufferBeginInfo bi { VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
         bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
         VkCheck(vkBeginCommandBuffer(c, &bi), "vkBeginCommandBuffer");
+        // Textures in the shared buffers' place (SharedBuffer::CreateTexture): the frame into our buffers first.
+        input.Pull(c, colourFootprint);
+        motionBuffer.Pull(c, motionFootprint);
+        depthBuffer.Pull(c, depthFootprint);
 
         // The frame's valid extent in the image the network runs on, W x H: the whole of it, except with dynamic
         // resolution, where the rest repeats the frame's edge (Pad).
@@ -5019,8 +5557,10 @@ struct Session
                 ImageBarrier(c, first, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_TRANSFER_BIT,
                              VK_ACCESS_TRANSFER_READ_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                              VK_ACCESS_SHADER_WRITE_BIT);
+                firstOutput.Push(c, firstFootprint);
             }
         }
+        output.Push(c, colourFootprint);
         VkCheck(vkEndCommandBuffer(c), "vkEndCommandBuffer");
 
         // The producer half is already on the game queue: after Follow, its signal releases our submit, ours releases
@@ -5625,6 +6165,8 @@ int32_t RecordInputs(void* context, void* job, void* command_list)
                      if (j.depth)
                          CopyToBuffer(c, j.depth, j.depthState, s->depthBuffer.resource, s->depthFootprint, j.width,
                                       j.height);
+                     Touch(c, s->output);
+                     Touch(c, s->firstOutput);
                      j.state = LMXXF_NR_JOB_PRODUCER_SUBMITTED;
                      return int32_t(LMXXF_NR_OK);
                  });
@@ -5687,12 +6229,11 @@ int32_t RecordOutputs(void* context, void* job, void* command_list)
             Transition(c, s->output.resource, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_SOURCE);
             Transition(c, s->result, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_DEST);
             D3D12_TEXTURE_COPY_LOCATION dst { s->result, D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX, {} };
-            D3D12_TEXTURE_COPY_LOCATION src { s->output.resource, D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT, {} };
-            src.PlacedFootprint = s->colourFootprint.d3d;
+            const D3D12_TEXTURE_COPY_LOCATION src = SharedLocation(s->output.resource, s->colourFootprint);
             // The frame's valid extent into result's top-left: all of the buffer, except with dynamic resolution.
             const D3D12_BOX box { 0, 0, 0, j.width, j.height, 1 };
-            const bool whole =
-                j.width == src.PlacedFootprint.Footprint.Width && j.height == src.PlacedFootprint.Footprint.Height;
+            const bool whole = j.width == s->colourFootprint.d3d.Footprint.Width &&
+                               j.height == s->colourFootprint.d3d.Footprint.Height;
             c->CopyTextureRegion(&dst, 0, 0, 0, &src, whole ? nullptr : &box);
             Transition(c, s->result, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
             Transition(c, s->output.resource, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_COMMON);
@@ -5702,10 +6243,7 @@ int32_t RecordOutputs(void* context, void* job, void* command_list)
                 Transition(c, s->firstResult, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
                            D3D12_RESOURCE_STATE_COPY_DEST);
                 D3D12_TEXTURE_COPY_LOCATION fdst { s->firstResult, D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX, {} };
-                D3D12_TEXTURE_COPY_LOCATION fsrc { s->firstOutput.resource,
-                                                   D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
-                                                   {} };
-                fsrc.PlacedFootprint = s->firstFootprint.d3d;
+                const D3D12_TEXTURE_COPY_LOCATION fsrc = SharedLocation(s->firstOutput.resource, s->firstFootprint);
                 c->CopyTextureRegion(&fdst, 0, 0, 0, &fsrc, whole ? nullptr : &box);
                 Transition(c, s->firstResult, D3D12_RESOURCE_STATE_COPY_DEST,
                            D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
