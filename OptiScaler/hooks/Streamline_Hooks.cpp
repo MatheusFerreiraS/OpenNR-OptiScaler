@@ -1303,7 +1303,8 @@ static void FillDlssgInputState(sl::DLSSGState& state)
         state.numFramesActuallyPresented = 1;
 
     if (state.structVersion >= sl::kStructVersion2)
-        state.numFramesToGenerateMax = OutputMaxInterpolationCount();
+        // At most 5 (6X), as OpenFG reports: Cyberpunk with XeFG broke when told the unlock's 7
+        state.numFramesToGenerateMax = (std::min)(OutputMaxInterpolationCount(), 5);
 }
 
 sl::Result StreamlineHooks::dummy_slDLSSGGetState(const sl::ViewportHandle& viewport, sl::DLSSGState& state,
