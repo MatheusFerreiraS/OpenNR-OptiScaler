@@ -944,6 +944,7 @@ struct Runtime::Impl {
         uint64_t written_at{~0ull};   // the recording that copied, until read
         uint64_t feature{};           // the feature bound at that recording
         bool hist{};                  // that copy took the history
+        bool hist16{};                // in RGBA16F (History Precision; ACO's folders have its post, the driver's not)
         size_t tc_errors{}, persist_errors{};
         size_t off_count{~size_t(0)};
         uint64_t beat_at{};
@@ -988,6 +989,7 @@ struct Runtime::Impl {
             r.push_back({VkDeviceSize(s.persist_err[i]) - 4, k.persist_at + VkDeviceSize(i) * 8, 8});
         if (!r.empty()) vkCmdCopyBuffer(cmd, s.act.handle, k.buf.handle, uint32_t(r.size()), r.data());
         k.hist = temporal.enabled;
+        k.hist16 = temporal.h16;
         if (k.hist) {
             const auto& h = temporal.hist(temporal.hcur);   // what the next frame reads
             std::vector<VkBufferImageCopy> ir;
@@ -1082,14 +1084,21 @@ struct Runtime::Impl {
         }
         // The history the next frame reads.
         if (!k.hist) return;
-        const float* h = reinterpret_cast<const float*>(w + k.hist_at / 4);
+        // A texel a 16-byte slot: RGBA32F fills it, RGBA16F its first 8 bytes.
+        const uint8_t* h = reinterpret_cast<const uint8_t*>(w) + k.hist_at;
         const uint32_t n = Check::kGrid * Check::kGrid;
         uint32_t nonfinite = 0;
         float peak = 0.0f;
         double mean[3] = {};
         for (uint32_t i = 0; i < n; ++i)
             for (uint32_t c = 0; c < 4; ++c) {
-                const float x = h[i * 4 + c];
+                float x;
+                if (k.hist16) {
+                    uint16_t b;
+                    std::memcpy(&b, h + i * 16 + c * 2, 2);
+                    x = incheck::h2f(b);
+                } else
+                    std::memcpy(&x, h + i * 16 + c * 4, 4);
                 if (!std::isfinite(x)) { ++nonfinite; continue; }
                 peak = std::max(peak, std::fabs(x));
                 if (c < 3) mean[c] += x / n;

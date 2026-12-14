@@ -156,6 +156,9 @@ The new passes are in both `build_network.py` `RUNTIME` lists.
 41. `nr_gpu_arch.hpp` `of`: an unknown architecture is not cached (the IDs spoofed and no amdvlk64.dll loaded yet left
     it unknown for the process; upstream's 0.0.8.4-t17 note). Only the standalone tools call it; the host asks the
     driver module itself each time (`MochizukiNrRuntime.cpp`, `nr_driver_identity.hpp`).
+42. `nr_runtime.cpp` `check_read` (`NR_GAME_CHECK=1`): the history grid read as RGBA32F; an RGBA16F history (History
+    Precision 16, which only ACO's folders have the post for: `shaders\temporal` has no `temporal_post_fp32h16`) is
+    now decoded as halves. It logged "history mean ~0.0005" for every ACO network.
 
 ### Sync to v0.1.1-alpha-hotfix (2026-12-11)
 
