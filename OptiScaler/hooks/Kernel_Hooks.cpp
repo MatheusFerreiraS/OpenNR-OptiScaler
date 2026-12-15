@@ -473,7 +473,9 @@ HMODULE KernelHooks::hk_KB_LoadLibraryExW(LPCWSTR lpLibFileName, HANDLE hFile, D
         return result != (HMODULE) 1337 ? result : nullptr;
 
     CheckedLoadScope scope(name);
-    return o_KB_LoadLibraryExW(lpLibFileName, hFile, dwFlags);
+    auto module = o_KB_LoadLibraryExW(lpLibFileName, hFile, dwFlags);
+    LibraryLoadHooks::HookLateD3d12(module);
+    return module;
 }
 
 VALIDATE_HOOK(hk_K32_FreeLibrary, Kernel32Proxy::PFN_FreeLibrary)

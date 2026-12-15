@@ -975,6 +975,30 @@ void LibraryLoadHooks::AfterLoadLibrary(HMODULE library)
     {
         XeLLProxy::RedirectToInput(library);
     }
+
+    HookLateD3d12(library);
+}
+
+// d3d12 also comes in as another library's import (Silver Palace), which isn't loaded through here. Its device hook
+// has to be in before the game's first device, or lists made before NGX init are never wrapped.
+void LibraryLoadHooks::HookLateD3d12(HMODULE library)
+{
+    static std::atomic_bool hooked = false;
+
+    if (library == nullptr || hooked || State::Instance().isShuttingDown)
+        return;
+
+    auto d3d12 = KernelBaseProxy::GetModuleHandleW_()(L"d3d12.dll");
+
+    if (d3d12 == nullptr || d3d12 == dllModule || hooked.exchange(true))
+        return;
+
+    wchar_t path[MAX_PATH] {};
+    GetModuleFileNameW(library, path, MAX_PATH);
+    LOG_INFO("d3d12.dll in memory after loading {}, hooking it", wstring_to_string(path));
+
+    D3d12Proxy::Init(d3d12);
+    D3D12Hooks::Hook();
 }
 
 HMODULE LibraryLoadHooks::LoadNvApi(LPCWSTR requestedName)

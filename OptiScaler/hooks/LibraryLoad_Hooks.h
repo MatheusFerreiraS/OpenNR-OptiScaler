@@ -19,6 +19,7 @@ class LibraryLoadHooks
     // Call after the original FreeLibrary / LdrUnloadDll returned
     static void AfterFreeLibrary(PVOID library);
     static void AfterLoadLibrary(HMODULE library);
+    static void HookLateD3d12(HMODULE library);
 
     static HMODULE LoadNvApi(LPCWSTR requestedName = L"nvapi64.dll");
     // static HMODULE LoadFfxapiVk(std::wstring originalPath);
