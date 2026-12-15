@@ -48,9 +48,6 @@ bool Dx12Context::init(ID3D12Device* base_device)
             return false;
     }
 
-    if (FAILED(device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence))))
-        return false;
-
     event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
 
     if (event == nullptr)
@@ -75,7 +72,10 @@ Dx12Context::~Dx12Context()
         buffer->Release();
 
     release(query_heap);
-    release(fence);
+
+    for (auto& [queue, fence] : fences)
+        fence->Release();
+
     release(device);
 
     if (event != nullptr)
@@ -158,6 +158,14 @@ Dx12SubmitAux Dx12Context::before_submit(ID3D12CommandQueue* queue)
     if (!has_current_frame)
         return {};
 
+    auto& fence = fences[queue];
+
+    if (fence == nullptr && FAILED(device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence))))
+    {
+        fences.erase(queue);
+        return {};
+    }
+
     auto allocator = get_allocator();
 
     if (allocator == nullptr)
@@ -193,7 +201,7 @@ Dx12SubmitAux Dx12Context::before_submit(ID3D12CommandQueue* queue)
     auto value = fence_value++;
 
     queue->AddRef();
-    worker.send(FenceWait { timestamp_now(), value, queue, allocator, begin_query, end_query });
+    worker.send(FenceWait { timestamp_now(), value, fence, queue, allocator, begin_query, end_query });
 
     Dx12SubmitAux aux;
 
@@ -264,7 +272,7 @@ void Dx12Context::process_fence_wait(FenceWait& job)
         query_staging.push_back(job.end_ts);
     };
 
-    if (FAILED(fence->SetEventOnCompletion(job.value, event)) || WaitForSingleObject(event, INFINITE) != WAIT_OBJECT_0)
+    if (FAILED(job.fence->SetEventOnCompletion(job.value, event)) || WaitForSingleObject(event, INFINITE) != WAIT_OBJECT_0)
     {
         give_back();
         return;

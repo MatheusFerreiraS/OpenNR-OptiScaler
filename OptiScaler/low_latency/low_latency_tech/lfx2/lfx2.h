@@ -20,6 +20,7 @@
 #include <mutex>
 #include <optional>
 #include <thread>
+#include <unordered_map>
 #include <variant>
 #include <vector>
 
@@ -369,6 +370,7 @@ class Dx12Context
     {
         Timestamp submission_ts;
         uint64_t value;
+        ID3D12Fence* fence; // the queue's, in fences
         ID3D12CommandQueue* queue;
         ID3D12CommandAllocator* allocator;
         std::optional<Query> begin_ts;
@@ -416,7 +418,9 @@ class Dx12Context
     std::weak_ptr<Frame> current_frame;
     bool has_current_frame = false;
     bool current_frame_begun = false;
-    ID3D12Fence* fence = nullptr;
+    // One fence per queue: with a shared one, a later value signalled on another queue woke the wait for this one's
+    // work and its allocator was reset while still in flight (vkd3d-proton: "pending command lists" errors)
+    std::unordered_map<ID3D12CommandQueue*, ID3D12Fence*> fences;
     uint64_t fence_value = 1;
 
     // Worker thread only
