@@ -472,11 +472,24 @@ bool ShouldUseExternalMouseHookLocked()
     // the menu is open. CSP 0.3.0 leaves our WndProc in place and still nothing reaches it, hence the silence check.
     // A low-level hook is served by the installing thread's message loop, so it goes on only from the window's own
     // thread: elsewhere it could stall every mouse event on the system.
+    // Assetto Corsa with CSP 0.3.2 still sends cursor moves to our WndProc, so the silence never holds, but no click
+    // reaches the window, the queue or GetAsyncKeyState; a low-level hook installed later than the game's sees them.
     if (!_state.MenuVisible || _state.InputHwnd == nullptr)
         return false;
 
-    return !_state.WndProcSubclassed ||
-           (_state.NativeMouseSilence.Silent && _state.InputThreadId == GetCurrentThreadId());
+    const bool clicksOnlyInHook =
+        static_cast<bool>(State::Instance().gameQuirks & GameQuirk::MenuClicksFromLowLevelHook);
+    const bool onWindowThread = _state.InputThreadId == GetCurrentThreadId();
+
+    static bool loggedOtherThread = false;
+    if (clicksOnlyInHook && !onWindowThread && !loggedOtherThread)
+    {
+        loggedOtherThread = true;
+        LOG_WARN("menu: low-level mouse hook not allowed, frames come from another thread than the window's");
+    }
+
+    return NativeMouseSilence::InProcessHookWanted(_state.WndProcSubclassed, _state.NativeMouseSilence.Silent,
+                                                   clicksOnlyInHook, onWindowThread);
 }
 
 bool GetTargetCenterScreenLocked(POINT* centerScreen)

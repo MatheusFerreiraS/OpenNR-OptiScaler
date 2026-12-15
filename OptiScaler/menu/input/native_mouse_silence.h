@@ -50,4 +50,12 @@ inline bool Step(Tracker& t, bool menuVisible, bool nativeInput, bool polledMous
     t.Silent = true;
     return true;
 }
+
+// Whether the menu's low-level mouse hook runs in the game's own process, with the menu open. Our WndProc gone is
+// enough; with it still in place, the silence above or a game known to lose its clicks before any message (Assetto
+// Corsa) turns it on, and only on the window's thread, whose message loop serves the hook.
+inline bool InProcessHookWanted(bool wndProcOurs, bool silent, bool clicksOnlyInHook, bool onWindowThread)
+{
+    return !wndProcOurs || ((silent || clicksOnlyInHook) && onWindowThread);
+}
 } // namespace NativeMouseSilence
