@@ -1176,6 +1176,49 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_GetFeatureRequirements(
     return NVSDK_NGX_Result_FAIL_FeatureNotSupported;
 }
 
+// [OpenSR] ShowInput: the game's colour, unscaled, over the bottom left of the output
+static void ShowInput(ID3D12GraphicsCommandList* list, const NVSDK_NGX_Parameter* params, uint32_t width, uint32_t height)
+{
+    ID3D12Resource* color = nullptr;
+    ID3D12Resource* output = nullptr;
+    params->Get(NVSDK_NGX_Parameter_Color, &color);
+    params->Get(NVSDK_NGX_Parameter_Output, &output);
+
+    if (color == nullptr || output == nullptr || color == output)
+        return;
+
+    const auto in = color->GetDesc();
+    const auto out = output->GetDesc();
+
+    if (in.Format != out.Format)
+    {
+        static bool told = false;
+        if (!std::exchange(told, true))
+            LOG_WARN("ShowInput: colour format {} is not the output's {}", (int) in.Format, (int) out.Format);
+        return;
+    }
+
+    const auto& cfg = *Config::Instance();
+    const uint32_t w = std::min({ width, (uint32_t) in.Width, (uint32_t) out.Width });
+    const uint32_t h = std::min({ height, in.Height, out.Height });
+
+    D3D12_RESOURCE_BARRIER b[2] = {};
+    b[0].Transition = { color, 0, (D3D12_RESOURCE_STATES) cfg.ColorResourceBarrier.value_or(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE),
+                        D3D12_RESOURCE_STATE_COPY_SOURCE };
+    b[1].Transition = { output, 0, (D3D12_RESOURCE_STATES) cfg.OutputResourceBarrier.value_or(D3D12_RESOURCE_STATE_UNORDERED_ACCESS),
+                        D3D12_RESOURCE_STATE_COPY_DEST };
+    list->ResourceBarrier(2, b);
+
+    const CD3DX12_TEXTURE_COPY_LOCATION dst(output, 0), src(color, 0);
+    const uint32_t bottom = std::min(height, in.Height);
+    const D3D12_BOX box { 0, bottom - h, 0, w, bottom, 1 };
+    list->CopyTextureRegion(&dst, 0, out.Height - h, 0, &src, &box);
+
+    std::swap(b[0].Transition.StateBefore, b[0].Transition.StateAfter);
+    std::swap(b[1].Transition.StateBefore, b[1].Transition.StateAfter);
+    list->ResourceBarrier(2, b);
+}
+
 static NVSDK_NGX_Result TryEvaluateOptiFeature(ID3D12GraphicsCommandList* InCmdList,
                                                const NVSDK_NGX_Handle* InFeatureHandle,
                                                NVSDK_NGX_Parameter* InParameters,
@@ -1321,6 +1364,9 @@ static NVSDK_NGX_Result TryEvaluateOptiFeature(ID3D12GraphicsCommandList* InCmdL
     {
         ScopedSkipHeapCapture skip {};
         evalSuccess = feature->Evaluate(InCmdList, InParameters);
+
+        if (evalSuccess && cfg.OpenSrShowInput.value_or_default())
+            ShowInput(InCmdList, InParameters, feature->RenderWidth(), feature->RenderHeight());
 
         // Resource tracking
         UpscalerInputsDx12::UpscaleEnd(InCmdList, InParameters, feature);

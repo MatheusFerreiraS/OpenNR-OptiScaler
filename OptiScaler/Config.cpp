@@ -545,6 +545,7 @@ bool Config::Reload(std::filesystem::path iniPath)
             OpenSrHistoryFilter.set_from_config(readBool("OpenSR", "HistoryFilter"));
             OpenSrFast.set_from_config(readBool("OpenSR", "Fast"));
             OpenSrHistoryTexture.set_from_config(readBool("OpenSR", "HistoryTexture"));
+            OpenSrShowInput.set_from_config(readBool("OpenSR", "ShowInput"));
             OpenNrRrEnabled.set_from_config(readBool("OpenNR-RR", "Enabled"));
             // "loop" is gone; an ini that still has it gets display
             OpenNrRrNrOnDenoised.set_from_config(readString("OpenNR-RR", "NrOnDenoised", true).transform(
@@ -2354,6 +2355,7 @@ bool Config::SaveIni()
         ini.SetValue("OpenSR", "Fast", GetBoolValue(Instance()->OpenSrFast.value_for_config()).c_str());
         ini.SetValue("OpenSR", "HistoryTexture",
                      GetBoolValue(Instance()->OpenSrHistoryTexture.value_for_config()).c_str());
+        ini.SetValue("OpenSR", "ShowInput", GetBoolValue(Instance()->OpenSrShowInput.value_for_config()).c_str());
         ini.SetValue("OpenNR-RR", "Enabled", GetBoolValue(Instance()->OpenNrRrEnabled.value_for_config()).c_str());
         ini.SetValue("OpenNR-RR", "NrOnDenoised",
                      Instance()->OpenNrRrNrOnDenoised.value_for_config().value_or("auto").c_str());
