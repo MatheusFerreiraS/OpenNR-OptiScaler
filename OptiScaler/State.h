@@ -805,6 +805,40 @@ class ScopedSkipVulkanHooks
     ~ScopedSkipVulkanHooks() { State::Instance().vulkanSkipHooks = previousState; }
 };
 
+// Our runtimes open a Vulkan instance of their own inside D3D12 games (to compile their kernels). ReShade's Vulkan
+// layer, installed for every program, then loads into any game with a ReShade.ini beside its exe and hooks its D3D12 and
+// DXGI from that moment on, its add-ons our device too. The variable is the layer's own off switch, read by the Vulkan
+// loader inside vkCreateInstance; a Vulkan game made its instance, with the layer, long before.
+class ScopedNoReShadeLayer
+{
+  private:
+    static constexpr const wchar_t* Name = L"DISABLE_VK_LAYER_reshade_1";
+    inline static std::mutex mutex;
+    inline static int depth = 0; // scopes of several threads overlap: the first sets it, the last puts it back
+    inline static std::wstring before;
+
+  public:
+    ScopedNoReShadeLayer()
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        if (depth++ > 0)
+            return;
+
+        wchar_t value[16] {};
+        const DWORD size = GetEnvironmentVariableW(Name, value, 16);
+        before = size < 16 ? value : L"1";
+        SetEnvironmentVariableW(Name, L"1");
+    }
+    ~ScopedNoReShadeLayer()
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        if (--depth == 0)
+            SetEnvironmentVariableW(Name, before.empty() ? nullptr : before.c_str());
+    }
+    ScopedNoReShadeLayer(const ScopedNoReShadeLayer&) = delete;
+    ScopedNoReShadeLayer& operator=(const ScopedNoReShadeLayer&) = delete;
+};
+
 class ScopedVulkanCreatingSC
 {
   private:

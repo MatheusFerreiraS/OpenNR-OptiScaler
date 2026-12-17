@@ -384,7 +384,11 @@ void StartBuild(ID3D12Device* device, uint32_t width, uint32_t height, DXGI_FORM
             ci.candidate_pick = guard ? 0.2f : 0.f;
 
             OfgContext* ctx = nullptr;
-            const auto result = s_create(&ci, &ctx);
+            OfgResult result;
+            {
+                ScopedNoReShadeLayer noReShadeLayer {};
+                result = s_create(&ci, &ctx);
+            }
             const LUID luid = device->GetAdapterLuid();
             IDXGIAdapter3* adapter = nullptr;
 

@@ -136,6 +136,17 @@ void PrepareLogger()
                         logPath = Util::ExePath().parent_path() / L"OptiScaler.log";
                 }
 
+                // The last session's log stays as OptiScaler.previous.log: after a crash the player starts the game again,
+                // and the log that says why is the one this start would empty. A short log (a launcher, a start that went
+                // nowhere) does not push a session's out.
+                std::error_code ec;
+                if (const auto size = std::filesystem::file_size(logPath, ec); !ec && size > 128 * 1024)
+                {
+                    auto previous = logPath;
+                    previous.replace_extension(L".previous" + logPath.extension().wstring());
+                    std::filesystem::rename(logPath, previous, ec);
+                }
+
                 auto file_sink = std::make_shared<spdlog::sinks::basic_file_sink_mt>(logPath, true);
                 file_sink->set_level(spdlog::level::level_enum::trace);
 #ifdef LOG_ASYNC

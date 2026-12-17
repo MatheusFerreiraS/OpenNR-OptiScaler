@@ -571,6 +571,7 @@ bool Usable(LUID adapter)
             LOG_INFO("OpenRR: nvngx_dlssd.dll {} ({})", candidates[i].first, wstring_to_string(path));
         {
             ScopedSkipVulkanHooks skipVulkanHooks {};
+            ScopedNoReShadeLayer noReShadeLayer {};
             ScopedCreatingD3DDevice creatingDevice {};
             ScopedSkipSpoofingGlobal skipSpoofing {};
             rc = s_api.Check(&adapter, path);
@@ -909,6 +910,7 @@ bool OpenNrRrFeatureDx12::InitInternal(ID3D12GraphicsCommandList* InCommandList,
     int32_t rc;
     {
         ScopedSkipVulkanHooks skipVulkanHooks {};
+        ScopedNoReShadeLayer noReShadeLayer {};
         ScopedCreatingD3DDevice creatingDevice {};
         ScopedSkipSpoofingGlobal skipSpoofing {};
         rc = s_api.Create(&info, &_context);
