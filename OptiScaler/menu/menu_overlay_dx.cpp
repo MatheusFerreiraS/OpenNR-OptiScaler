@@ -883,6 +883,8 @@ void MenuOverlayDx::CleanupRenderTarget(bool clearQueue, HWND hWnd)
         CleanupRenderTargetDx12(clearQueue);
 }
 
+void MenuOverlayDx::FinishFinalImage() { AmdPresentExperimental::Finish(); }
+
 void MenuOverlayDx::HoldForResize(bool hold) { _heldForResize = hold; }
 
 void MenuOverlayDx::Present(IDXGISwapChain* pSwapChain, UINT SyncInterval, UINT Flags,
@@ -947,7 +949,8 @@ void MenuOverlayDx::Present(IDXGISwapChain* pSwapChain, UINT SyncInterval, UINT 
             auto settings = DlssNr::AmdBridge::SettingsFromConfig(
                 *Config::Instance(), Config::Instance()->AmdNrScale.value_or_default());
             settings.spinDraw = 0;
-            AmdPresentExperimental::Render(pSwapChain, queue.Get(), Util::DllPath().parent_path(), settings);
+            AmdPresentExperimental::Render(pSwapChain, queue.Get(), Util::DllPath().parent_path(), settings, nullptr,
+                                           true, AmdPresentExperimental::Pipelined(false));
         }
         else
         {
@@ -1130,7 +1133,9 @@ void MenuOverlayDx::FinalImageFrameGen(IDXGISwapChain* fgSwapChain)
         {
             auto settings = DlssNr::AmdBridge::SettingsFromConfig(config, config.AmdNrScale.value_or_default());
             settings.spinDraw = 0;
-            AmdPresentExperimental::Render(fgSwapChain, fg->GetCommandQueue(), Util::DllPath().parent_path(), settings);
+            AmdPresentExperimental::Render(fgSwapChain, fg->GetCommandQueue(), Util::DllPath().parent_path(), settings,
+                                           nullptr, true,
+                                           AmdPresentExperimental::Pipelined(fg->IsActive() && !fg->IsPaused()));
         }
         return;
     }
@@ -1165,7 +1170,8 @@ void MenuOverlayDx::FinalImageFrameGen(IDXGISwapChain* fgSwapChain)
         auto settings = DlssNr::AmdBridge::SettingsFromConfig(config, config.AmdNrScale.value_or_default());
         settings.spinDraw = 0;
         ready = AmdPresentExperimental::Render(fgSwapChain, queue, Util::DllPath().parent_path(), settings,
-                                               wantGuides ? &guides : nullptr, neural);
+                                               wantGuides ? &guides : nullptr, neural,
+                                               AmdPresentExperimental::Pipelined(wantGuides));
     }
 
     if (!xefg)

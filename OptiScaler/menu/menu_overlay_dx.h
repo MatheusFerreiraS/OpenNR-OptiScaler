@@ -9,6 +9,8 @@ namespace MenuOverlayDx
 {
 ID3D12GraphicsCommandList* MenuCommandList();
 void CleanupRenderTarget(bool clearQueue, HWND hWnd);
+// Waits for the last frame's final-image NR, which the GPU may still run on the swapchain's buffers.
+void FinishFinalImage();
 // While held, Present draws nothing and creates no render targets, so a swapchain can be resized from another thread.
 void HoldForResize(bool hold);
 void Present(IDXGISwapChain* pSwapChain, UINT SyncInterval, UINT Flags,
