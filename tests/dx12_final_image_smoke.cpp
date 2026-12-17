@@ -4,7 +4,7 @@
 //   dx12_final_image_smoke.exe <nr|fg> [--bgra] [--debug-layer] [--lock <dir>] [--timeout <seconds>]
 //                              [--log-level <OptiScaler LogLevel, 2 by default>] [--cpu-ms <game CPU ms per frame>]
 //                              [--dump] [--lifecycle] [--nr-off-start] [--bad-runtime] [--r10] [--hdr10]
-//                              [--still] [--no-probe]
+//                              [--still] [--no-probe] [--size <w>x<h>] [--replay]
 //                              [--set <Section/Key=Value>] [--expect-2x] [--perf] [--gpu-load <iterations>]
 //                              [--borderless] [--waitable <max latency>] [--vsync] [--wheel] [--dinput] [--reflex]
 //                              [--hitch] [--multipliers] [--static-camera] [--pan <speed>] [--texture]
@@ -38,6 +38,9 @@
 // Redemption does through Streamline. --hitch gives the game six frames of 110 ms in the middle of play and expects
 // frame generation to go on after them. --multipliers changes [FrameGen] OpenFGMultiplier live (2X, 4X, 6X, 4X, 2X)
 // through OptiScaler's PDB, as the menu does; the OpenFG pacer's reports in OptiScaler.log show what it presents.
+// --size sets the swapchain's size. With "nr", --perf measures NR on and off only. --replay drops NR's history (a resize
+// to the same size), plays the same frames without waiting for the GPU in between and prints a hash of the last one, for
+// several lengths: the same hashes in two runs mean the same picture.
 // --static-camera stops the camera pan; the disc keeps moving. --pan scales the scene's speed (1: 2 pixels a frame);
 // --texture puts a fine grain on the checkerboard (an untextured cell gives optical flow nothing to follow).
 #define NOMINMAX
@@ -223,6 +226,8 @@ struct Options
     bool expect2x = false;    // XeFG may give one generated frame only (UnlockMFG=false): 2X, not 3X
     bool perf = false;        // presented frame rate in every NR/XeFG combination
     int gpuLoad = 0;          // shader iterations per pixel of the game frame
+    UINT width = 0, height = 0; // swapchain size, 0 for 1280x720
+    bool replay = false;      // the same frames again from no history, and a hash of the last one
     bool borderless = false;  // a popup window over the whole primary screen
     int waitable = 0;         // maximum frame latency of a waitable swapchain the game waits on, 0 for none
     bool vsync = false;
@@ -855,6 +860,22 @@ struct App
         return { changed / pixels, sum / (pixels * 3) };
     }
 
+    // FNV-1a of the whole frame the last probe read back.
+    UINT64 Hash()
+    {
+        void* data = nullptr;
+        Check(readBack->Map(0, nullptr, &data), "Map hash");
+        UINT64 hash = 14695981039346656037ull;
+        for (UINT y = 0; y < height; ++y)
+        {
+            auto row = (const unsigned char*) data + UINT64(y) * footprint.Footprint.RowPitch;
+            for (UINT x = 0; x < width * 4; ++x)
+                hash = (hash ^ row[x]) * 1099511628211ull;
+        }
+        readBack->Unmap(0, nullptr);
+        return hash;
+    }
+
     void Resize(UINT w, UINT h)
     {
         Idle();
@@ -1175,7 +1196,12 @@ static int Child(const Options& options)
     type.lpszClassName = L"OptiDx12FinalImageSmoke";
     type.hCursor = LoadCursor(nullptr, IDC_ARROW);
     RegisterClassW(&type);
-    if (options.borderless)
+    if (options.width && options.height)
+    {
+        app.width = options.width;
+        app.height = options.height;
+    }
+    else if (options.borderless)
     {
         app.width = UINT(GetSystemMetrics(SM_CXSCREEN));
         app.height = UINT(GetSystemMetrics(SM_CYSCREEN));
@@ -1253,6 +1279,30 @@ static int Child(const Options& options)
     }
     app.DebugMessages("warmup");
 
+    if (options.replay)
+    {
+        for (const UINT64 length : { 1, 2, 3, 8, 20, 60, 150 })
+        {
+            app.Resize(app.width, app.height);
+            app.frame = 0;
+            App::ProbeResult probe;
+            while (app.frame < length)
+            {
+                Pump();
+                if (FAILED(app.Frame(app.frame + 1 == length ? &probe : nullptr)))
+                    Fail("replay");
+            }
+            Out("replay frames=%llu hash=%016llx changed=%.4f", length, app.Hash(), probe.changed);
+            if (options.dump)
+                app.Dump(("replay-" + std::to_string(length)).c_str());
+        }
+        app.Idle();
+        Out("child-done frames=%llu", app.frame);
+        std::fclose(results);
+        results = nullptr;
+        return 0;
+    }
+
     enum Action
     {
         None,
@@ -1283,6 +1333,8 @@ static int Child(const Options& options)
         steps = { { "steady", None, 0, 2 }, { "wheel", Wheel, 0.5, 2 } };
     else if (options.hitch)
         steps = { { "steady", None, 3, 4 }, { "after-hitch", Hitch, 1, 5 }, { "later", None, 0, 5 } };
+    else if (options.perf && options.scenario == "nr")
+        steps = { { "nr-only", None, 3, 6 }, { "none", VK_NUMPAD5, 3, 5 }, { "nr-again", VK_NUMPAD5, 3, 6 } };
     // Every NR and XeFG combination, from NR with XeFG as the INI starts, once XeFG's first seconds are over.
     else if (options.perf)
         steps = { { "nr-fg", None, 5, 5 },
@@ -1785,6 +1837,8 @@ static int Parent(const Options& options, const std::wstring& lock, DWORD timeou
         withNr = { "steady", "after-hitch", "later" };
         generating = { "steady", "after-hitch", "later" };
     }
+    else if (options.replay || (options.perf && !fg))
+        std::printf("%s", result.c_str());
     else if (options.perf)
     {
         for (auto name : { "nr-fg", "nr-only", "none", "fg-only", "nr-fg-again" })
@@ -2006,6 +2060,10 @@ int wmain(int argc, wchar_t** argv)
             options.perf = options.noProbe = true;
         else if (arg == L"--borderless")
             options.borderless = true;
+        else if (arg == L"--replay")
+            options.replay = options.noProbe = true;
+        else if (arg == L"--size" && i + 1 < argc)
+            swscanf(argv[++i], L"%ux%u", &options.width, &options.height);
         else if (arg == L"--reflex")
             options.reflex = true;
         else if (arg == L"--hitch")
@@ -2072,6 +2130,8 @@ int wmain(int argc, wchar_t** argv)
     args += options.wheel ? L" --wheel" : L"";
     args += options.dinput ? L" --dinput" : L"";
     args += options.borderless ? L" --borderless" : L"";
+    args += options.replay ? L" --replay" : L"";
+    args += options.width ? L" --size " + std::to_wstring(options.width) + L"x" + std::to_wstring(options.height) : L"";
     args += options.reflex ? L" --reflex" : L"";
     args += options.hitch ? L" --hitch" : L"";
     args += options.multipliers ? L" --multipliers" : L"";
