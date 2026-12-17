@@ -1519,7 +1519,9 @@ void RenderMenu(Config* config, float menuResScale)
                 const std::string acoOff = MenuLocale::Printf(
                     "Not on this install: dlssnr-amd\\%s is missing, so the driver compiles\nthe %s network.",
                     rx6000 ? "aco-gfx103x" : "aco-gfx11", card);
-                HelpMarker(!acoFiles ? acoOff.c_str()
+                HelpMarker(Util::IsWine() ? "Windows only. On Linux Mesa's driver compiles the network, with ACO already:"
+                                            "\nthis box changes nothing."
+                           : !acoFiles ? acoOff.c_str()
                            : rx6000 ? "On the RX 6000: runs ACO's gfx10.3 machine code when dlssnr-amd\\aco-gfx103x is"
                                       "\ninstalled (experimental); without it, or with this off, the driver compiles the"
                                       "\nnetwork. Save Settings and start the game again to apply it."
