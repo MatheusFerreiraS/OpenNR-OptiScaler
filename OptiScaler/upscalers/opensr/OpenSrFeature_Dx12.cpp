@@ -213,6 +213,7 @@ bool Usable(LUID adapter)
         }
         {
             ScopedSkipVulkanHooks skipVulkanHooks {};
+            ScopedNoReShadeLayer noReShadeLayer {};
             ScopedCreatingD3DDevice creatingDevice {};
             ScopedSkipSpoofingGlobal skipSpoofing {};
             rc = s_api.Check(&adapter, path);
@@ -425,6 +426,7 @@ bool OpenSrFeatureDx12::InitInternal(ID3D12GraphicsCommandList* InCommandList, N
     int32_t rc;
     {
         ScopedSkipVulkanHooks skipVulkanHooks {};
+        ScopedNoReShadeLayer noReShadeLayer {};
         ScopedCreatingD3DDevice creatingDevice {};
         ScopedSkipSpoofingGlobal skipSpoofing {};
         rc = s_api.Create(&info, &_context);
