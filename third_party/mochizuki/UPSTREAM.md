@@ -161,7 +161,7 @@ The new passes are in both `build_network.py` `RUNTIME` lists.
     now decoded as halves. It logged "history mean ~0.0005" for every ACO network.
 43. `nr_graph.cpp`: the persistent runs' poll budget is 262144 on RDNA4 (was 4194304: ~1.1 s a run on an RX 9060 XT,
     past Windows' 2 s driver reset before `Impl::Recover` could act). RDNA3 keeps upstream's. `--persist-spin` sets it.
-45. `nr_runtime.cpp`: the 310.8 model runs without persistent runs (`--no-persist`, and so without tile counters) on an
+44. `nr_runtime.cpp`: the 310.8 model runs without persistent runs (`--no-persist`, and so without tile counters) on an
     RDNA4 GPU of 16 WGPs or fewer, its int4 levels at Quality. On an RX 9060 XT at 1080p it stood still about a second a
     pass from the first frames. `NR_SMALL_GPU_PERSIST=1` keeps the runs.
 
