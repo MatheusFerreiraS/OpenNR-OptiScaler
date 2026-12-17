@@ -103,7 +103,7 @@ struct Context
     // A failed runtime is retried 10 s after it failed, three times a session at most (Backend::Retry).
     ULONGLONG failedAt = 0;
     UINT retries = 0;
-    // The D3D11 routes, and D3D12 with mochizuki (Pipelined), let the GPU run a frame's NR while the game prepares the
+    // The D3D11 routes, and D3D12 where Pipelined says so, let the GPU run a frame's NR while the game prepares the
     // next one; the runtime then skips a frame it has no free slot for. Otherwise every frame waits for its NR before
     // Present, which adds the game's CPU time per frame to the GPU's.
     bool pipelined = false;
@@ -1232,13 +1232,13 @@ inline bool Render(IDXGISwapChain* sc, ID3D12CommandQueue* queue, const std::fil
     }
     return false;
 }
-// Whether a D3D12 game's present goes on while the GPU runs NR ([DlssNr] PresentPipelined): auto is mochizuki only. The
-// next frame waits for this one before it records, so one frame is in flight at most, and a resize waits in
-// BeforeResize or Finish.
-inline bool Pipelined()
+// Whether a D3D12 game's present goes on while the GPU runs NR ([DlssNr] PresentPipelined): auto is mochizuki while
+// frame generation does not run (with XeFG some presents took 200 ms in the smoke). The next frame waits for this one
+// before it records, so one frame is in flight at most, and a resize waits in BeforeResize or Finish.
+inline bool Pipelined(bool frameGeneration)
 {
-    return Config::Instance()->DlssNrPresentPipelined.value_or(DlssNr::Backend::ActiveKindFromConfig() ==
-                                                               DlssNr::Backend::Kind::Mochizuki);
+    return Config::Instance()->DlssNrPresentPipelined.value_or(
+        !frameGeneration && DlssNr::Backend::ActiveKindFromConfig() == DlssNr::Backend::Kind::Mochizuki);
 }
 // With `neural` off only XeFG's guides are made. A `pipelined` caller orders the queue's work around this frame on
 // the GPU and returns at once; otherwise this waits for the frame, since Vulkan copies the image back next.

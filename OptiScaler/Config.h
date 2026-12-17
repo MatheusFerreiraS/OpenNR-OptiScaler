@@ -351,7 +351,7 @@ class Config
     // Run AMD NR (danielblnc) on the final D3D11, D3D12 or Vulkan swapchain image when the game has no upscaler.
     CustomOptional<bool> DlssNrPresent { false };
     // NR on the final image of a D3D12 game lets the game go on while the GPU runs it, one frame in flight. Unset:
-    // with mochizuki only (AmdPresentExperimental::Pipelined). false: every present waits for NR.
+    // with mochizuki and no frame generation (AmdPresentExperimental::Pipelined). false: every present waits for NR.
     CustomOptional<bool> DlssNrPresentPipelined { true };
     // Logs where NR on the final image spends its time, every 5 s.
     CustomOptional<bool> DlssNrPresentTimings { false };
