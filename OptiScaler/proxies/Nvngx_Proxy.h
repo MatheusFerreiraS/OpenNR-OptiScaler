@@ -1040,6 +1040,13 @@ class NVNGXProxy
     }
 
     // DirectX12
+    // What danielblnc's host gets in place of one of ReShade's wrappers: the host works on the device and the lists
+    // under them (AmdBridge::EnsureNgxHost). NVIDIA's own runtime gets them as the game gave them.
+    template <class T> static T* ForModule(T* InObject)
+    {
+        return State::Instance().NeuralHubArmOk ? Util::BehindReShade(InObject) : InObject;
+    }
+
     static bool InitDx12(ID3D12Device* InDevice)
     {
         if (_dx12Inited)
@@ -1050,7 +1057,7 @@ class NVNGXProxy
         if (_module.dll == nullptr)
             return false;
 
-        _dx12Inited = InitDx12Module(_module, InDevice) == NVSDK_NGX_Result_Success;
+        _dx12Inited = InitDx12Module(_module, ForModule(InDevice)) == NVSDK_NGX_Result_Success;
         return _dx12Inited;
     }
 

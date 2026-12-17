@@ -61,6 +61,25 @@ void WarnIfProxy(std::string functionName, IUnknown* pObject);
 
 // Original object behind a ReShade 6.7+ proxy with a reference, nullptr when it isn't one
 IUnknown* GetReShadeOriginal(IUnknown* pObject);
+
+// The same without a reference (the proxy keeps the original alive), the object itself when it isn't a proxy
+template <class T> T* BehindReShade(T* pObject)
+{
+    IUnknown* original = GetReShadeOriginal(pObject);
+    T* result = nullptr;
+
+    if (original == nullptr)
+        return pObject;
+
+    original->QueryInterface(IID_PPV_ARGS(&result));
+    original->Release();
+
+    if (result == nullptr)
+        return pObject;
+
+    result->Release();
+    return result;
+}
 void GetDeviceRemovedReason(ID3D11Device* pDevice);
 void GetDeviceRemovedReason(ID3D12Device* pDevice);
 void LogDred(ID3D12Device* pDevice);

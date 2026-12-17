@@ -117,8 +117,9 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_Init_Ext(unsigned long long InApp
         {
             LOG_INFO("calling NVNGXProxy::D3D12_Init_Ext");
 
-            auto result = NVNGXProxy::D3D12_Init_Ext()(InApplicationId, InApplicationDataPath, InDevice, InSDKVersion,
-                                                       &localFeatureInfo);
+            auto result =
+                NVNGXProxy::D3D12_Init_Ext()(InApplicationId, InApplicationDataPath, NVNGXProxy::ForModule(InDevice),
+                                             InSDKVersion, &localFeatureInfo);
             LOG_INFO("calling NVNGXProxy::D3D12_Init_Ext result: {0:X}", (UINT) result);
 
             if (result == NVSDK_NGX_Result_Success)
@@ -197,8 +198,9 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_Init(unsigned long long InApplica
         {
             LOG_INFO("calling NVNGXProxy::D3D12_Init_Ext");
 
-            auto result = NVNGXProxy::D3D12_Init_Ext()(InApplicationId, InApplicationDataPath, InDevice, InSDKVersion,
-                                                       &localFeatureInfo);
+            auto result =
+                NVNGXProxy::D3D12_Init_Ext()(InApplicationId, InApplicationDataPath, NVNGXProxy::ForModule(InDevice),
+                                             InSDKVersion, &localFeatureInfo);
 
             LOG_INFO("calling NVNGXProxy::D3D12_Init_Ext result: {0:X}", (UINT) result);
 
@@ -209,7 +211,8 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_Init(unsigned long long InApplica
         {
             LOG_INFO("calling NVNGXProxy::D3D12_Init");
 
-            auto result = NVNGXProxy::D3D12_Init()(InApplicationId, InApplicationDataPath, InDevice, InSDKVersion);
+            auto result = NVNGXProxy::D3D12_Init()(InApplicationId, InApplicationDataPath,
+                                                   NVNGXProxy::ForModule(InDevice), InSDKVersion);
 
             LOG_INFO("calling NVNGXProxy::D3D12_Init result: {0:X}", (UINT) result);
 
@@ -270,7 +273,7 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_Init_ProjectID(const char* InProj
 
             auto result =
                 NVNGXProxy::D3D12_Init_ProjectID()(InProjectId, InEngineType, InEngineVersion, InApplicationDataPath,
-                                                   InDevice, InSDKVersion, &localFeatureInfo);
+                                                   NVNGXProxy::ForModule(InDevice), InSDKVersion, &localFeatureInfo);
 
             LOG_INFO("calling NVNGXProxy::D3D12_Init_ProjectID result: {0:X}", (UINT) result);
 
@@ -751,8 +754,8 @@ static NVSDK_NGX_Result TryCreateOptiFeature(ID3D12GraphicsCommandList* InCmdLis
         {
             if (cfg.OpenNrRrEnabled.value_or_default())
                 LOG_INFO("OpenRR not used: {}", OpenNrRr::SplitReady()
-                                                       ? OpenNrRr::Reason()
-                                                       : "the game's command lists are not split proxies");
+                                                    ? OpenNrRr::Reason()
+                                                    : "the game's command lists are not split proxies");
 
             upscalerBackend = Upscaler::DLSSD;
             LOG_INFO("Creating DLSSD (Ray Reconstruction) feature");
@@ -761,8 +764,8 @@ static NVSDK_NGX_Result TryCreateOptiFeature(ID3D12GraphicsCommandList* InCmdLis
         {
             if (cfg.OpenNrRrEnabled.value_or_default())
                 LOG_INFO("OpenRR not used: {}", OpenNrRr::SplitReady()
-                                                       ? OpenNrRr::Reason()
-                                                       : "the game's command lists are not split proxies");
+                                                    ? OpenNrRr::Reason()
+                                                    : "the game's command lists are not split proxies");
 
             upscalerBackend = Upscaler::FSR_RR;
             LOG_INFO("Creating FSR_RR (Ray Regeneration) feature");
@@ -842,7 +845,8 @@ static NVSDK_NGX_Result TryCreateOptiFeature(ID3D12GraphicsCommandList* InCmdLis
         if (upscalerBackend == Upscaler::OpenSr)
         {
             state.newBackend = Upscaler::FFX;
-            ImGui::InsertNotification({ ImGuiToastType::Warning, 10000, "OpenSR did not start, FSR instead (see the log)" });
+            ImGui::InsertNotification(
+                { ImGuiToastType::Warning, 10000, "OpenSR did not start, FSR instead (see the log)" });
             Dx12Contexts[handleId].featureKey = state.newBackend;
             state.changeBackend[handleId] = true;
         }
@@ -946,7 +950,8 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_CreateFeature(ID3D12GraphicsComma
         {
             LOG_INFO("Passthrough to native NGX CreateFeature for feature {}", (int) InFeatureID);
 
-            NVSDK_NGX_Result res = NVNGXProxy::D3D12_CreateFeature()(InCmdList, InFeatureID, InParameters, OutHandle);
+            NVSDK_NGX_Result res = NVNGXProxy::D3D12_CreateFeature()(NVNGXProxy::ForModule(InCmdList), InFeatureID,
+                                                                     InParameters, OutHandle);
 
             if (*OutHandle)
             {
@@ -1103,7 +1108,8 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_GetFeatureRequirements(
     const bool isUpscaling = FeatureDiscoveryInfo->FeatureID == NVSDK_NGX_Feature_SuperSampling;
     const bool isFG = FeatureDiscoveryInfo->FeatureID == NVSDK_NGX_Feature_FrameGeneration;
     const bool neuralHubFg = DlssNr::AmdBridge::NeuralHubFgServed();
-    const bool dlssgAdjacent = Nvngx_FG::isDx12Available() || State::Instance().activeFgInput == FGInput::DLSSG || neuralHubFg;
+    const bool dlssgAdjacent =
+        Nvngx_FG::isDx12Available() || State::Instance().activeFgInput == FGInput::DLSSG || neuralHubFg;
 
     if (isUpscaling || (isFG && dlssgAdjacent))
     {
@@ -1533,8 +1539,8 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_EvaluateFeature(ID3D12GraphicsCom
             if (feature == NVSDK_NGX_Feature_SuperSampling || feature == NVSDK_NGX_Feature_RayReconstruction)
                 DlssNr::EvaluateBeforeUpscale(InCmdList, InParameters);
 
-            NVSDK_NGX_Result result =
-                NVNGXProxy::D3D12_EvaluateFeature()(InCmdList, InFeatureHandle, InParameters, InCallback);
+            NVSDK_NGX_Result result = NVNGXProxy::D3D12_EvaluateFeature()(NVNGXProxy::ForModule(InCmdList),
+                                                                          InFeatureHandle, InParameters, InCallback);
             DlssNr::AmdBridge::Restore(InParameters);
             LOG_DEBUG("Native DLSS EvaluateFeature result: 0x{:X}", (uint32_t) result);
 

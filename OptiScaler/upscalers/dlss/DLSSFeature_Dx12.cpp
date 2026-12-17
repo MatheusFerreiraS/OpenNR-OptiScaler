@@ -78,7 +78,8 @@ bool DLSSFeatureDx12::InitDLSS(ID3D12GraphicsCommandList* InCommandList, NVSDK_N
         {
             ScopedSkipHeapCapture skipHeapCapture {};
 
-            nvResult = CreateFeature()(InCommandList, NVSDK_NGX_Feature_SuperSampling, InParameters, &_p_dlssHandle);
+            nvResult = CreateFeature()(_custom != nullptr ? InCommandList : NVNGXProxy::ForModule(InCommandList),
+                                       NVSDK_NGX_Feature_SuperSampling, InParameters, &_p_dlssHandle);
         }
 
         if (nvResult != NVSDK_NGX_Result_Success)
@@ -118,7 +119,8 @@ bool DLSSFeatureDx12::EvaluateInternal(ID3D12GraphicsCommandList* InCommandList,
     {
         ProcessEvaluateParams(InParameters);
 
-        nvResult = EvaluateFeature()(InCommandList, _p_dlssHandle, InParameters, NULL);
+        nvResult = EvaluateFeature()(_custom != nullptr ? InCommandList : NVNGXProxy::ForModule(InCommandList),
+                                     _p_dlssHandle, InParameters, NULL);
 
         if (nvResult != NVSDK_NGX_Result_Success)
         {
