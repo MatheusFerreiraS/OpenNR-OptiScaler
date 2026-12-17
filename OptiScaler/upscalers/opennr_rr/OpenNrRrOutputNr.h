@@ -31,7 +31,7 @@ float3 Dec(float3 v){return (exp2(v)-1)/logScale;}
 [numthreads(8,8,1)]void Reduce(uint3 id:SV_DispatchThreadID){
  if(any(id.xy>=work))return;
  float2 s=float2(full)/work,lo=id.xy*s,hi=(id.xy+1)*s;
- float4 sum=0;float total=0;int2 a=int2(floor(lo)),b=min(int2(ceil(hi)),int2(full));
+ float4 sum=0;float total=0;int2 a=int2(floor(lo)),b=min(int2(ceil(hi)),asint(full));
  for(int y=a.y;y<b.y&&y<a.y+8;++y){float cy=min(hi.y,y+1)-max(lo.y,y);
   for(int x=a.x;x<b.x&&x<a.x+8;++x){float c=cy*(min(hi.x,x+1)-max(lo.x,x));sum+=c*picture.Load(int3(x,y,0));total+=c;}}
  reducedOut[id.xy]=sum/max(total,1e-6);}
@@ -39,14 +39,14 @@ float3 Dec(float3 v){return (exp2(v)-1)/logScale;}
 // This frame's change, and the picture's log luminance in alpha.
 [numthreads(8,8,1)]void Delta(uint3 id:SV_DispatchThreadID){
  if(any(id.xy>=work))return;
- float3 i=Enc(reduced.Load(int3(id.xy,0)).rgb);
- deltaOut[id.xy]=float4(Enc(result.Load(int3(id.xy,0)).rgb)-i,dot(i,float3(.2126,.7152,.0722)));}
+ float3 i=Enc(reduced.Load(uint3(id.xy,0)).rgb);
+ deltaOut[id.xy]=float4(Enc(result.Load(uint3(id.xy,0)).rgb)-i,dot(i,float3(.2126,.7152,.0722)));}
 
 // Catmull-Rom on the 12 taps without the corners, at a pixel position.
 float4 PastAt(float2 p){
  float2 b=floor(p-.5),f=p-.5-b;int2 i=int2(b);
  float2 w0=f*(f*(2-f)-1)*.5,w1=(f*f*(3*f-5)+2)*.5,w2=f*(f*(4-3*f)+1)*.5,w3=f*f*(f-1)*.5;
- float wx[4]={w0.x,w1.x,w2.x,w3.x},wy[4]={w0.y,w1.y,w2.y,w3.y};float4 sum=0;float total=0;int2 top=int2(work)-1;
+ float wx[4]={w0.x,w1.x,w2.x,w3.x},wy[4]={w0.y,w1.y,w2.y,w3.y};float4 sum=0;float total=0;int2 top=asint(work-1);
  [unroll]for(int y=0;y<4;++y)[unroll]for(int x=0;x<4;++x){
   if((x==0||x==3)&&(y==0||y==3))continue;
   float w=wx[x]*wy[y];sum+=w*past.Load(int3(clamp(i+int2(x-1,y-1),0,top),0));total+=w;}
@@ -54,14 +54,14 @@ float4 PastAt(float2 p){
 
 [numthreads(8,8,1)]void History(uint3 id:SV_DispatchThreadID){
  if(any(id.xy>=work))return;
- float4 d=delta.Load(int3(id.xy,0));
+ float4 d=delta.Load(uint3(id.xy,0));
  float2 n=(float2(id.xy)+.5)/work;
  uint2 tm=min(uint2(n*motionExtent),uint2(motionExtent)-1);
  float2 mv=motion.Load(int3(tm,0))*motionScale/motionExtent;
  float2 q=n+mv;
  if(fresh||any(q<0)||any(q>1)){keptOut[id.xy]=d;return;}
  // this frame's delta around the pixel, mean and spread, and the picture's range
- float3 m1=0,m2=0;float lo=d.a,up=d.a;int2 top=int2(work)-1;
+ float3 m1=0,m2=0;float lo=d.a,up=d.a;int2 top=asint(work-1);
  [unroll]for(int y=-1;y<=1;++y)[unroll]for(int x=-1;x<=1;++x){
   float4 v=delta.Load(int3(clamp(int2(id.xy)+int2(x,y),0,top),0));m1+=v.rgb;m2+=v.rgb*v.rgb;lo=min(lo,v.a);up=max(up,v.a);}
  m1/=9;float3 g=clip*sqrt(max(m2/9-m1*m1,0));
@@ -76,11 +76,11 @@ float4 PastAt(float2 p){
 float L(float3 c){float y=max(dot(c,float3(.2126,.7152,.0722)),0);return y/(1+y);}
 [numthreads(8,8,1)]void Compose(uint3 id:SV_DispatchThreadID){
  if(any(id.xy>=full))return;
- float4 c=picture.Load(int3(id.xy,0));
+ float4 c=picture.Load(uint3(id.xy,0));
  float2 p=(float2(id.xy)+.5)/full*work-.5;
  int2 b=int2(floor(p));float2 f=p-b;float y=L(c.rgb);
  float3 sum=0,plain=0;float total=0;
- [unroll]for(int j=0;j<4;++j){int2 o=int2(j&1,j>>1),q=clamp(b+o,0,int2(work)-1);
+ [unroll]for(int j=0;j<4;++j){int2 o=int2(j&1,j>>1),q=clamp(b+o,0,asint(work-1));
   float wb=(o.x?f.x:1-f.x)*(o.y?f.y:1-f.y);if(wb<=0)continue;
   float3 w=reduced.Load(int3(q,0)).rgb,d=kept.Load(int3(q,0)).rgb;
   float r=(L(w)-y)/sigma,wr=wb*exp(-r*r);
