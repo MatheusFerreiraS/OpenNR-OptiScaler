@@ -1312,6 +1312,8 @@ class Config
     // L and M, experimental: the history kept in textures read through the hardware sampler; RX 9000 and the fast
     // history filter only (HistoryFilter false), a little faster, not bit-identical
     CustomOptional<bool> OpenSrHistoryTexture { false };
+    // diagnostics: the colour the game gives the upscaler, copied over the bottom left of the output
+    CustomOptional<bool> OpenSrShowInput { false };
 
     // FSR-RR
     CustomOptional<int> FfxDenoiserIndex { 0 };

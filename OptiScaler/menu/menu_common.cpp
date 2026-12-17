@@ -4612,6 +4612,10 @@ void MenuCommon::RenderOpenRrModeCombo(RenderMenuContext& ctx)
         ImGui::TextDisabled(fp8State == 2 ? "building..." : fp8State == 3 ? "not available" : "only New/Fast");
     }
 
+    // On Linux Mesa's driver compiles every set with its own ACO: nothing to choose
+    if (Util::IsWine())
+        return;
+
     // the kernel set is picked when the runtime is created: a change recreates this feature, as OpenSR's preset does
     const std::string& acoMissing = OpenNrRr::AcoMissing();
     if (!acoMissing.empty())
@@ -7743,6 +7747,8 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
     outputOptions[flipMeterOutputIndex].set_disabled(primaryGpu.vendorId != VendorId::AMD, "Unsupported hardware");
     outputOptions[flipMeterOutputIndex].set_disabled(!state.amdFlipMeterSupported.value_or(true),
                                                      "Flip metering isn't supported by the driver");
+    if (Util::IsWine()) // the flip meter belongs to AMD's Windows driver
+        outputOptions[flipMeterOutputIndex].set_disabled(true, "Unsupported API").set_hidden(true);
 
     if (finalImageOptiFg)
     {
@@ -12122,8 +12128,11 @@ void MenuCommon::RenderFpsOverlaySettings(RenderMenuContext& ctx)
         ImGui::TextUnformatted("Hardware");
         ImGui::SameLine(0.0f, 6.0f);
         ConfigCheckbox("GPU", config->FpsOverlayGpu,
-                       "GPU load, clocks, temperatures (edge, hotspot, memory), power, fan and VRAM\n"
-                       "Read from the AMD driver, not shown on other GPUs");
+                       Util::IsWine()
+                           ? "GPU load, clocks, temperatures (edge, hotspot, memory), power, fan and VRAM\n"
+                             "Read from the Linux kernel's amdgpu driver, not shown on other GPUs"
+                           : "GPU load, clocks, temperatures (edge, hotspot, memory), power, fan and VRAM\n"
+                             "Read from the AMD driver, not shown on other GPUs");
         ImGui::SameLine(0.0f, 6.0f);
         ConfigCheckbox("CPU", config->FpsOverlayCpu, "Total CPU load and clock");
         ImGui::SameLine(0.0f, 6.0f);
@@ -12456,7 +12465,8 @@ void MenuCommon::RenderFpsOverlaySettings(RenderMenuContext& ctx)
 
                 ImGui::EndCombo();
             }
-            ShowTooltip("Choose a Windows system font or enter any custom .ttf/.otf file below");
+            ShowTooltip(Util::IsWine() ? "Choose one of Proton's fonts or enter any custom .ttf/.otf file below"
+                                       : "Choose a Windows system font or enter any custom .ttf/.otf file below");
 
             char customFontBuf[260] {};
             std::snprintf(customFontBuf, sizeof(customFontBuf), "%s", fontName.c_str());
@@ -12469,7 +12479,9 @@ void MenuCommon::RenderFpsOverlaySettings(RenderMenuContext& ctx)
                 else
                     config->FpsOverlayFont = entered;
             }
-            ShowTooltip("A file in C:\\Windows\\Fonts or a full path, Enter applies it");
+            ShowTooltip(Util::IsWine() ? "A file in the prefix's C:\\Windows\\Fonts or a full path, Enter applies it\n"
+                                         "Linux folders are on drive Z:, as in Z:\\usr\\share\\fonts"
+                                       : "A file in C:\\Windows\\Fonts or a full path, Enter applies it");
 
             // 7, below the range, is the menu's font size
             float fontSizeValue = config->FpsOverlayFontSize.value_or(7.0f);
@@ -13119,7 +13131,11 @@ void MenuCommon::RenderKeybindSettings(RenderMenuContext& ctx)
         {
             std::error_code error;
             std::filesystem::create_directories(folder, error);
-            ShellExecuteW(nullptr, L"open", folder.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+            if (Util::IsWine()) // the desktop's file manager (xdg-open) instead of Wine's own explorer
+                ShellExecuteW(nullptr, L"open", L"winebrowser.exe", (L"\"" + folder.wstring() + L"\"").c_str(), nullptr,
+                              SW_SHOWNORMAL);
+            else
+                ShellExecuteW(nullptr, L"open", folder.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
         }
         ImGui::SameLine();
         ImGui::BeginDisabled(Screenshot::Picking());
@@ -14275,7 +14291,8 @@ void MenuCommon::RenderMainMenuBottomBar(RenderMenuContext& ctx)
         RenderLanguageCombo(config, showLabel);
         ShowTooltip(MenuLocale::FontMissing()
                         ? "No font for this language on this system, showing English"
-                        : "Auto follows the language of Windows. Translations are machine-made");
+                    : Util::IsWine() ? "Auto follows the language of the system. Translations are machine-made"
+                                     : "Auto follows the language of Windows. Translations are machine-made");
         ImGui::SameLine(0.0f, 15.0f);
     }
     }

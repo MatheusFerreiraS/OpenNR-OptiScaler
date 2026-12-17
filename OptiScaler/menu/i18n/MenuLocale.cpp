@@ -82,7 +82,7 @@ std::vector<FontFile> ScriptFonts(Script script)
     case Script::SimplifiedChinese:
         return { { "msyh.ttc", 0 }, { "simsun.ttc", 0 }, { "simhei.ttf", 0 } };
     case Script::TraditionalChinese:
-        return { { "msjh.ttc", 0 }, { "mingliu.ttc", 0 } };
+        return { { "msjh.ttc", 0 }, { "mingliu.ttc", 0 }, { "msyh.ttf", 0 } }; // the last is Proton's
     case Script::Japanese:
         return { { "YuGothR.ttc", 0 }, { "meiryo.ttc", 0 }, { "msgothic.ttc", 0 } };
     case Script::Korean:
@@ -282,6 +282,10 @@ bool EnsureFonts(ImFontAtlas* atlas, const LanguageRow& row)
 
     // For what Hack lacks. It's what goes missing outside of Windows, and then the sample tells.
     LoadFirstOf(atlas, font, { { "segoeui.ttf", 0 }, { "tahoma.ttf", 0 } });
+
+    // Wine's Tahoma has no Vietnamese or Thai, Proton's Microsoft Sans Serif has
+    if (!FontCovers(font, row.sample))
+        LoadFirstOf(atlas, font, { { "micross.ttf", 0 } });
 
     return FontCovers(font, row.sample);
 }
