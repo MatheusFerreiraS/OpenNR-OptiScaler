@@ -1232,13 +1232,13 @@ inline bool Render(IDXGISwapChain* sc, ID3D12CommandQueue* queue, const std::fil
     }
     return false;
 }
-// Whether a D3D12 game's present goes on while the GPU runs NR ([DlssNr] PresentPipelined): auto is mochizuki while
+// Whether a D3D12 game's present goes on while the GPU runs NR ([DlssNr] PresentPipelined, off): only mochizuki, while
 // frame generation does not run (with XeFG some presents took 200 ms in the smoke). The next frame waits for this one
 // before it records, so one frame is in flight at most, and a resize waits in BeforeResize or Finish.
 inline bool Pipelined(bool frameGeneration)
 {
-    return Config::Instance()->DlssNrPresentPipelined.value_or(
-        !frameGeneration && DlssNr::Backend::ActiveKindFromConfig() == DlssNr::Backend::Kind::Mochizuki);
+    return Config::Instance()->DlssNrPresentPipelined.value_or_default() && !frameGeneration &&
+           DlssNr::Backend::ActiveKindFromConfig() == DlssNr::Backend::Kind::Mochizuki;
 }
 // With `neural` off only XeFG's guides are made. A `pipelined` caller orders the queue's work around this frame on
 // the GPU and returns at once; otherwise this waits for the frame, since Vulkan copies the image back next.
