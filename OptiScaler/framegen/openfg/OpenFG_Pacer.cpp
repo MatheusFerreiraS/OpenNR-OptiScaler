@@ -214,10 +214,19 @@ bool WaitFence(ID3D12Fence* fence, uint64_t value, DWORD ms)
     if (fence->GetCompletedValue() >= value)
         return true;
 
-    HANDLE e = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    // One event per thread, never closed: after a wait that gave up, vkd3d-proton still sets the handle when the fence
+    // gets there, and a closed one may be another object's by then. That late signal only wakes a later wait early.
+    static thread_local HANDLE e = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    const auto end = GetTickCount64() + ms;
     fence->SetEventOnCompletion(value, e);
-    WaitForSingleObject(e, ms);
-    CloseHandle(e);
+
+    for (auto now = end - ms; now < end; now = GetTickCount64())
+    {
+        if (WaitForSingleObject(e, static_cast<DWORD>(end - now)) != WAIT_OBJECT_0 ||
+            fence->GetCompletedValue() >= value)
+            break;
+    }
+
     return fence->GetCompletedValue() >= value;
 }
 
