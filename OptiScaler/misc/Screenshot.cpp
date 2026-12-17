@@ -1185,13 +1185,17 @@ void Screenshot::Request()
 // prefix. Empty when it is not there, as in a sandbox.
 static std::filesystem::path HostPictures()
 {
-    wchar_t unixHome[MAX_PATH] {}; // \??\unix\home\name
+    // \??\Z:\home\name, or \??\unix\home\name where no drive has it
+    const std::wstring prefix = L"\\??\\", unixPrefix = prefix + L"unix";
+    wchar_t unixHome[MAX_PATH] {};
     if (!GetEnvironmentVariableW(L"WINEHOMEDIR", unixHome, MAX_PATH))
         return {};
 
     std::wstring home = unixHome;
-    if (const auto at = home.find(L"\\unix\\"); at != std::wstring::npos)
-        home = L"Z:" + home.substr(at + 5);
+    if (home.starts_with(unixPrefix))
+        home = L"Z:" + home.substr(unixPrefix.size());
+    else if (home.starts_with(prefix))
+        home = home.substr(prefix.size());
 
     std::error_code error;
     std::filesystem::path pictures = std::filesystem::path(home) / L"Pictures";
