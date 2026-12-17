@@ -2600,6 +2600,19 @@ Runtime::Runtime(const HostDevice& host, const RuntimeConfig& config, const Cont
         }
     }
     s.ctx.require_matrix_config();
+    // Local patch: the 310.8 model on an RDNA4 GPU of 16 WGPs or fewer (RX 9060 XT, 9060) runs each layer as its own
+    // dispatch, with barriers. With the persistent runs an RX 9060 XT stood still for about a second a pass at
+    // 1080p from the first frames on, with the driver's compiler and with ACO (there the device was lost), in every
+    // session; without them it ran the same game at 11 to 12 ms. The small model's runs are two or three layers long
+    // and work on that card. NR_SMALL_GPU_PERSIST=1 keeps the runs (testing).
+    bool no_runs = false;
+    if (config.arch == Arch::rdna4 && network != NetworkModel::SmallFp8) {
+        const char* from = "";
+        const char* keep = std::getenv("NR_SMALL_GPU_PERSIST");
+        const uint32_t wgps = device_wgps(host.physical, from);
+        no_runs = wgps <= 16u && !(keep && std::atoi(keep) != 0);
+        if (no_runs) nr::logf("[nr] %u WGPs: the 310.8 model without persistent runs", wgps);
+    }
 #if NR_INT4
     // CC_SILVER_AARDWOLD_OPTIMIZED's level of optimized layers (the caller's choice - the in-game switch - over
     // DLSSNR_INT4 over dlssnr-amd.ini [CC_SILVER_AARDWOLD_OPTIMIZED] Layers; none of them: Ultra Performance). Balanced, Performance and Ultra
@@ -2629,6 +2642,10 @@ Runtime::Runtime(const HostDevice& host, const RuntimeConfig& config, const Cont
     // decoder's C=256 layers stay off it only inside their persistent run. Without C=256 runs (NR_NO_PERSIST,
     // NR_PERSIST_LEVELS) Ultra's build was refused and Balanced / Performance read garbage records (38 dB from
     // Quality; nr_graph's int4 guards now refuse both), so those run at Quality.
+    if (level >= nr::kLayersBalanced && no_runs) {
+        if (optimized) nr::logf("[nr] optimized layers with int4 need the C=256 persistent runs, off on this GPU: quality");
+        level = nr::kLayersQuality;
+    }
     if (level >= nr::kLayersBalanced) {
         const char* np = std::getenv("NR_NO_PERSIST");
         const char* pl = std::getenv("NR_PERSIST_LEVELS");
@@ -2784,6 +2801,7 @@ Runtime::Runtime(const HostDevice& host, const RuntimeConfig& config, const Cont
         arguments.push_back("--spv-dir-aco");
     }
     if (gfx11_slim) arguments.push_back("--spv-dir-aco");
+    if (no_runs) arguments.push_back("--no-persist");
 #if NR_INT4
     if (int4)   // with the int4 layers: their own shaders and pipeline cache
         for (size_t i = 0; i + 1 < arguments.size(); ++i) {
