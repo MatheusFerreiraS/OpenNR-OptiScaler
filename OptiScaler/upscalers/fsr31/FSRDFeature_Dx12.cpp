@@ -1738,7 +1738,7 @@ bool FSRDFeatureDx12::EvaluateInternal(ID3D12GraphicsCommandList* InCommandList,
                                         "Ray Reconstruction can't denoise here (see the log), upscaling only" });
         }
 
-        return upscale(_inputBuffers.Color, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        return upscale(GetD3D12ResFromFFX(upscalerDesc.color), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
     };
 
     // Denoiser start
