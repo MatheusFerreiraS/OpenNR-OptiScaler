@@ -1,7 +1,7 @@
 #pragma once
 #include "AmdPreSr.h"
+#include "FoveationShaders.h"
 #include <d3d12.h>
-#include <d3dcompiler.h>
 #include <wrl/client.h>
 #include <algorithm>
 #include <cmath>
@@ -19,7 +19,8 @@ namespace AmdPreSr
 // inverse, same motion rule.
 // Here the edge density is solved so the working extent lands on an aligned size and the centre stays exactly 1:1,
 // and the values travel as floats instead of a packed dword. FoveationAxis and the HLSL below are the two copies of
-// the warp; change them together.
+// the warp; change them together, and run tools/foveation/precompile.py: the DXBC in FoveationShaders.h is what runs,
+// as Wine's D3DCompile gets this HLSL wrong.
 namespace Foveation
 {
 // Per axis, in units of the half-extent: a = centre half-width, b = fall-off length, e = edge density, g = G(1), the
@@ -283,22 +284,16 @@ class Passes
         Microsoft::WRL::ComPtr<ID3DBlob> b, e;
         Check(D3D12SerializeRootSignature(&rd, D3D_ROOT_SIGNATURE_VERSION_1, &b, &e));
         Check(device->CreateRootSignature(0, b->GetBufferPointer(), b->GetBufferSize(), IID_PPV_ARGS(&root)));
-        auto pipeline = [&](const char* entry, Microsoft::WRL::ComPtr<ID3D12PipelineState>& out)
+        auto pipeline = [&](const auto& code, Microsoft::WRL::ComPtr<ID3D12PipelineState>& out)
         {
-            Microsoft::WRL::ComPtr<ID3DBlob> code, errors;
-            const HRESULT hr = D3DCompile(Shader, sizeof(Shader), "foveated NR", nullptr, nullptr, entry, "cs_5_0",
-                                          D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &errors);
-            if (FAILED(hr))
-                throw std::runtime_error(std::string("foveated NR shader: ") +
-                                         (errors ? (const char*) errors->GetBufferPointer() : entry));
             D3D12_COMPUTE_PIPELINE_STATE_DESC pd {};
             pd.pRootSignature = root.Get();
-            pd.CS = { code->GetBufferPointer(), code->GetBufferSize() };
+            pd.CS = { code, sizeof(code) };
             Check(device->CreateComputePipelineState(&pd, IID_PPV_ARGS(&out)));
         };
-        pipeline("WarpColour", warpColour);
-        pipeline("WarpGuides", warpGuides);
-        pipeline("UnwarpResult", unwarp);
+        pipeline(WarpColour_cso, warpColour);
+        pipeline(WarpGuides_cso, warpGuides);
+        pipeline(UnwarpResult_cso, unwarp);
         D3D12_DESCRIPTOR_HEAP_DESC hd {};
         hd.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
         hd.NumDescriptors = kSets * kViews;

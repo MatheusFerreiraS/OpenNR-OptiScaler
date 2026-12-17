@@ -1,7 +1,7 @@
 #pragma once
 #include "dlssnr/amd/AmdPreSr.h"
+#include "OpenNrRrOutputNrShaders.h"
 #include <d3d12.h>
-#include <d3dcompiler.h>
 #include <wrl/client.h>
 #include <algorithm>
 #include <stdexcept>
@@ -13,7 +13,8 @@
 // low rate, except where the picture says the history is of something else: the reprojected luminance outside this
 // frame's range around the pixel (a moved edge, a disocclusion) takes this frame's delta, so nothing ghosts. Then it is
 // enlarged to the picture joint bilateral on its luminance. Log as OpenRR's post: an edit scales with its pixel and the
-// sum stays positive.
+// sum stays positive. What runs is the DXBC in OpenNrRrOutputNrShaders.h: tools/foveation/precompile.py after a change
+// to the HLSL.
 namespace OpenNrRrOutputNr
 {
 inline constexpr char Shader[] = R"(
@@ -191,23 +192,17 @@ class Passes
         Microsoft::WRL::ComPtr<ID3DBlob> b, e;
         Check(D3D12SerializeRootSignature(&rd, D3D_ROOT_SIGNATURE_VERSION_1, &b, &e));
         Check(device->CreateRootSignature(0, b->GetBufferPointer(), b->GetBufferSize(), IID_PPV_ARGS(&root)));
-        auto pipeline = [&](const char* entry, Microsoft::WRL::ComPtr<ID3D12PipelineState>& out)
+        auto pipeline = [&](const auto& code, Microsoft::WRL::ComPtr<ID3D12PipelineState>& out)
         {
-            Microsoft::WRL::ComPtr<ID3DBlob> code, errors;
-            const HRESULT hr = D3DCompile(Shader, sizeof(Shader), "NR on the output", nullptr, nullptr, entry, "cs_5_0",
-                                          D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &errors);
-            if (FAILED(hr))
-                throw std::runtime_error(std::string("NR on the output, shader: ") +
-                                         (errors ? (const char*) errors->GetBufferPointer() : entry));
             D3D12_COMPUTE_PIPELINE_STATE_DESC pd {};
             pd.pRootSignature = root.Get();
-            pd.CS = { code->GetBufferPointer(), code->GetBufferSize() };
+            pd.CS = { code, sizeof(code) };
             Check(device->CreateComputePipelineState(&pd, IID_PPV_ARGS(&out)));
         };
-        pipeline("Reduce", reduce);
-        pipeline("Delta", deltaPass);
-        pipeline("History", historyPass);
-        pipeline("Compose", compose);
+        pipeline(Reduce_cso, reduce);
+        pipeline(Delta_cso, deltaPass);
+        pipeline(History_cso, historyPass);
+        pipeline(Compose_cso, compose);
         D3D12_DESCRIPTOR_HEAP_DESC hd {};
         hd.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
         hd.NumDescriptors = kSets * kViews;

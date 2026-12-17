@@ -13,7 +13,6 @@
 //   E2E_CSV         a file that gets one line a frame: mean luminance of the answer's change on the frame and the
 //                   answer's detail (mean |laplacian|), in the centre, the fall-off and the edge (by the grid FOV asks
 //                   for, also with FOV off: FOV_REGIONS=0..3 sets it then)
-//   FOV_COMPILER    a vkd3d-utils DLL (GE-Proton's files/lib/vkd3d): the passes' shaders compiled as under Wine
 //   E2E_FEED        the RenoDX stage's HDR divisor feed (MochizukiRenoFeedMode)
 // Prints the grid, the runtime's status (network median), and the GPU time of the warp and unwarp passes.
 #define WIN32_LEAN_AND_MEAN
@@ -28,22 +27,8 @@
 #include <cstdlib>
 #include <string>
 #include <vector>
-#include <d3dcompiler.h>
 #include "LmxxfNrApi.h"
 #include "MochizukiNrControls.h"
-// FOV_COMPILER: Foveation.h's D3DCompile from another DLL.
-static HRESULT WINAPI CompileWith(LPCVOID src, SIZE_T size, LPCSTR name, const D3D_SHADER_MACRO* defs, ID3DInclude* inc,
-                                  LPCSTR entry, LPCSTR target, UINT f1, UINT f2, ID3DBlob** code, ID3DBlob** errors)
-{
-    static const auto other = [] {
-        const char* path = std::getenv("FOV_COMPILER");
-        HMODULE m = path ? LoadLibraryExA(path, nullptr, LOAD_WITH_ALTERED_SEARCH_PATH) : nullptr;
-        if (path && !m) { std::fprintf(stderr, "FAIL: FOV_COMPILER %lu\n", GetLastError()); std::exit(1); }
-        return m ? reinterpret_cast<decltype(&D3DCompile)>(GetProcAddress(m, "D3DCompile")) : &D3DCompile;
-    }();
-    return other(src, size, name, defs, inc, entry, target, f1, f2, code, errors);
-}
-#define D3DCompile CompileWith
 #include "../../OptiScaler/dlssnr/amd/Foveation.h"
 
 static void Require(bool ok, const char* what)
