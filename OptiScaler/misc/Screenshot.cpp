@@ -20,6 +20,7 @@
 
 #include <atomic>
 #include <cmath>
+#include <fstream>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -357,11 +358,12 @@ bool Save(const Image& image, const Shot& shot, std::string& saved, std::string&
         if (!Write(jxr, GUID_ContainerFormatWmp, GUID_WICPixelFormat64bppRGBAHalf, image, image.width * 8, half.data(),
                    why))
         {
+            // Wine has no JPEG XR encoder: the PNG is still saved
             std::filesystem::remove(jxr, error);
-            why = "JPEG XR: " + why;
-            return false;
+            LOG_WARN("Screenshot: no JPEG XR: {}", why);
         }
-        saved = wstring_to_string(jxr.wstring()) + " and ";
+        else
+            saved = wstring_to_string(jxr.wstring()) + " and ";
     }
 
     const auto sdr = ToSdr(image, hdr ? &nits : nullptr);
@@ -1179,12 +1181,45 @@ void Screenshot::Request()
     _requested = true;
 }
 
+// Wine: the Pictures folder of the Linux user (named in the desktop's language), as Proton's own is buried in the game's
+// prefix. Empty when it is not there, as in a sandbox.
+static std::filesystem::path HostPictures()
+{
+    wchar_t unixHome[MAX_PATH] {}; // \??\unix\home\name
+    if (!GetEnvironmentVariableW(L"WINEHOMEDIR", unixHome, MAX_PATH))
+        return {};
+
+    std::wstring home = unixHome;
+    if (const auto at = home.find(L"\\unix\\"); at != std::wstring::npos)
+        home = L"Z:" + home.substr(at + 5);
+
+    std::error_code error;
+    std::filesystem::path pictures = std::filesystem::path(home) / L"Pictures";
+    std::ifstream dirs(std::filesystem::path(home) / L".config" / L"user-dirs.dirs");
+    const std::string key = "XDG_PICTURES_DIR=\"";
+    for (std::string line; std::getline(dirs, line);)
+    {
+        if (!line.starts_with(key))
+            continue;
+        std::string value = line.substr(key.size(), line.rfind('"') - key.size());
+        if (value.starts_with("$HOME/"))
+            pictures = std::filesystem::path(home) / string_to_wstring(value.substr(6));
+        else if (value.starts_with("/"))
+            pictures = L"Z:" + string_to_wstring(value);
+    }
+    return std::filesystem::is_directory(pictures, error) ? pictures : std::filesystem::path();
+}
+
 std::filesystem::path Screenshot::DefaultFolder()
 {
     // Known folders follow OneDrive and a moved Pictures folder.
     static const std::filesystem::path pictures = []
     {
         std::filesystem::path path;
+        if (Util::IsWine())
+            path = HostPictures();
+        if (!path.empty())
+            return path;
         PWSTR known = nullptr;
         if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Pictures, 0, nullptr, &known)))
             path = known;

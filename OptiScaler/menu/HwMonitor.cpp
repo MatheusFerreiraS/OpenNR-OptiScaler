@@ -12,6 +12,7 @@
 #include <atomic>
 #include <chrono>
 #include <format>
+#include <fstream>
 #include <mutex>
 #include <thread>
 
@@ -162,6 +163,99 @@ int BusOf(LUID luid)
 
 constexpr double GB = 1024.0 * 1024.0 * 1024.0;
 
+// Under Wine the host's files are on Z: (root), and amdgpu shows the sensors ADL has on Windows as files.
+struct HostFiles
+{
+    std::string card, hwmon; // empty: no AMD card
+
+    static double Number(const std::string& path)
+    {
+        double value = -1;
+        std::ifstream(path) >> value;
+        return value;
+    }
+
+    // The AMD card with the most memory, as an integrated GPU may come first
+    explicit HostFiles(const std::string& root)
+    {
+        double most = 0;
+        for (int i = 0; i < 16; i++)
+        {
+            const auto device = std::format("{}/sys/class/drm/card{}/device/", root, i);
+            std::string vendor;
+            std::ifstream(device + "vendor") >> vendor;
+            const double vram = vendor == "0x1002" ? Number(device + "mem_info_vram_total") : -1;
+            if (vram > most)
+                most = vram, card = device;
+        }
+        for (int i = 0; i < 64 && !card.empty() && hwmon.empty(); i++)
+        {
+            const auto path = std::format("{}hwmon/hwmon{}/", card, i);
+            if (std::ifstream(path + "name").good())
+                hwmon = path;
+        }
+    }
+
+    void Read(Reading& r) const
+    {
+        if (card.empty())
+            return;
+
+        auto get = [](const std::string& path, double unit, float& value)
+        {
+            if (const double v = Number(path); v >= 0)
+                value = (float) (v / unit);
+        };
+
+        get(card + "gpu_busy_percent", 1, r.gpuLoad);
+        get(card + "mem_info_vram_used", GB, r.vramUsed);
+        get(card + "mem_info_vram_total", GB, r.vramTotal);
+        if (!hwmon.empty())
+        {
+            get(hwmon + "freq1_input", 1e6, r.gpuClock);
+            get(hwmon + "freq2_input", 1e6, r.memClock);
+            get(hwmon + "temp1_input", 1e3, r.edge);
+            get(hwmon + "temp2_input", 1e3, r.hotspot);
+            get(hwmon + "temp3_input", 1e3, r.memTemp);
+            get(hwmon + "power1_input", 1e6, r.watts);
+            get(hwmon + "power1_average", 1e6, r.watts);
+            get(hwmon + "fan1_input", 1, r.fanRpm);
+            get(hwmon + "pwm1", 2.55, r.fanPercent);
+        }
+        r.gpu = r.gpuLoad >= 0 || r.vramUsed >= 0;
+    }
+};
+
+// Average clock of the cores, from /proc/cpuinfo
+float HostCpuClock(const std::string& root)
+{
+    std::ifstream file(root + "/proc/cpuinfo");
+    double sum = 0;
+    int cores = 0;
+    for (std::string line; std::getline(file, line);)
+    {
+        if (line.starts_with("cpu MHz"))
+            sum += atof(line.c_str() + line.find(':') + 1), cores++;
+    }
+    return cores ? (float) (sum / cores) : -1;
+}
+
+// Load since the last call, where the PDH counters don't exist (Wine)
+float CpuLoad()
+{
+    static uint64_t lastIdle = 0, lastTotal = 0;
+    FILETIME idle {}, kernel {}, user {};
+    if (!GetSystemTimes(&idle, &kernel, &user))
+        return -1;
+
+    auto ticks = [](const FILETIME& t) { return uint64_t(t.dwHighDateTime) << 32 | t.dwLowDateTime; };
+    const uint64_t nowIdle = ticks(idle), nowTotal = ticks(kernel) + ticks(user); // the kernel time has the idle time
+    const uint64_t total = nowTotal - lastTotal, free = nowIdle - lastIdle;
+    const bool first = lastTotal == 0;
+    lastIdle = nowIdle, lastTotal = nowTotal;
+    return first || total == 0 || free > total ? -1 : (float) (100.0 * (total - free) / total);
+}
+
 void Run()
 {
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
@@ -193,9 +287,12 @@ void Run()
     Adl adl;
     // Wine's atiadlxx.dll is a stub for games, without the sensors
     const bool adlOk = vramTotal > 0 && !Util::IsWine() && adl.Open(BusOf(luid));
-    LOG_INFO("Hardware monitor: GPU sensors {}", adlOk            ? "from ADL"
-                                                 : Util::IsWine() ? "not available on Linux (no AMD driver ADL)"
-                                                                  : "not available (no AMD driver or ADL)");
+    const bool wine = Util::IsWine();
+    const HostFiles host(wine ? "Z:" : "");
+    LOG_INFO("Hardware monitor: GPU sensors {}", adlOk                 ? "from ADL"
+                                                 : !host.card.empty() ? "from " + host.card
+                                                 : wine ? "not available (no AMD card under Z:/sys/class/drm)"
+                                                        : "not available (no AMD driver or ADL)");
 
     // English names: counter names are translated on non-English Windows.
     PDH_HQUERY pdh = nullptr;
@@ -221,8 +318,14 @@ void Run()
         Reading r;
         if (adlOk && adl.Read(r))
             r.vramTotal = vramTotal;
+        if (wine)
+        {
+            host.Read(r);
+            r.cpuLoad = CpuLoad();
+            r.cpuClock = HostCpuClock("Z:");
+        }
 
-        if (pdh && PdhCollectQueryData(pdh) == ERROR_SUCCESS)
+        if (!wine && pdh && PdhCollectQueryData(pdh) == ERROR_SUCCESS)
         {
             DWORD size = 0, count = 0;
             if (r.gpu && vram &&
@@ -266,7 +369,8 @@ void Run()
 
         // Task Manager's "Memory" column is the private working set
         PROCESS_MEMORY_COUNTERS_EX2 process {};
-        if (GetProcessMemoryInfo(GetCurrentProcess(), (PROCESS_MEMORY_COUNTERS*) &process, sizeof(process)))
+        if (GetProcessMemoryInfo(GetCurrentProcess(), (PROCESS_MEMORY_COUNTERS*) &process, sizeof(process)) &&
+            process.PrivateWorkingSetSize > 0) // Wine leaves it at zero
             r.processRam = (float) (process.PrivateWorkingSetSize / GB);
         else if (GetProcessMemoryInfo(GetCurrentProcess(), (PROCESS_MEMORY_COUNTERS*) &process,
                                       sizeof(PROCESS_MEMORY_COUNTERS)))
