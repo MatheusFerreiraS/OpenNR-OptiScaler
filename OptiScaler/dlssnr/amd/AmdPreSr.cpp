@@ -1625,7 +1625,7 @@ struct Backend::Impl
             std::size_t capacity = 15;
         } reason;
         using OpenFn = bool (*)(ID3D12Device*, HostString*);
-        const bool open = reinterpret_cast<OpenFn>(reinterpret_cast<uintptr_t>(h) + L->computeOpen)(device.Get(), &reason);
+        const bool open = reinterpret_cast<OpenFn>(reinterpret_cast<uintptr_t>(h) + L->computeOpen)(At<ID3D12Device*>(h, L->device), &reason);
         const char* text = reason.capacity >= sizeof(reason.buffer) ? *reinterpret_cast<const char* const*>(reason.buffer)
                                                                     : reason.buffer;
         if (!open)
@@ -1755,10 +1755,16 @@ struct Backend::Impl
         if (L->trampoline)
             At<NotifyFn>(h, L->trampoline) = AlreadySubmitted;
 
-        At<ID3D12Device*>(h, L->device) = device.Get();
-        device->AddRef();
-        At<ID3D12CommandQueue*>(h, L->queue) = queue.Get();
-        queue->AddRef();
+        // With ReShade loaded by OptiScaler the game's device and queue are its wrappers. The 0.8.0 and 0.9.0 hosts
+        // compare devices by address with the swapchain's, so they get the real ones, and the real list to record on
+        // (bundle.list): with the wrapper the swapchain was turned away and the first NR frame crashed (Conan Exiles).
+        // What we record ourselves stays on the game's objects.
+        auto* const hostDevice = L->ngxPublishSlot ? Util::BehindReShade(device.Get()) : device.Get();
+        auto* const hostQueue = L->ngxPublishSlot ? Util::BehindReShade(queue.Get()) : queue.Get();
+        At<ID3D12Device*>(h, L->device) = hostDevice;
+        hostDevice->AddRef();
+        At<ID3D12CommandQueue*>(h, L->queue) = hostQueue;
+        hostQueue->AddRef();
         if (L->hipOrdinal)
             At<int>(h, L->hipOrdinal) = hipDevice;
         // [Compute] Backend=D3D12 (DLSS-FG needs it): open the host's D3D12 runtime with the seeded device before
@@ -2625,7 +2631,7 @@ ID3D12Resource* Backend::Record(ID3D12GraphicsCommandList* cmd, const Frame& inc
             constexpr auto read = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
             BundleV3 bundle {};
             bundle.frame = p->frames + 1;
-            bundle.list = cmd;
+            bundle.list = Util::BehindReShade(cmd);
             bundle.colour = DescribeV2(r, L, sl->colour.Get(), read);
             bundle.motion = DescribeV2(r, L, motion, read);
             bundle.depth = DescribeV2(r, L, depth, read);

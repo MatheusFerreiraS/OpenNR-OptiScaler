@@ -639,11 +639,6 @@ bool EnsureNgxHost(ID3D12Device* device, ID3D12CommandQueue* q, bool wanted)
 {
     if (State::Instance().NeuralHubArmOk)
         return true;
-    // ReShade loaded by OptiScaler gives the game, and so NGX, its wrappers. The host compares devices by address and
-    // records on the list under ReShade's, so it gets the device and queue the swapchain and that list belong to: with
-    // the wrapper it turned the swapchain away and the first NR frame crashed in D3D12Core (Conan Exiles).
-    device = Util::BehindReShade(device);
-    q = Util::BehindReShade(q);
     if (Exiting() || !device)
         return false;
     const auto active = DlssNr::Backend::ActiveKindFromConfig();
