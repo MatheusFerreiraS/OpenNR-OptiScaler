@@ -13119,7 +13119,11 @@ void MenuCommon::RenderKeybindSettings(RenderMenuContext& ctx)
         {
             std::error_code error;
             std::filesystem::create_directories(folder, error);
-            ShellExecuteW(nullptr, L"open", folder.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+            if (Util::IsWine()) // the desktop's file manager (xdg-open) instead of Wine's own explorer
+                ShellExecuteW(nullptr, L"open", L"winebrowser.exe", (L"\"" + folder.wstring() + L"\"").c_str(), nullptr,
+                              SW_SHOWNORMAL);
+            else
+                ShellExecuteW(nullptr, L"open", folder.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
         }
         ImGui::SameLine();
         ImGui::BeginDisabled(Screenshot::Picking());
