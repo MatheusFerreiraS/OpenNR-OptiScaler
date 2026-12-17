@@ -159,6 +159,8 @@ The new passes are in both `build_network.py` `RUNTIME` lists.
 42. `nr_runtime.cpp` `check_read` (`NR_GAME_CHECK=1`): the history grid read as RGBA32F; an RGBA16F history (History
     Precision 16, which only ACO's folders have the post for: `shaders\temporal` has no `temporal_post_fp32h16`) is
     now decoded as halves. It logged "history mean ~0.0005" for every ACO network.
+43. `nr_graph.cpp`: the persistent runs' poll budget is 262144 on RDNA4 (was 4194304: ~1.1 s a run on an RX 9060 XT,
+    past Windows' 2 s driver reset before `Impl::Recover` could act). RDNA3 keeps upstream's. `--persist-spin` sets it.
 
 ### Sync to v0.1.1-alpha-hotfix (2026-12-11)
 

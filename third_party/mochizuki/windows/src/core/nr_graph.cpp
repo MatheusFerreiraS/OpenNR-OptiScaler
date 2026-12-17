@@ -4774,7 +4774,12 @@ int NrSession::build(int argc, char** argv, const std::vector<Step>* prepared_pl
                                                                  : double(NR_STRAG_PCT);
         // Enough polls that a producer's whole dispatch fits inside one, and
         // few enough that a wiring bug returns rather than hangs the device.
-        const uint32_t spin_limit = uint32_t(std::atoi(arg(argc, argv, "--persist-spin", "4194304")));
+        // 4194304 polls were not few enough: ~1.1 s a run on an RX 9060 XT, and Windows resets the driver at 2 s a
+        // submit, so a wait that ran out in a frame of two passes was a lost device before the runtime could start
+        // the counters again (Impl::Recover). A sixteenth is ~40 ms on an RX 9070 XT and ~70 ms on the 9060 XT; a
+        // healthy wait is a part of one run, under 10 ms. RDNA3 keeps upstream's number.
+        const uint32_t spin_limit =
+            uint32_t(std::atoi(arg(argc, argv, "--persist-spin", g_fp16 ? "4194304" : "262144")));
         if (!asked_off && !per_step) {
             auto fp = [](const Disp& d) {
                 PushFSwin p{}; std::memcpy(&p, d.push.data(), sizeof p); return p;
