@@ -1701,6 +1701,46 @@ bool FSRDFeatureDx12::EvaluateInternal(ID3D12GraphicsCommandList* InCommandList,
     // the title finds each resource in the state it declared.
     FSR31FeatureDx12::ScopedConfigurableBarriers scopedBarriers(*this, InCommandList);
 
+    // NR between the denoise and the upscale (the before-SR placement under FSR-RR): the model sees the composed
+    // colour, denoised and still at render resolution. Its answer is read in the state the composition is handed over
+    // in, and the colour goes back to InState afterwards. The upscale follows.
+    const auto upscale = [&](ID3D12Resource* InColor, D3D12_RESOURCE_STATES InState) -> bool
+    {
+        if (InColor != nullptr)
+        {
+            const auto handOver = cfg.ColorResourceBarrier.has_value()
+                                      ? static_cast<D3D12_RESOURCE_STATES>(cfg.ColorResourceBarrier.value())
+                                      : D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+
+            ResourceBarrier(InCommandList, InColor, InState, handOver);
+            ID3D12Resource* edited = DlssNr::EvaluateAfterDenoise(InCommandList, InParameters, InColor);
+            ResourceBarrier(InCommandList, InColor, handOver, InState);
+
+            if (edited != nullptr)
+                upscalerDesc.color = ffxApiGetResourceDX12(edited, FFX_API_RESOURCE_STATE_COMPUTE_READ);
+        }
+
+        return DispatchUpscaler(InCommandList, upscalerDesc);
+    };
+
+    // A frame RR refuses (most often a title that gives no camera matrices, as Mafia: The Old Country in its
+    // cutscenes) still goes through the upscaler with the title's own colour. Left unwritten, the output keeps the
+    // last frame and the image freezes for as long as RR refuses.
+    const auto upscaleWithoutDenoise = [&](const char* InReason) -> bool
+    {
+        InvalidateDenoiserHistory();
+
+        if (!_warnedWithoutDenoise)
+        {
+            _warnedWithoutDenoise = true;
+            LOG_WARN("FSR-RR refused the frame ({}): upscaling without the denoiser until it takes one", InReason);
+            ImGui::InsertNotification({ ImGuiToastType::Warning, 10000,
+                                        "Ray Reconstruction can't denoise here (see the log), upscaling only" });
+        }
+
+        return upscale(_inputBuffers.Color, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+    };
+
     // Denoiser start
     ffxDispatchDescDenoiserAmbientOcclusion ambientOcclusion = {};
     ffxDispatchDescDenoiserDirectDiffuse directDiffuse = {};
@@ -1713,8 +1753,7 @@ bool FSRDFeatureDx12::EvaluateInternal(ID3D12GraphicsCommandList* InCommandList,
     if (!PrepareDenoiserInput(InCommandList, *InParameters, denoiserDesc, ambientOcclusion, directDiffuse,
                               indirectSpecular))
     {
-        InvalidateDenoiserHistory();
-        return false;
+        return upscaleWithoutDenoise("its inputs are incomplete");
     }
 
     // Dispatch denoiser
@@ -1790,16 +1829,10 @@ bool FSRDFeatureDx12::EvaluateInternal(ID3D12GraphicsCommandList* InCommandList,
             FSRDConvShader->TransitionDebugViewOutputToRead(InCommandList);
 
         if (!isDenoiserReady)
-        {
-            InvalidateDenoiserHistory();
-            return false;
-        }
+            return upscaleWithoutDenoise("the denoiser dispatch failed");
 
         if (!PublishAmbientOcclusionOutput(InCommandList))
-        {
-            InvalidateDenoiserHistory();
-            return false;
-        }
+            return upscaleWithoutDenoise("the ambient occlusion output failed");
 
         CommitDenoiserHistory();
 
@@ -1835,8 +1868,7 @@ bool FSRDFeatureDx12::EvaluateInternal(ID3D12GraphicsCommandList* InCommandList,
         if (!TryGetLoggedResource(inParams, NVSDK_NGX_Parameter_Color, compDesc.InRawColor) ||
             !ValidateSourceExtent("CompositionColor", compDesc.InRawColor, rawColorBase, RenderWidth(), RenderHeight()))
         {
-            InvalidateDenoiserHistory();
-            return false;
+            return upscaleWithoutDenoise("the colour does not cover the render size");
         }
 
         // ColorBeforeParticles is a whole scene guide, not a premultiplied overlay.
@@ -1846,7 +1878,7 @@ bool FSRDFeatureDx12::EvaluateInternal(ID3D12GraphicsCommandList* InCommandList,
         if (!isFfxDebug)
         {
             if (!FSRDConvShader->DispatchComposition(InCommandList, compDesc))
-                return false;
+                return upscaleWithoutDenoise("the composition failed");
         }
 
         isDenoiserReady = true;
@@ -1871,27 +1903,10 @@ bool FSRDFeatureDx12::EvaluateInternal(ID3D12GraphicsCommandList* InCommandList,
             upscalerDesc.color = ffxApiGetResourceDX12(FSRDConvShader->GetCompositionOutput(),
                                                        FFX_API_RESOURCE_STATE_PIXEL_COMPUTE_READ);
 
-        // NR between the denoise and the upscale (the before-SR placement under FSR-RR): the model sees the composed
-        // colour, denoised and still at render resolution. Its answer is read in the state the composition is
-        // handed over in, and the composition goes back to the state the preprocessor expects next frame.
-        if (isDenoiserReady && !isFfxDebug)
-        {
-            constexpr auto composedState =
-                D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
-            const auto handOver = cfg.ColorResourceBarrier.has_value()
-                                      ? static_cast<D3D12_RESOURCE_STATES>(cfg.ColorResourceBarrier.value())
-                                      : D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
-            ID3D12Resource* composed = FSRDConvShader->GetCompositionOutput();
-
-            ResourceBarrier(InCommandList, composed, composedState, handOver);
-            ID3D12Resource* edited = DlssNr::EvaluateAfterDenoise(InCommandList, InParameters, composed);
-            ResourceBarrier(InCommandList, composed, handOver, composedState);
-
-            if (edited != nullptr)
-                upscalerDesc.color = ffxApiGetResourceDX12(edited, FFX_API_RESOURCE_STATE_COMPUTE_READ);
-        }
-
-        isUpscalerReady = DispatchUpscaler(InCommandList, upscalerDesc);
+        constexpr auto composedState =
+            D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+        isUpscalerReady =
+            upscale(isDenoiserReady && !isFfxDebug ? FSRDConvShader->GetCompositionOutput() : nullptr, composedState);
 
         // Post-processing (RCAS/output scaling/overlay) is run by IFeature_Dx12::Evaluate.
     }
