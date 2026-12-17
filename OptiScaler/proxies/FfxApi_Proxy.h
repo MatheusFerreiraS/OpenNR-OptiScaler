@@ -1843,6 +1843,11 @@ class FfxApiProxy
     static ffxReturnCode_t D3D12_QuerySdk(ffxContext* context, ffxQueryDescHeader* desc)
     {
         auto type = GetIndirectType(desc);
+
+        // A context only works with the module that made it, and queries like the provider version don't name a type
+        if (context != nullptr && contextToType.contains(*context))
+            type = contextToType[*context];
+
         auto isFg = type == FFXStructType::FG || type == FFXStructType::SwapchainDX12;
 
         if (isFg && fg_dx12.dll != nullptr)
@@ -2744,6 +2749,11 @@ class FfxApiProxy
     static ffxReturnCode_t VULKAN_QuerySdk(ffxContext* context, ffxQueryDescHeader* desc)
     {
         auto type = GetIndirectType(desc);
+
+        // A context only works with the module that made it, and queries like the provider version don't name a type
+        if (context != nullptr && contextToType.contains(*context))
+            type = contextToType[*context];
+
         auto isFg = type == FFXStructType::FG || type == FFXStructType::SwapchainVulkan;
 
         if (auto fg = VkEffectModule(fg_vk); isFg && fg != nullptr)
