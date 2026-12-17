@@ -23,6 +23,14 @@ std::atomic<DWORD> s_tid { 0 };
 std::atomic<uint64_t> s_seq { 0 };
 std::once_flag s_started;
 
+// Snapshot() asks, the watch thread takes it: the stacks of a whole game cost 75-180 ms (up to 302 under Proton), far too
+// much for the pacer's thread
+HANDLE s_wake = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+std::mutex s_askMutex;
+std::string s_askWhy; // empty: nothing asked
+DWORD s_askTid = 0;
+Clock::time_point s_askTime;
+
 constexpr int MaxFrames = 32;
 constexpr size_t MaxThreads = 256;
 
@@ -219,8 +227,6 @@ void Capture(DWORD tid, Stack& out)
 {
     static BYTE* copy = static_cast<BYTE*>(
         VirtualAlloc(nullptr, StackCopyMax + StackCopySlack, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
-    static std::mutex copyMutex; // the watch thread and the pacer's snapshots
-    std::scoped_lock lock(copyMutex);
     out.tid = tid;
     out.count = 0;
 
@@ -395,7 +401,8 @@ void Log(const Stack& s, const char* what, bool onlyInteresting)
     LOG_WARN("OpenFG stall: thread {} '{}' {}: {}", s.tid, ThreadName(s.tid), what, line);
 }
 
-void Report(DWORD stuck, double ms, bool everyone)
+// `asker`: the thread that asked for the snapshot, left alone (its wait is known, and it has frames to pace)
+void Report(DWORD stuck, double ms, bool everyone, DWORD asker = 0)
 {
     if (stuck != 0)
         LOG_WARN("OpenFG stall: a Present on thread {} has been running {:.0f} ms, call stacks follow{}", stuck, ms,
@@ -420,7 +427,8 @@ void Report(DWORD stuck, double ms, bool everyone)
         const DWORD pid = GetCurrentProcessId(), self = GetCurrentThreadId();
 
         for (BOOL ok = Thread32First(snap, &te); ok; ok = Thread32Next(snap, &te))
-            if (te.th32OwnerProcessID == pid && te.th32ThreadID != self && te.th32ThreadID != stuck)
+            if (te.th32OwnerProcessID == pid && te.th32ThreadID != self && te.th32ThreadID != stuck &&
+                te.th32ThreadID != asker)
                 tids.push_back(te.th32ThreadID);
 
         CloseHandle(snap);
@@ -439,6 +447,25 @@ void Report(DWORD stuck, double ms, bool everyone)
         Log(s, "", true);
 }
 
+void TakeSnapshot()
+{
+    std::string why;
+    DWORD tid;
+    double late;
+
+    {
+        std::scoped_lock lock(s_askMutex);
+        why.swap(s_askWhy);
+        tid = s_askTid;
+        late = std::chrono::duration<double, std::milli>(Clock::now() - s_askTime).count();
+    }
+
+    LOG_WARN("OpenFG stall: {} (thread {}), call stacks of the threads in swapchain / Streamline / driver modules "
+             "follow, taken {:.1f} ms after",
+             why, tid, late);
+    Report(0, 0.0, true, tid);
+}
+
 void Watch()
 {
     SetThreadDescription(GetCurrentThread(), L"OpenFG stall watch");
@@ -449,7 +476,9 @@ void Watch()
 
     for (;;)
     {
-        Sleep(5);
+        if (WaitForSingleObject(s_wake, 5) == WAIT_OBJECT_0)
+            TakeSnapshot();
+
         const int64_t start = s_start.load();
 
         if (start == 0)
@@ -481,11 +510,16 @@ void Watch()
     }
 }
 
+void Start()
+{
+    std::call_once(s_started, [] { std::thread(Watch).detach(); });
+}
+
 } // namespace
 
 void Begin()
 {
-    std::call_once(s_started, [] { std::thread(Watch).detach(); });
+    Start();
     s_tid = GetCurrentThreadId();
     ++s_seq;
     s_start = Clock::now().time_since_epoch().count();
@@ -495,19 +529,20 @@ void End() { s_start = 0; }
 
 void Snapshot(const char* why)
 {
-    static std::mutex m;
     static int count = 0;
     static auto last = Clock::now() - std::chrono::hours(1);
-    std::scoped_lock lock(m);
+    Start();
+    std::scoped_lock lock(s_askMutex);
 
-    if (count >= 6 && Clock::now() - last < std::chrono::seconds(60))
+    // one still waiting keeps its place: it is taken within milliseconds, or right after the report being written
+    if (!s_askWhy.empty() || (count >= 6 && Clock::now() - last < std::chrono::seconds(60)))
         return;
 
     ++count;
-    last = Clock::now();
-    LOG_WARN("OpenFG stall: {} (thread {}), call stacks of the threads in swapchain / Streamline / driver modules follow",
-             why, GetCurrentThreadId());
-    Report(0, 0.0, true);
+    last = s_askTime = Clock::now();
+    s_askWhy = why;
+    s_askTid = GetCurrentThreadId();
+    SetEvent(s_wake);
 }
 
 } // namespace OpenFG::StallWatch

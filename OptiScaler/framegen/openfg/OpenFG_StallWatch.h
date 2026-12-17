@@ -9,7 +9,8 @@ namespace OpenFG::StallWatch
 
 void Begin(); // right before the swapchain's own Present
 void End();
-// The other threads now (something waited too long elsewhere: `why`). Few per session.
+// The other threads, taken and logged by the watch thread (something waited too long elsewhere: `why`); returns at
+// once. Few per session.
 void Snapshot(const char* why);
 
 } // namespace OpenFG::StallWatch
