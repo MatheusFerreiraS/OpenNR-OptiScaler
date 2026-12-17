@@ -199,6 +199,9 @@ RunBeforeSR=true
 ; OpenGL game runs this from OptiScaler64\, beside x86\d3d9.dll, x86\dxgi.dll or x86\opengl32.dll (the installer puts
 ; them in place).
 PresentWithoutUpscaler=false
+; D3D12, mochizuki on the final image, no frame generation: true lets the game prepare its next frame while the GPU runs
+; NR, instead of waiting for it at every present. The same picture; off until it has been tested in more games.
+PresentPipelined=false
 ; NR runtime: daniel (dlssnr_amd_pass1-3.dll and dlssnr_on_amd_weights.bin), lmxxf
 ; (LmxxfNrRuntime.dll, lmxxf-modules\, shaders\ and native-game-tiled-assets\) or mochizuki
 ; (MochizukiNrRuntime.dll and its dlssnr-amd\ folder). Restart after changing.
