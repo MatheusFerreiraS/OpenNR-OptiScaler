@@ -4612,6 +4612,10 @@ void MenuCommon::RenderOpenRrModeCombo(RenderMenuContext& ctx)
         ImGui::TextDisabled(fp8State == 2 ? "building..." : fp8State == 3 ? "not available" : "only New/Fast");
     }
 
+    // On Linux Mesa's driver compiles every set with its own ACO: nothing to choose
+    if (Util::IsWine())
+        return;
+
     // the kernel set is picked when the runtime is created: a change recreates this feature, as OpenSR's preset does
     const std::string& acoMissing = OpenNrRr::AcoMissing();
     if (!acoMissing.empty())
@@ -7743,6 +7747,8 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
     outputOptions[flipMeterOutputIndex].set_disabled(primaryGpu.vendorId != VendorId::AMD, "Unsupported hardware");
     outputOptions[flipMeterOutputIndex].set_disabled(!state.amdFlipMeterSupported.value_or(true),
                                                      "Flip metering isn't supported by the driver");
+    if (Util::IsWine()) // the flip meter belongs to AMD's Windows driver
+        outputOptions[flipMeterOutputIndex].set_disabled(true, "Unsupported API").set_hidden(true);
 
     if (finalImageOptiFg)
     {
