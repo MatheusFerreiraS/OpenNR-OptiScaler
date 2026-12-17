@@ -1509,6 +1509,9 @@ HRESULT FGHooks::hkResizeBuffers1(IDXGISwapChain3* This, UINT BufferCount, UINT 
         fg->Deactivate();
     }
 
+    // The last frame's NR can still be running on the buffers
+    MenuOverlayDx::FinishFinalImage();
+
     // Release menu render targets
     if (Config::Instance()->OverlayMenu.value_or_default())
         MenuOverlayDx::CleanupRenderTarget(false, NULL);

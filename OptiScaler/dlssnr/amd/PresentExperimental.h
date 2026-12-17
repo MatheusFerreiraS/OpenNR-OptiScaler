@@ -103,8 +103,9 @@ struct Context
     // A failed runtime is retried 10 s after it failed, three times a session at most (Backend::Retry).
     ULONGLONG failedAt = 0;
     UINT retries = 0;
-    // The D3D11 routes let the GPU run a frame's NR while the game prepares the next one; the runtime then skips a
-    // frame it has no free slot for. Otherwise every frame waits for its NR before Present.
+    // The D3D11 routes, and D3D12 with mochizuki (Pipelined), let the GPU run a frame's NR while the game prepares the
+    // next one; the runtime then skips a frame it has no free slot for. Otherwise every frame waits for its NR before
+    // Present, which adds the game's CPU time per frame to the GPU's.
     bool pipelined = false;
     ComPtr<ID3D12DescriptorHeap> heap, clearCpu;
     ComPtr<ID3D12RootSignature> root;
@@ -138,6 +139,36 @@ struct Context
     AmdPreSr::Foveation::Grid foveationGrid;
     // GPU time of the model on this queue, as the upscaler path measures it: the record and the composed result.
     std::unique_ptr<GpuTime_Dx12> neuralTimer;
+    // [DlssNr] PresentTimings: sums since the last report. The GPU times are of a frame or two before, as read.
+    struct Timings
+    {
+        std::unique_ptr<GpuTime_Dx12> guides;
+        double begin = 0, before = 0, record = 0, submit = 0, after = 0, gpuGuides = 0, gpuNeural = 0;
+        UINT frames = 0, guideReads = 0, neuralReads = 0;
+        static double Now()
+        {
+            return Config::Instance()->DlssNrPresentTimings.value_or_default() ? Util::MillisecondsNow() : 0;
+        }
+        void Report(bool pipelined)
+        {
+            const double now = Now();
+            if (now == 0)
+                return;
+            if (begin == 0)
+                begin = now;
+            if (++frames < 2 || now - begin < 5000)
+                return;
+            LOG_INFO("Final-image NR timings ({}): {} frames, {:.2f} ms each; CPU wait for the last frame {:.2f}, record "
+                     "{:.2f}, submit {:.2f}, wait for this frame {:.2f}; GPU guides {:.2f}, NR {:.2f}",
+                     pipelined ? "pipelined" : "waits for each frame", frames, (now - begin) / frames, before / frames,
+                     record / frames, submit / frames, after / frames, guideReads ? gpuGuides / guideReads : 0.0,
+                     neuralReads ? gpuNeural / neuralReads : 0.0);
+            auto keep = std::move(guides);
+            *this = {};
+            guides = std::move(keep);
+            begin = now;
+        }
+    } timings;
     bool stableLast = false;
     bool lastFlowValid = false, lastReset = false, lastNeural = true;
     ULONGLONG lastModifiedTick = 0;
@@ -651,11 +682,13 @@ struct Context
             neural = false;
         }
         // The previous frame ran on the GPU while the game prepared this one; its list and descriptors are reused now.
+        const double entered = Timings::Now();
         if (!WaitForFrame())
         {
             TimedOut("on the previous frame");
             return false;
         }
+        const double waited = Timings::Now();
         heldBack.Reset();
         if (serial >= retiredUntil)
         {
@@ -743,6 +776,11 @@ struct Context
         const bool record = neural && (backend || mochizuki) && !failed && !busy;
         Check(allocator->Reset());
         Check(cmd->Reset(allocator.Get(), nullptr));
+        const bool timed = entered != 0;
+        if (timed && !timings.guides)
+            timings.guides = std::make_unique<GpuTime_Dx12>(device.Get());
+        if (timed)
+            timings.guides->Start(cmd.Get());
         Transition(cmd.Get(), back, backState, D3D12_RESOURCE_STATE_COPY_SOURCE);
         Transition(cmd.Get(), input.Get(), D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST);
         cmd->CopyResource(input.Get(), back);
@@ -825,6 +863,12 @@ struct Context
         const auto before = record && backend ? backend->RecordedFrames() : 0;
         if (record && !neuralTimer)
             neuralTimer = std::make_unique<GpuTime_Dx12>(device.Get());
+        if (timed)
+        {
+            timings.guides->End(cmd.Get());
+            if (auto ms = timings.guides->ReadGpuTime(queue.Get()); ms.has_value())
+                timings.gpuGuides += ms.value(), ++timings.guideReads;
+        }
         if (record)
             neuralTimer->Start(cmd.Get());
         ID3D12Resource* result = nullptr;
@@ -910,12 +954,16 @@ struct Context
             neuralTimer->End(cmd.Get());
             // A refused record puts nothing between the timestamps: that frame ran no model.
             if (auto ms = neuralTimer->ReadGpuTime(queue.Get()); ms.has_value() && ms.value() > .1)
+            {
                 DlssNr::AmdBridge::ReportNeuralMs(static_cast<float>(ms.value()));
+                timings.gpuNeural += ms.value(), ++timings.neuralReads;
+            }
         }
         const auto dumpDir = OpenFG::DumpFolder();
         if (!dumpDir.empty())
             DumpRecord(back, backState);
         Check(cmd->Close());
+        const double recorded = Timings::Now();
         ID3D12CommandList* lists[] = { cmd.Get() };
         Check(queue->Signal(started.Get(), ++startSerial));
         if (backend)
@@ -935,8 +983,17 @@ struct Context
         Check(queue->Signal(fence.Get(), ++serial));
         if (!dumpDir.empty())
             DumpWrite(dumpDir);
+        const double submitted = Timings::Now();
         if (!pipelined)
             ReleaseBackBuffer();
+        if (timed)
+        {
+            timings.before += waited - entered;
+            timings.record += recorded - waited;
+            timings.submit += submitted - recorded;
+            timings.after += Timings::Now() - submitted;
+        }
+        timings.Report(pipelined);
         if (!stopped)
             status = std::string("NR without upscaling (") +
                      (flowValid    ? "FidelityFX Optical Flow"
@@ -1174,6 +1231,14 @@ inline bool Render(IDXGISwapChain* sc, ID3D12CommandQueue* queue, const std::fil
             context->stopped = true;
     }
     return false;
+}
+// Whether a D3D12 game's present goes on while the GPU runs NR ([DlssNr] PresentPipelined): auto is mochizuki only. The
+// next frame waits for this one before it records, so one frame is in flight at most, and a resize waits in
+// BeforeResize or Finish.
+inline bool Pipelined()
+{
+    return Config::Instance()->DlssNrPresentPipelined.value_or(DlssNr::Backend::ActiveKindFromConfig() ==
+                                                               DlssNr::Backend::Kind::Mochizuki);
 }
 // With `neural` off only XeFG's guides are made. A `pipelined` caller orders the queue's work around this frame on
 // the GPU and returns at once; otherwise this waits for the frame, since Vulkan copies the image back next.
@@ -1802,6 +1867,13 @@ inline void BeforeResize()
         context->BeforeResize();
     if (bridge11)
         bridge11->BeforeResize();
+}
+// A resize that keeps this context's textures: only the GPU work on the swapchain's buffers has to end.
+inline void Finish()
+{
+    Lock g;
+    if (context && !context->stopped && !context->WaitForFrame())
+        context->TimedOut("before a resize");
 }
 // The upscaler path is about to run NR (AmdBridge Run, on the game's render thread): the mochizuki network NR without
 // upscaling built is freed first, so the upscaler path's own fits in the VRAM. NR without upscaling stands aside while
