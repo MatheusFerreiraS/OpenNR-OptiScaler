@@ -1,7 +1,7 @@
 #pragma once
 #include "AmdPreSr.h"
+#include "FoveationShaders.h"
 #include <d3d12.h>
-#include <d3dcompiler.h>
 #include <wrl/client.h>
 #include <algorithm>
 #include <cmath>
@@ -19,7 +19,8 @@ namespace AmdPreSr
 // inverse, same motion rule.
 // Here the edge density is solved so the working extent lands on an aligned size and the centre stays exactly 1:1,
 // and the values travel as floats instead of a packed dword. FoveationAxis and the HLSL below are the two copies of
-// the warp; change them together.
+// the warp; change them together, and run tools/foveation/precompile.py: the DXBC in FoveationShaders.h is what runs,
+// as Wine's D3DCompile gets this HLSL wrong.
 namespace Foveation
 {
 // Per axis, in units of the half-extent: a = centre half-width, b = fall-off length, e = edge density, g = G(1), the
@@ -170,7 +171,7 @@ float Snap(float x){float r=round(x);return abs(x-r)<2e-3?r:x;}
  float2 lo=float2(Unwarp1(float(id.x)/work.x,ax),Unwarp1(float(id.y)/work.y,ay))*full;
  float2 hi=float2(Unwarp1(float(id.x+1)/work.x,ax),Unwarp1(float(id.y+1)/work.y,ay))*full;
  lo=clamp(float2(Snap(lo.x),Snap(lo.y)),0,full);hi=clamp(float2(Snap(hi.x),Snap(hi.y)),0,full);
- float4 sum=0;float total=0;int2 a=int2(floor(lo)),b=min(int2(ceil(hi)),int2(full));
+ float4 sum=0;float total=0;int2 a=int2(floor(lo)),b=min(int2(ceil(hi)),asint(full));
  for(int y=a.y;y<b.y&&y<a.y+8;++y){float cy=min(hi.y,y+1)-max(lo.y,y);
   for(int x=a.x;x<b.x&&x<a.x+8;++x){float c=cy*(min(hi.x,x+1)-max(lo.x,x));sum+=c*colour.Load(int3(x,y,0));total+=c;}}
  warpedOut[id.xy]=sum/max(total,1e-6);}
@@ -192,11 +193,11 @@ float Snap(float x){float r=round(x);return abs(x-r)<2e-3?r:x;}
 float L(float3 c){float y=max(dot(c,float3(.2126,.7152,.0722)),0);return y/(1+y);}
 [numthreads(8,8,1)]void UnwarpResult(uint3 id:SV_DispatchThreadID){
  if(any(id.xy>=full))return;
- float4 c=colour.Load(int3(id.xy,0));
+ float4 c=colour.Load(uint3(id.xy,0));
  float2 p=Warp((float2(id.xy)+.5)/full)*work-.5;p=float2(Snap(p.x),Snap(p.y));
  int2 b=int2(floor(p));float2 f=p-b;float y=L(c.rgb);
  float4 sum=0,plain=0;float total=0;
- [unroll]for(int j=0;j<4;++j){int2 o=int2(j&1,j>>1),q=clamp(b+o,0,int2(work)-1);
+ [unroll]for(int j=0;j<4;++j){int2 o=int2(j&1,j>>1),q=clamp(b+o,0,asint(work-1));
   float wb=(o.x?f.x:1-f.x)*(o.y?f.y:1-f.y);if(wb<=0)continue;
   float4 w=warped.Load(int3(q,0)),d=result.Load(int3(q,0))-w;
   float r=(L(w.rgb)-y)/sigma,wr=wb*exp(-r*r);
@@ -283,22 +284,16 @@ class Passes
         Microsoft::WRL::ComPtr<ID3DBlob> b, e;
         Check(D3D12SerializeRootSignature(&rd, D3D_ROOT_SIGNATURE_VERSION_1, &b, &e));
         Check(device->CreateRootSignature(0, b->GetBufferPointer(), b->GetBufferSize(), IID_PPV_ARGS(&root)));
-        auto pipeline = [&](const char* entry, Microsoft::WRL::ComPtr<ID3D12PipelineState>& out)
+        auto pipeline = [&](const auto& code, Microsoft::WRL::ComPtr<ID3D12PipelineState>& out)
         {
-            Microsoft::WRL::ComPtr<ID3DBlob> code, errors;
-            const HRESULT hr = D3DCompile(Shader, sizeof(Shader), "foveated NR", nullptr, nullptr, entry, "cs_5_0",
-                                          D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &errors);
-            if (FAILED(hr))
-                throw std::runtime_error(std::string("foveated NR shader: ") +
-                                         (errors ? (const char*) errors->GetBufferPointer() : entry));
             D3D12_COMPUTE_PIPELINE_STATE_DESC pd {};
             pd.pRootSignature = root.Get();
-            pd.CS = { code->GetBufferPointer(), code->GetBufferSize() };
+            pd.CS = { code, sizeof(code) };
             Check(device->CreateComputePipelineState(&pd, IID_PPV_ARGS(&out)));
         };
-        pipeline("WarpColour", warpColour);
-        pipeline("WarpGuides", warpGuides);
-        pipeline("UnwarpResult", unwarp);
+        pipeline(WarpColour_cso, warpColour);
+        pipeline(WarpGuides_cso, warpGuides);
+        pipeline(UnwarpResult_cso, unwarp);
         D3D12_DESCRIPTOR_HEAP_DESC hd {};
         hd.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
         hd.NumDescriptors = kSets * kViews;

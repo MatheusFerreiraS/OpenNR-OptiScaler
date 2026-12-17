@@ -9,6 +9,10 @@
 //   E2E_FORMAT      rgba8: sRGB UNORM colour instead of RGBA16F
 //   E2E_JITTER      1: a Halton sub-pixel jitter in the colour each frame (a render frame before SR)
 //   E2E_CREATE_FLAGS  2: ACO's network
+//   E2E_TEMPORAL    0: no history in the runtime, default 1
+//   E2E_CSV         a file that gets one line a frame: mean luminance of the answer's change on the frame and the
+//                   answer's detail (mean |laplacian|), in the centre, the fall-off and the edge (by the grid FOV asks
+//                   for, also with FOV off: FOV_REGIONS=0..3 sets it then)
 //   E2E_FEED        the RenoDX stage's HDR divisor feed (MochizukiRenoFeedMode)
 // Prints the grid, the runtime's status (network median), and the GPU time of the warp and unwarp passes.
 #define WIN32_LEAN_AND_MEAN
@@ -208,9 +212,9 @@ int main(int argc, char** argv)
             linear[i] = unorm ? bytes[i] / 255.f : h2f(pixels[i]);
     }
     auto halton = [](int i, int b) { float f = 1, r = 0; for (; i > 0; i /= b) { f /= b; r += f * (i % b); } return r; };
+    std::vector<uint8_t> current(size_t(colour.buf->GetDesc().Width)); // the upload heap is slow to read back
     auto fill = [&](int shift, int frame) {
-        uint8_t* m = nullptr;
-        Check(colour.buf->Map(0, nullptr, reinterpret_cast<void**>(&m)), "map");
+        uint8_t* const m = current.data();
         const float jx = jitter ? halton(frame % 8 + 1, 2) - .5f : 0, jy = jitter ? halton(frame % 8 + 1, 3) - .5f : 0;
         for (UINT y = 0; y < h; ++y)
             for (UINT x = 0; x < w; ++x)
@@ -239,6 +243,9 @@ int main(int argc, char** argv)
                 else
                     memcpy(dst + size_t(x) * 8, pixels.data() + src * 4, 8);
             }
+        uint8_t* up8 = nullptr;
+        Check(colour.buf->Map(0, nullptr, reinterpret_cast<void**>(&up8)), "map");
+        memcpy(up8, m, current.size());
         colour.buf->Unmap(0, nullptr);
     };
     fill(0, 0);
@@ -313,6 +320,11 @@ int main(int argc, char** argv)
         std::printf("controls: feed %u\n", c.reno_feed_mode);
     }
     AmdPreSr::Foveation::Passes passes(device);
+    const bool temporal = envI("E2E_TEMPORAL", 1) != 0;
+    FILE* csv = env("E2E_CSV") ? std::fopen(env("E2E_CSV"), "w") : nullptr;
+    const auto regions = active ? grid : AmdPreSr::Foveation::MakeGrid(w, h, AmdPreSr::Foveation::Preset(envI("FOV_REGIONS", 3)));
+    if (csv)
+        std::fprintf(csv, "frame,edit_c,edit_f,edit_e,detail_c,detail_f,detail_e\n");
     std::vector<double> times, warpMs, unwarpMs;
     for (int f = 0; f < frames; ++f)
     {
@@ -344,7 +356,7 @@ int main(int argc, char** argv)
         fi.color_height = in.height;
         fi.color = in.colour;
         fi.color_state = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
-        fi.flags = LMXXF_NR_FRAME_FLAG_STRENGTH | LMXXF_NR_FRAME_FLAG_TEMPORAL;
+        fi.flags = LMXXF_NR_FRAME_FLAG_STRENGTH | (temporal ? LMXXF_NR_FRAME_FLAG_TEMPORAL : 0);
         fi.transfer_strength = fi.color_strength = 1.f;
         fi.model_scale = 1.f;
         fi.passes = 1;
@@ -393,7 +405,7 @@ int main(int argc, char** argv)
             out = passes.Unwarp(list, full, out);
         list->EndQuery(qh, D3D12_QUERY_TYPE_TIMESTAMP, 3);
         list->ResolveQueryData(qh, D3D12_QUERY_TYPE_TIMESTAMP, 0, 4, tsRead, 0);
-        const bool dump = f >= frames - dumps;
+        const bool dump = f >= frames - dumps || csv;
         D3D12_PLACED_SUBRESOURCE_FOOTPRINT ofp {};
         if (dump)
         {
@@ -422,11 +434,61 @@ int main(int argc, char** argv)
         {
             uint8_t* m = nullptr;
             Check(readback->Map(0, nullptr, reinterpret_cast<void**>(&m)), "map rb");
-            const std::string name = std::string(argv[4]) + "_f" + std::to_string(f) + ".bin";
-            FILE* o = std::fopen(name.c_str(), "wb");
-            for (UINT y = 0; y < h; ++y)
-                std::fwrite(m + ofp.Offset + size_t(y) * ofp.Footprint.RowPitch, 1, size_t(w) * 8, o);
-            std::fclose(o);
+            if (f >= frames - dumps)
+            {
+                const std::string name = std::string(argv[4]) + "_f" + std::to_string(f) + ".bin";
+                FILE* o = std::fopen(name.c_str(), "wb");
+                for (UINT y = 0; y < h; ++y)
+                    std::fwrite(m + ofp.Offset + size_t(y) * ofp.Footprint.RowPitch, 1, size_t(w) * 8, o);
+                std::fclose(o);
+            }
+            if (csv)
+            {
+                static const auto half = [] {
+                    std::vector<float> t(65536);
+                    for (uint32_t x = 0; x < 65536; ++x)
+                    {
+                        const uint32_t e = (x >> 10) & 31, mm = x & 1023;
+                        const float v = e ? std::ldexp(float(mm | 1024), int(e) - 25) : std::ldexp(float(mm), -24);
+                        t[x] = (x & 0x8000) ? -v : v;
+                    }
+                    return t;
+                }();
+                const uint8_t* in8 = current.data();
+                std::vector<float> lum(size_t(w) * h), src(size_t(w) * h);
+                for (UINT y = 0; y < h; ++y)
+                {
+                    const auto* o = reinterpret_cast<const uint16_t*>(m + ofp.Offset + size_t(y) * ofp.Footprint.RowPitch);
+                    const uint8_t* i8 = in8 + colour.fp.Offset + size_t(y) * colour.fp.Footprint.RowPitch;
+                    const auto* i16 = reinterpret_cast<const uint16_t*>(i8);
+                    for (UINT x = 0; x < w; ++x)
+                    {
+                        const size_t p = size_t(y) * w + x;
+                        lum[p] = .2126f * half[o[x * 4]] + .7152f * half[o[x * 4 + 1]] + .0722f * half[o[x * 4 + 2]];
+                        src[p] = unorm ? (.2126f * i8[x * 4] + .7152f * i8[x * 4 + 1] + .0722f * i8[x * 4 + 2]) / 255.f
+                                       : .2126f * half[i16[x * 4]] + .7152f * half[i16[x * 4 + 1]] + .0722f * half[i16[x * 4 + 2]];
+                    }
+                }
+                double edit[3] {}, detail[3] {}, n[3] {};
+                for (UINT y = 1; y + 1 < h; ++y)
+                    for (UINT x = 1; x + 1 < w; ++x)
+                    {
+                        const double tx = std::abs(2. * (x + .5) / w - 1), ty = std::abs(2. * (y + .5) / h - 1);
+                        const int rx = tx <= regions.x.a ? 0 : tx <= regions.x.a + regions.x.b ? 1 : 2;
+                        const int ry = ty <= regions.y.a ? 0 : ty <= regions.y.a + regions.y.b ? 1 : 2;
+                        const int r = std::max(rx, ry);
+                        const size_t p = size_t(y) * w + x;
+                        edit[r] += lum[p] - src[p];
+                        detail[r] += std::abs(4 * lum[p] - lum[p - 1] - lum[p + 1] - lum[p - w] - lum[p + w]);
+                        n[r] += 1;
+                    }
+                std::fprintf(csv, "%d", f);
+                for (int r = 0; r < 3; ++r)
+                    std::fprintf(csv, ",%.6f", edit[r] / std::max(n[r], 1.));
+                for (int r = 0; r < 3; ++r)
+                    std::fprintf(csv, ",%.6f", detail[r] / std::max(n[r], 1.));
+                std::fprintf(csv, "\n");
+            }
             readback->Unmap(0, nullptr);
         }
         times.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
@@ -442,6 +504,8 @@ int main(int argc, char** argv)
     for (double t : times) std::printf(" %.2f", t);
     std::printf("\n");
     std::printf("frame ms median %.2f, warp %.3f ms, unwarp %.3f ms\n", median(times), median(warpMs), median(unwarpMs));
+    if (csv)
+        std::fclose(csv);
     api.Destroy(ctx);
     std::printf("ok\n");
     return 0;
