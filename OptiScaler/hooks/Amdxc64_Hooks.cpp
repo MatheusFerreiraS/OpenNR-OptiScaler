@@ -91,8 +91,16 @@ struct AmdExtD3DFactory : public IAmdExtD3DFactory
 
             *ppvObject = Amdxc64Hooks::amdExtD3DShaderIntrinsics;
 
-            if (real != nullptr)
-                real->CreateInterface(pOuter, riid, (void**) &Amdxc64Hooks::o_amdExtD3DShaderIntrinsics);
+            // Every FFX context asks about ten times, and the driver makes a new object of about 1 MB each time
+            IAmdExtD3DShaderIntrinsics* intrinsics = nullptr;
+            if (real != nullptr && SUCCEEDED(real->CreateInterface(pOuter, riid, (void**) &intrinsics)) &&
+                intrinsics != nullptr)
+            {
+                auto last = (IAmdExtD3DShaderIntrinsics*) InterlockedExchangePointer(
+                    (PVOID*) &Amdxc64Hooks::o_amdExtD3DShaderIntrinsics, intrinsics);
+                if (last != nullptr)
+                    last->Release();
+            }
 
             LOG_INFO("Custom IAmdExtD3DShaderIntrinsics queried, returning custom AmdExtD3DShaderIntrinsics");
 
