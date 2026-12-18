@@ -14,6 +14,7 @@
 #include <format>
 #include <fstream>
 #include <mutex>
+#include <optional>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -23,6 +24,7 @@ namespace
 std::mutex s_mutex;
 HMODULE s_module = nullptr;
 OsrApi s_api {};
+OsrApi2 s_api2 {};
 bool s_loadTried = false;
 bool s_checked = false;
 bool s_usable = false;
@@ -84,7 +86,11 @@ bool Load()
 
     s_module = module;
     s_api = api;
-    LOG_INFO("OpenSR: runtime loaded from {} (ABI {})", wstring_to_string(path.wstring()), api.abi_version);
+    // the Vulkan host (ABI 2) in a runtime that has it
+    if (OsrApi2 api2 {}; getApi(OSR_ABI_VERSION_VK, &api2.v1) == OSR_OK && api2.PrepareVkDevice && api2.FinishVkDevice)
+        s_api2 = api2;
+    LOG_INFO("OpenSR: runtime loaded from {} (ABI {}{})", wstring_to_string(path.wstring()), api.abi_version,
+             s_api2.PrepareVkDevice ? ", Vulkan host" : "");
     return true;
 }
 
@@ -262,6 +268,40 @@ bool Usable(LUID adapter)
     return true;
 }
 
+bool GpuUsable(LUID adapter, std::string* why)
+{
+    std::lock_guard lock(s_mutex);
+    static std::optional<std::string> verdict;
+
+    if (!s_blocked.empty())
+        verdict = s_blocked;
+    else if (!verdict.has_value())
+    {
+        if (IdentifyGpu::getPrimaryGpu().vendorId != VendorId::AMD)
+            verdict = "needs an AMD RX 9000, RX 7000 or RX 6000 GPU";
+        else if (!Load())
+            verdict = s_reason;
+        else
+        {
+            int32_t rc;
+            {
+                ScopedSkipVulkanHooks skipVulkanHooks {};
+                ScopedNoReShadeLayer noReShadeLayer {};
+                ScopedCreatingD3DDevice creatingDevice {};
+                ScopedSkipSpoofingGlobal skipSpoofing {};
+                rc = s_api.Check(&adapter, nullptr);
+            }
+            verdict = rc == OSR_OK ? std::string() : RuntimeError();
+            if (rc != OSR_OK && verdict->empty())
+                verdict = std::format("not supported here (rc {})", rc);
+        }
+    }
+
+    if (why != nullptr)
+        *why = *verdict;
+    return verdict->empty();
+}
+
 bool Checked()
 {
     std::lock_guard lock(s_mutex);
@@ -323,6 +363,31 @@ uint32_t PresetFromConfig()
 {
     const auto preset = Config::Instance()->OpenSrPreset.value_or_default();
     return _stricmp(preset.c_str(), "M") == 0 ? OSR_PRESET_M : _stricmp(preset.c_str(), "L") == 0 ? OSR_PRESET_L : OSR_PRESET_K;
+}
+
+const OsrApi2* Api2()
+{
+    std::lock_guard lock(s_mutex);
+    return Load() && s_api2.PrepareVkDevice != nullptr ? &s_api2 : nullptr;
+}
+
+std::string LastError()
+{
+    std::lock_guard lock(s_mutex);
+    return RuntimeError();
+}
+
+void SetInfoContext(void* context)
+{
+    std::lock_guard lock(s_mutex);
+    s_infoContext = context;
+}
+
+void ClearInfoContext(void* context)
+{
+    std::lock_guard lock(s_mutex);
+    if (s_infoContext == context)
+        s_infoContext = nullptr;
 }
 } // namespace OpenSr
 

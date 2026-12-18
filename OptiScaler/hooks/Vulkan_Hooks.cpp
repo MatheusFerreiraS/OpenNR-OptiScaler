@@ -40,6 +40,7 @@
 #include <dlssnr/amd/VulkanPresentExperimental.h>
 #include <dlssnr/amd/AmdBridge.h>
 #include <upscalers/opennr_rr/OpenNrRrFeature_Vk.h>
+#include <upscalers/opensr/OpenSrFeature_Vk.h>
 #include <framegen/openfg/OpenFG_Bridge.h>
 #include <framegen/openfg/OpenFG_VkMulti.h>
 #include <framegen/openfg/OpenFG_VkNative.h>
@@ -859,6 +860,22 @@ static VkResult hkvkCreateInstance(const VkInstanceCreateInfo* pCreateInfo, cons
         }
     }
 
+    // OpenSR in a Vulkan game ([OpenSR] Enabled): its kernels are SPIR-V 1.6 with Vulkan 1.2 / 1.3 features
+    if (Config::Instance()->OpenSrEnabled.value_or_default() && !State::Instance().creatingD3DDevice &&
+        !State::Instance().vulkanSkipHooks)
+    {
+        if (localCreateInfo.pApplicationInfo != nullptr && localCreateInfo.pApplicationInfo != &appInfo)
+            appInfo = *localCreateInfo.pApplicationInfo;
+
+        if (appInfo.apiVersion < VK_API_VERSION_1_3)
+        {
+            LOG_INFO("Raising the API version from {}.{} to 1.3 for OpenSR", VK_API_VERSION_MAJOR(appInfo.apiVersion),
+                     VK_API_VERSION_MINOR(appInfo.apiVersion));
+            appInfo.apiVersion = VK_API_VERSION_1_3;
+            localCreateInfo.pApplicationInfo = &appInfo;
+        }
+    }
+
     VkResult result;
     {
         ScopedSkipSpoofingThread skipSpoofingThread {};
@@ -1153,17 +1170,49 @@ static VkResult hkvkCreateDevice(VkPhysicalDevice physicalDevice, const VkDevice
                 createInfo = &openFgInfo;
         }
 
-        // OpenRR in a Vulkan game: the runtime's kernels run on this device, so what they need goes in now (the
-        // runtime names it: extensions, features, one queue of its own). A device that refuses it is made again
-        // without, and Ray Reconstruction then stays with the other providers.
+        // OpenRR and then OpenSR in a Vulkan game: the runtimes' kernels run on this device, so what they need goes in
+        // now (each runtime names it: extensions, features, one queue of its own), OpenSR's on top of OpenRR's. A
+        // device that refuses the additions is made again without the last ones, and Ray Reconstruction or Super
+        // Resolution then stays with the other providers.
+        const bool gameDevice = !State::Instance().vulkanSkipHooks && !State::Instance().creatingD3DDevice &&
+                                !IsDxgiBackedCaller(_ReturnAddress()) &&
+                                IdentifyGpu::getPrimaryGpu().vendorId == VendorId::AMD;
+        const VkDeviceCreateInfo* withoutRr = createInfo;
         VkDeviceCreateInfo openRrInfo {};
         void* openRrSetup = nullptr;
-        if (Config::Instance()->OpenNrRrEnabled.value_or_default() && !State::Instance().vulkanSkipHooks &&
-            !State::Instance().creatingD3DDevice && !IsDxgiBackedCaller(_ReturnAddress()) &&
-            IdentifyGpu::getPrimaryGpu().vendorId == VendorId::AMD &&
+        if (gameDevice && Config::Instance()->OpenNrRrEnabled.value_or_default() &&
             OpenNrRr::PrepareVkDevice(physicalDevice, createInfo, &openRrInfo, &openRrSetup))
+            createInfo = &openRrInfo;
+
+        // the instance's version as the driver got it (raised above for OpenSR or FG); 0 when not tracked
+        uint32_t instanceApiVersion = 0;
         {
-            result = o_vkCreateDevice(physicalDevice, &openRrInfo, pAllocator, pDevice);
+            std::scoped_lock lock(_vkApiVersionMutex);
+            if (auto it = _instanceDriverApiVersions.find(physicalDeviceInstance); it != _instanceDriverApiVersions.end())
+                instanceApiVersion = it->second;
+        }
+        const VkDeviceCreateInfo* withoutSr = createInfo;
+        VkDeviceCreateInfo openSrInfo {};
+        void* openSrSetup = nullptr;
+        if (gameDevice && OpenSr::PrepareVkDevice(physicalDevice, instanceApiVersion, createInfo, &openSrInfo, &openSrSetup))
+            createInfo = &openSrInfo;
+
+        result = o_vkCreateDevice(physicalDevice, createInfo, pAllocator, pDevice);
+
+        if (openSrSetup != nullptr)
+        {
+            OpenSr::FinishVkDevice(openSrSetup, physicalDevice, result == VK_SUCCESS ? *pDevice : VK_NULL_HANDLE);
+
+            if (result != VK_SUCCESS)
+            {
+                LOG_WARN("OpenSR Vulkan: vkCreateDevice with the runtime's additions returned {}, again without them",
+                         (int) result);
+                result = o_vkCreateDevice(physicalDevice, withoutSr, pAllocator, pDevice);
+            }
+        }
+
+        if (openRrSetup != nullptr)
+        {
             OpenNrRr::FinishVkDevice(openRrSetup, physicalDevice, result == VK_SUCCESS ? *pDevice : VK_NULL_HANDLE,
                                      requestedApiVersion);
 
@@ -1171,12 +1220,8 @@ static VkResult hkvkCreateDevice(VkPhysicalDevice physicalDevice, const VkDevice
             {
                 LOG_WARN("OpenRR Vulkan: vkCreateDevice with the runtime's additions returned {}, again without them",
                          (int) result);
-                result = o_vkCreateDevice(physicalDevice, createInfo, pAllocator, pDevice);
+                result = o_vkCreateDevice(physicalDevice, withoutRr, pAllocator, pDevice);
             }
-        }
-        else
-        {
-            result = o_vkCreateDevice(physicalDevice, createInfo, pAllocator, pDevice);
         }
 
         if (openFgSetup != nullptr)

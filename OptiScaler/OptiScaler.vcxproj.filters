@@ -185,6 +185,9 @@
     <ClCompile Include="upscalers\opensr\OpenSrFeature_Dx12.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="upscalers\opensr\OpenSrFeature_Vk.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="upscalers\opennr_rr\OpenNrRrFeature_Vk.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -1298,6 +1301,9 @@
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="upscalers\opensr\OpenSrFeature_Dx12.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="upscalers\opensr\OpenSrFeature_Vk.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="upscalers\opennr_rr\OpenNrRrFeature_Dx12.h">

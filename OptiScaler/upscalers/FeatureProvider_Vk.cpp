@@ -19,6 +19,7 @@
 #include <dlssnr/amd/AmdBridge.h>
 #include "upscalers/opennr_rr/OpenNrRrFeature_Dx12.h"
 #include "upscalers/opennr_rr/OpenNrRrFeature_Vk.h"
+#include "upscalers/opensr/OpenSrFeature_Vk.h"
 #include <misc/CustomProviders.h>
 #include <upscalers/nvngx/Nvngx_RR.h>
 
@@ -116,6 +117,16 @@ bool FeatureProvider_Vk::GetFeature(Upscaler upscaler, UINT handleId, NVSDK_NGX_
         upscaler = Upscaler::FSR22;
         break;
 
+    case Upscaler::OpenSr:
+        *feature = std::make_unique<OpenSrFeatureVk>(handleId, parameters);
+
+        if ((*feature)->ModuleLoaded())
+            break;
+
+        *feature = std::make_unique<FFXFeatureVk>(handleId, parameters, CustomProviders::Selected(API::Vulkan, Upscaler::FFX));
+        upscaler = Upscaler::FFX;
+        break;
+
     case Upscaler::DLSSD:
         if (auto customRR = rayReconstruction ? Nvngx_RR::SelectedName(API::Vulkan) : std::string(); !customRR.empty())
         {
@@ -211,6 +222,17 @@ bool FeatureProvider_Vk::ChangeFeature(Upscaler upscaler, VkInstance instance, V
             state.newBackend = Upscaler::Reset;
             state.changeBackend[handleId] = false;
             return true;
+        }
+    }
+
+    // OpenSR picked (or recreated) where it cannot run: FSR instead
+    if (state.newBackend == Upscaler::OpenSr && contextData->changeBackendCounter == 0)
+    {
+        if (std::string why; rrFeature || !OpenSr::VkUsable(device, pd, &why))
+        {
+            LOG_INFO("OpenSR not used: {}", rrFeature ? "a Ray Reconstruction feature" : why);
+            ImGui::InsertNotification({ ImGuiToastType::Warning, 10000, "OpenSR cannot run here, see the log" });
+            state.newBackend = Upscaler::FFX;
         }
     }
 
@@ -328,6 +350,11 @@ bool FeatureProvider_Vk::ChangeFeature(Upscaler upscaler, VkInstance instance, V
                 OpenNrRr::Block("it did not initialise");
                 backend = Upscaler::FSR22;
                 ImGui::InsertNotification({ ImGuiToastType::Warning, 10000, "OpenRR did not start, see the log" });
+            }
+            else if (backend == Upscaler::OpenSr)
+            {
+                backend = Upscaler::FFX;
+                ImGui::InsertNotification({ ImGuiToastType::Warning, 10000, "OpenSR did not start, FSR instead (see the log)" });
             }
             else if (rayReconstruction && backend != Upscaler::DLSSD)
             {

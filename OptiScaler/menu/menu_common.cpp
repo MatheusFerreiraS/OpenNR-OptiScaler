@@ -32,6 +32,7 @@
 #include <upscalers/opennr_rr/OpenNrRrFeature_Dx12.h>
 #include <upscalers/opennr_rr/OpenNrRrFeature_Vk.h>
 #include <upscalers/opensr/OpenSrFeature_Dx12.h>
+#include <upscalers/opensr/OpenSrFeature_Vk.h>
 #include <upscalers/dlssd/DLSSDFeature.h>
 #include <fsr4/FSR4Models.h>
 #include <fsr4/FSR4Presets.h>
@@ -1538,6 +1539,9 @@ static bool OpenSrOffered(std::string* reason)
     return reason->empty();
 }
 
+// Vulkan: whether OpenSR runs on the game's device (made for it at vkCreateDevice); reason says why not
+static bool OpenSrOfferedVk(std::string* reason) { return OpenSr::VkUsable(VK_NULL_HANDLE, VK_NULL_HANDLE, reason); }
+
 void MenuCommon::AddDx12Backends(Upscaler upscaler)
 {
     std::vector<Upscaler> options { Upscaler::XeSS, Upscaler::FSR21, Upscaler::FSR22, Upscaler::FFX, Upscaler::DLSS };
@@ -1569,6 +1573,11 @@ void MenuCommon::AddVulkanBackends(Upscaler upscaler)
     std::string reason;
     if (upscaler == Upscaler::OpenNrRr || (rr && OpenNrRrOfferedVk(&reason)))
         options.push_back(Upscaler::OpenNrRr);
+
+    // Super Resolution is running: OpenSR is one more upscaler for it
+    if (upscaler == Upscaler::OpenSr ||
+        (!rr && IdentifyGpu::getPrimaryGpu().vendorId != VendorId::Nvidia && OpenSrOfferedVk(&reason)))
+        options.push_back(Upscaler::OpenSr);
 
     RenderUpscalerCombo(API::Vulkan, upscaler, options, rr);
 }
@@ -4511,7 +4520,7 @@ void MenuCommon::RenderUpscalerPicker(RenderMenuContext& ctx)
                 config->OpenNrRrEnabled = state.newBackend == Upscaler::OpenNrRr;
 
             // Picking OpenSR, or leaving it, is what the next launch starts with
-            if (!usesRr && state.api == DX12 &&
+            if (!usesRr && !vkRr && (state.api == DX12 || state.api == Vulkan) &&
                 (state.newBackend == Upscaler::OpenSr || currentBackend == Upscaler::OpenSr))
                 config->OpenSrEnabled = state.newBackend == Upscaler::OpenSr;
 
@@ -4537,9 +4546,10 @@ void MenuCommon::RenderUpscalerPicker(RenderMenuContext& ctx)
         ImGui::TextDisabled("OpenRR: %s", openNrRrReason.c_str());
     }
 
-    if (state.api == DX12 && !usesRr && primaryGpu.vendorId != VendorId::Nvidia && currentBackend != Upscaler::OpenSr)
+    if ((state.api == DX12 || state.api == Vulkan) && !usesRr && !vkRr && primaryGpu.vendorId != VendorId::Nvidia &&
+        currentBackend != Upscaler::OpenSr)
     {
-        if (std::string openSrReason; !OpenSrOffered(&openSrReason))
+        if (std::string openSrReason; !(state.api == DX12 ? OpenSrOffered(&openSrReason) : OpenSrOfferedVk(&openSrReason)))
         {
             ImGui::Spacing();
             ImGui::TextDisabled("OpenSR: %s", openSrReason.c_str());

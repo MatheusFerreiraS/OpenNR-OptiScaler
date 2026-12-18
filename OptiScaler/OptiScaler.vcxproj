@@ -344,6 +344,7 @@ copy NUL "$(SolutionDir)x64\Release\a\!! EXTRACT ALL FILES TO GAME FOLDER !!" /Y
     <ClInclude Include="upscalers\opennr_rr\opennr_rr_api.h" />
     <ClInclude Include="upscalers\opensr\opensr_api.h" />
     <ClInclude Include="upscalers\opensr\OpenSrFeature_Dx12.h" />
+    <ClInclude Include="upscalers\opensr\OpenSrFeature_Vk.h" />
     <ClInclude Include="upscalers\opennr_rr\OpenNrRrFeature_Dx12.h" />
     <ClInclude Include="framegen\openfg\OpenFG_Bridge.h" />
     <ClInclude Include="framegen\openfg\OpenFG_Pacer.h" />
@@ -745,6 +746,7 @@ copy NUL "$(SolutionDir)x64\Release\a\!! EXTRACT ALL FILES TO GAME FOLDER !!" /Y
     <ClCompile Include="framegen\openfg\OpenFG_VkNative.cpp" />
     <ClCompile Include="framegen\nvngx\Nvngx_OpenFG.cpp" />
     <ClCompile Include="upscalers\opensr\OpenSrFeature_Dx12.cpp" />
+    <ClCompile Include="upscalers\opensr\OpenSrFeature_Vk.cpp" />
     <ClCompile Include="upscalers\opennr_rr\OpenNrRrFeature_Vk.cpp" />
     <ClCompile Include="upscalers\fsr31\FSR31Feature_Dx12.cpp" />
     <ClCompile Include="shaders\reproject\mouseInputs\InputCollection.cpp" />
