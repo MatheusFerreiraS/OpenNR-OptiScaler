@@ -1305,8 +1305,9 @@ class Config
     CustomOptional<int> OpenNrRrCaptureRef { 1 };
     CustomOptional<std::string> OpenNrRrCaptureKey { "" };
 
-    // OpenSR: DLSS Super Resolution (presets K, L, M) on AMD (OpenSrRuntime.dll), D3D12, RDNA4. Off by default: when on, a DLSS
-    // SR request runs it where the runtime takes the GPU and an nvngx_dlss.dll it knows, FSR otherwise
+    // OpenSR: DLSS Super Resolution (presets K, L, M) on AMD (OpenSrRuntime.dll), D3D12 and Vulkan. Off by default: when on, a
+    // DLSS SR request runs it where the runtime takes the GPU and an nvngx_dlss.dll it knows, FSR otherwise (Vulkan: also
+    // the game's instance raised to 1.3 for it)
     CustomOptional<bool> OpenSrEnabled { false };
     // K, L or M; the menu switches it live (the feature is recreated)
     CustomOptional<std::string> OpenSrPreset { "K" };
