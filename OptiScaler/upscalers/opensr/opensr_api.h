@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// OpenSR runtime C API (docs/FASE4-K-RUNTIME.md, docs/FASE8-KLM-RUNTIME.md). Implemented: presets K, L, M, D3D12 backend
-// (OpenSrRuntime.dll).
+// OpenSR runtime C API (docs/FASE4-K-RUNTIME.md, docs/FASE8-KLM-RUNTIME.md, docs/FASE9-VULKAN.md). Implemented: presets
+// K, L, M; D3D12 backend and, through OsrApi2 (ABI 2), the Vulkan host backend (OpenSrRuntime.dll).
 // Shape copied from the OpenRR API (OpenNR-Denoiser runtime/include/opennr_rr_api.h, ours, commit 3d36ea5):
 // one export returning a table of functions, versioned structs with a size field, D3D12 recording into the game's
 // command list, Vulkan into the game's command buffer. Differences: SR inputs (colour, depth, motion, exposure) and
@@ -13,7 +13,8 @@
 extern "C" {
 #endif
 
-#define OSR_ABI_VERSION 1
+#define OSR_ABI_VERSION 1      // OsrApi: D3D12
+#define OSR_ABI_VERSION_VK 2   // OsrApi2: OsrApi + the Vulkan host's device setup
 #define OSR_RUNTIME_VERSION "0.1.3"
 
 enum OsrResult {
@@ -38,7 +39,7 @@ enum OsrState {
 
 enum OsrBackend {
     OSR_BACKEND_D3D12 = 0,     // the game's ID3D12Device, recorded into the game's list
-    OSR_BACKEND_VULKAN_HOST = 1, // reserved (not in this build)
+    OSR_BACKEND_VULKAN_HOST = 1, // the game's VkDevice (made through PrepareVkDevice), recorded into the game's command buffer
 };
 
 // Create flags: the NGX DLSS feature flags the kernels depend on (they pick the hiluma variant).
@@ -68,8 +69,9 @@ enum OsrFrameFlags {
 // D3D12: resource = ID3D12Resource*, state = its D3D12_RESOURCE_STATES while recorded (left as is; the runtime moves
 // it to COPY_SOURCE / COPY_DEST and back). Formats read: colour RGBA16F, R11G11B10F, RGBA32F, RGBA8, BGRA8, RGB10A2;
 // depth R32F / D32 / D24S8 / R16; motion RG16F / RG32F; exposure R32F / R16F 1x1. Output: RGBA16F, R11G11B10F,
-// RGBA32F, RGBA8, BGRA8, RGB10A2.
-// Vulkan: resource = const OsrVkImage*, state = its VkImageLayout.
+// RGBA32F, RGBA8, BGRA8 (the _SRGB ones stored sRGB-encoded), RGB10A2, R9G9B9E5 (colour may be R9G9B9E5 too).
+// Vulkan: resource = const OsrVkImage*, state = its VkImageLayout while recorded (left as is: images in another layout than
+// GENERAL go to TRANSFER_SRC / TRANSFER_DST and back). Inputs and output are copied (usage TRANSFER_SRC / TRANSFER_DST).
 typedef struct OsrTexture {
     void* resource;
     uint32_t state;
@@ -82,6 +84,7 @@ typedef struct OsrVkImage {
     uint32_t format;           // VkFormat
     uint32_t width, height;
     uint32_t usage;            // VkImageUsageFlags known to the host (0: unknown)
+    uint32_t mip, layer;       // the subresource read or written
 } OsrVkImage;
 
 typedef struct OsrVkDevice {
@@ -89,7 +92,7 @@ typedef struct OsrVkDevice {
     uint32_t api_version;      // >= 1.3
     void* instance;
     void* physical_device;
-    void* device;
+    void* device;              // made with the create info PrepareVkDevice gave
 } OsrVkDevice;
 
 typedef struct OsrCreateInfo {
@@ -151,8 +154,23 @@ typedef struct OsrApi {
     int32_t (*GetLastError)(char* buffer, uint32_t chars);
 } OsrApi;
 
+// ABI 2 (OsrGetApi(OSR_ABI_VERSION_VK, &api2.v1)). A Vulkan game's device must be made for the runtime:
+//   at vkCreateDevice: PrepareVkDevice(physical, &info, &out, &setup) gives the game's VkDeviceCreateInfo plus the
+//   extensions, features and the one queue of its own the kernels need (OSR_OK: create the device with out; else the
+//   GPU or the create info is refused, GetLastError says why); then always FinishVkDevice(setup, device or null) once the
+//   create returned (structures of the game's chain changed in place are put back). Then Create with backend
+//   OSR_BACKEND_VULKAN_HOST and vk_device, Evaluate with the game's VkCommandBuffer (recording, outside a render pass).
+// The host waits for the device to be idle before Destroy.
+typedef struct OsrApi2 {
+    OsrApi v1;
+    int32_t (*PrepareVkDevice)(void* physical_device, const void* create_info, void* out, void** setup);
+    int32_t (*FinishVkDevice)(void* setup, void* device);
+} OsrApi2;
+
 typedef int32_t (*PFN_OsrGetApi)(uint32_t abi_version, OsrApi* api);
-#if defined(OPENSR_BUILD)
+#if defined(OPENSR_STATIC)
+#define OSR_EXPORT
+#elif defined(OPENSR_BUILD)
 #define OSR_EXPORT __declspec(dllexport)
 #else
 #define OSR_EXPORT __declspec(dllimport)

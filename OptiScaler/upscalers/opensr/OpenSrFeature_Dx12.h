@@ -9,6 +9,8 @@ namespace OpenSr
 {
 // Loads the runtime and asks it once whether this adapter and an nvngx_dlss.dll it knows can run the network.
 bool Usable(LUID adapter);
+// The same for the GPU alone (no nvngx_dlss.dll yet: a Vulkan game's device is made before the game looks for DLSS).
+bool GpuUsable(LUID adapter, std::string* why);
 // Whether Usable has run, and why OpenSR is not offered (empty while it is).
 bool Checked();
 std::string Reason();
@@ -24,6 +26,13 @@ std::wstring DlssPath();
 std::string DlssShown();
 // The preset asked for in the INI ([OpenSR] Preset) or picked in the menu.
 uint32_t PresetFromConfig();
+// The runtime's Vulkan host table (ABI 2): null when OpenSrRuntime.dll has none or did not load.
+const OsrApi2* Api2();
+// The runtime's last error message.
+std::string LastError();
+// The context the menu shows; Clear forgets it when it is this one.
+void SetInfoContext(void* context);
+void ClearInfoContext(void* context);
 } // namespace OpenSr
 
 class OpenSrFeatureDx12 : public IFeature_Dx12
