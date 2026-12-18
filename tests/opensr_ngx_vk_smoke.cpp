@@ -14,7 +14,8 @@
 // CreateFeature1 on the same parameters (the upscaler the ini picks), a few frames each, the memory after each.
 // --settle MS: wait before each reading (the features left behind by a switch go 2 s after it). --flush: an empty
 // submit on the game's queue before each reading. --probe: after each round's reading, one more frame and a second
-// reading (what OptiScaler releases at an Evaluate: its deferred releases).
+// reading. After the last round or cycle, a reading every second for 8 s: AMD's Windows Vulkan driver keeps the commit
+// of freed memory for up to ~6 s after vkFreeMemory, so a reading right after a release can show memory already freed.
 //
 // The folder holds OptiScaler.dll, OptiScaler.ini ([OpenSR] Enabled=true), OpenSrRuntime.dll and opensr\ (kernels and
 // an nvngx_dlss*.dll). Exit code 0 when the feature ran on OpenSR on the game's device and every check passed.
