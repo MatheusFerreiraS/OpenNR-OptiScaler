@@ -15,6 +15,8 @@
 #include "upscalers/FeatureProvider_Vk.h"
 #include "upscalers/opennr_rr/OpenNrRrFeature_Dx12.h"
 #include "upscalers/opennr_rr/OpenNrRrFeature_Vk.h"
+#include "upscalers/opensr/OpenSrFeature_Dx12.h"
+#include "upscalers/opensr/OpenSrFeature_Vk.h"
 #include "upscalers/dlssd/DLSSDFeature.h"
 
 #include <vulkan/vulkan.h>
@@ -798,6 +800,95 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_VULKAN_GetScratchBufferSize(NVSDK_NGX_F
     return NVSDK_NGX_Result_Success;
 }
 
+// OpenSR for a DLSS Super Resolution request when [OpenSR] Enabled (or the menu's pick, saved as VulkanUpscaler=opensr),
+// the game's device was made for the runtime and it takes this GPU, an nvngx_dlss.dll it knows and the game's flags and
+// sizes; otherwise `fallback`.
+static Upscaler OpenSrBackendVk(NVSDK_NGX_Parameter* params, VkDevice device, Upscaler fallback)
+{
+    const auto& cfg = *Config::Instance();
+    const bool wanted = cfg.OpenSrEnabled.value_or_default() ||
+                        (cfg.VulkanUpscaler.has_value() && cfg.VulkanUpscaler.value() == Upscaler::OpenSr);
+
+    if (!wanted || IdentifyGpu::getPrimaryGpu().vendorId == VendorId::Nvidia)
+        return fallback;
+
+    if (std::string why; !OpenSr::VkUsable(device, vkPD, &why))
+    {
+        LOG_INFO("OpenSR not used: {}", why);
+        return fallback;
+    }
+
+    int flags = 0;
+    unsigned int width = 0, height = 0, outWidth = 0, outHeight = 0;
+    params->Get(NVSDK_NGX_Parameter_DLSS_Feature_Create_Flags, &flags);
+    params->Get(NVSDK_NGX_Parameter_Width, &width);
+    params->Get(NVSDK_NGX_Parameter_Height, &height);
+    params->Get(NVSDK_NGX_Parameter_OutWidth, &outWidth);
+    params->Get(NVSDK_NGX_Parameter_OutHeight, &outHeight);
+
+    if (const auto why = OpenSr::Refusal(flags, width, height, outWidth, outHeight); !why.empty())
+    {
+        LOG_INFO("OpenSR not used for this feature: {}", why);
+        ImGui::InsertNotification({ ImGuiToastType::Info, 8000, "OpenSR not used: %s", why.c_str() });
+        return fallback;
+    }
+
+    return Upscaler::OpenSr;
+}
+
+// [OpenSR] ShowInput: the game's colour, unscaled, over the bottom left of the output (as on D3D12)
+static void ShowInputVk(VkCommandBuffer cmd, const NVSDK_NGX_Parameter* params, uint32_t width, uint32_t height)
+{
+    NVSDK_NGX_Resource_VK* color = nullptr;
+    NVSDK_NGX_Resource_VK* output = nullptr;
+    params->Get(NVSDK_NGX_Parameter_Color, (void**) &color);
+    params->Get(NVSDK_NGX_Parameter_Output, (void**) &output);
+
+    if (color == nullptr || output == nullptr || color->Type != NVSDK_NGX_RESOURCE_VK_TYPE_VK_IMAGEVIEW ||
+        output->Type != NVSDK_NGX_RESOURCE_VK_TYPE_VK_IMAGEVIEW)
+        return;
+
+    const auto& in = color->Resource.ImageViewInfo;
+    const auto& out = output->Resource.ImageViewInfo;
+
+    if (in.Image == out.Image || in.Format != out.Format)
+    {
+        static bool told = false;
+        if (in.Format != out.Format && !std::exchange(told, true))
+            LOG_WARN("ShowInput: colour VkFormat {} is not the output's {}", (int) in.Format, (int) out.Format);
+        return;
+    }
+
+    const uint32_t w = std::min({ width, in.Width, out.Width });
+    const uint32_t bottom = std::min(height, in.Height);
+    const uint32_t h = std::min(bottom, out.Height);
+    const bool general = _stricmp(Config::Instance()->OpenNrRrVkInputLayout.value_or_default().c_str(), "general") == 0;
+
+    // the colour as NGX takes it (readable by shaders) to a copy source and back; the output stays in GENERAL
+    VkImageMemoryBarrier b { VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER };
+    b.srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT;
+    b.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
+    b.oldLayout = general ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    b.newLayout = general ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+    b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    b.image = in.Image;
+    b.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, in.SubresourceRange.baseMipLevel, 1, in.SubresourceRange.baseArrayLayer, 1 };
+    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
+
+    VkImageCopy region {};
+    region.srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, in.SubresourceRange.baseMipLevel, in.SubresourceRange.baseArrayLayer, 1 };
+    region.dstSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, out.SubresourceRange.baseMipLevel, out.SubresourceRange.baseArrayLayer, 1 };
+    region.srcOffset = { 0, int32_t(bottom - h), 0 };
+    region.dstOffset = { 0, int32_t(out.Height - h), 0 };
+    region.extent = { w, h, 1 };
+    vkCmdCopyImage(cmd, in.Image, b.newLayout, out.Image, VK_IMAGE_LAYOUT_GENERAL, 1, &region);
+
+    std::swap(b.oldLayout, b.newLayout);
+    b.srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
+    b.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
+    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
+}
+
 NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_VULKAN_CreateFeature1(VkDevice InDevice, VkCommandBuffer InCmdList,
                                                                NVSDK_NGX_Feature InFeatureID,
                                                                NVSDK_NGX_Parameter* InParameters,
@@ -846,6 +937,11 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_VULKAN_CreateFeature1(VkDevice InDevice
         else if (IdentifyGpu::getPrimaryGpu().dlssCapable && Config::Instance()->DLSSEnabled.value_or_default() &&
                  NVNGXProxy::InitVulkan(vkInstance, vkPD, InDevice, vkGIPA, vkGDPA))
             upscalerChoice = Upscaler::DLSS;
+
+        // OpenSR is decided per request, the regular FFX backend otherwise
+        if (upscalerChoice == Upscaler::OpenSr)
+            upscalerChoice = Upscaler::FFX;
+        upscalerChoice = OpenSrBackendVk(InParameters, InDevice, upscalerChoice);
 
         LOG_INFO("Creating new {} upscaler", UpscalerDisplayName(upscalerChoice));
 
@@ -909,6 +1005,19 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_VULKAN_CreateFeature1(VkDevice InDevice
             ImGui::InsertNotification({ ImGuiToastType::Warning, 10000, "OpenRR did not start, see the log" });
 
             if (FeatureProvider_Vk::GetFeature(Upscaler::DLSSD, handleId, InParameters, &VkContexts[handleId].feature))
+            {
+                deviceContext = VkContexts[handleId].feature.get();
+                inited = deviceContext->Init(vkInstance, vkPD, InDevice, InCmdList, vkGIPA, vkGDPA, InParameters);
+            }
+        }
+
+        // OpenSR that does not start: FSR in the same handle
+        if (!inited && deviceContext->GetUpscalerType() == Upscaler::OpenSr)
+        {
+            LOG_ERROR("OpenSR did not initialise on Vulkan, FSR instead");
+            ImGui::InsertNotification({ ImGuiToastType::Warning, 10000, "OpenSR did not start, FSR instead (see the log)" });
+
+            if (FeatureProvider_Vk::GetFeature(Upscaler::FFX, handleId, InParameters, &VkContexts[handleId].feature))
             {
                 deviceContext = VkContexts[handleId].feature.get();
                 inited = deviceContext->Init(vkInstance, vkPD, InDevice, InCmdList, vkGIPA, vkGDPA, InParameters);
@@ -1176,6 +1285,10 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_VULKAN_EvaluateFeature(VkCommandBuffer 
         bridged || nrInsideFeature ? InCmdList : DlssNr::VkSeam::Before(InCmdList, InParameters, vkPD, vkDevice);
 
     auto upscaleResult = deviceContext->Evaluate(upscaleCmd, InParameters);
+
+    if (upscaleResult && Config::Instance()->OpenSrShowInput.value_or_default())
+        ShowInputVk(upscaleCmd, InParameters, deviceContext->RenderWidth(), deviceContext->RenderHeight());
+
     DlssNr::VkSeam::After(InParameters);
 
     if (upscaleResult)
@@ -1187,7 +1300,10 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_VULKAN_EvaluateFeature(VkCommandBuffer 
     const auto configuredBackend =
         rayReconstruction ? Nvngx_RR::Backend(API::Vulkan) : Config::Instance()->VulkanUpscaler.value_or_default();
 
-    if ((!upscaleResult || !deviceContext->IsInited()) && configuredBackend != Upscaler::FSR22)
+    // OpenSR that stopped has asked for FSR itself
+    const bool openSrFellBack = deviceContext->GetUpscalerType() == Upscaler::OpenSr && state.changeBackend[handleId];
+
+    if ((!upscaleResult || !deviceContext->IsInited()) && configuredBackend != Upscaler::FSR22 && !openSrFellBack)
     {
         if (rayReconstruction)
             Nvngx_RR::InitFailed(deviceContext);
