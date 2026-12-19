@@ -1315,9 +1315,9 @@ class Config
     // cheaper approximation (about 0.4 ms less at 1080p Quality on an RX 9070 XT)
     CustomOptional<bool> OpenSrHistoryFilter { false };
     CustomOptional<bool> OpenSrFast { true };
-    // L and M, experimental: the history kept in textures read through the hardware sampler; RX 9000 and the fast
-    // history filter only (HistoryFilter false), a little faster, not bit-identical
-    CustomOptional<bool> OpenSrHistoryTexture { false };
+    // L and M: the history kept in textures read through the hardware sampler; RX 9000 with the fast history filter
+    // (HistoryFilter false) on D3D12, elsewhere the runtime keeps it in buffers. Not in the menu; false only for diagnosis
+    CustomOptional<bool> OpenSrHistoryTexture { true };
     // diagnostics: the colour the game gives the upscaler, copied over the bottom left of the output
     CustomOptional<bool> OpenSrShowInput { false };
 

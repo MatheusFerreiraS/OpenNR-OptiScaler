@@ -4802,17 +4802,6 @@ void MenuCommon::RenderActiveUpscalerSettings(RenderMenuContext& ctx)
                                 "at 1080p Quality on an RX 9070 XT. Off: the earlier, faster filter.\n"
                                 "Rebuilds OpenSR as the preset does.");
 
-                    if (bool tex = config->OpenSrHistoryTexture.value_or_default();
-                        ImGui::Checkbox("History in textures", &tex))
-                    {
-                        config->OpenSrHistoryTexture = tex;
-                        state.newBackend = Upscaler::OpenSr;
-                        state.changeBackend[currentFeature->Handle()->Id] = true;
-                    }
-                    ShowTooltip("Experimental. L and M: the previous frames kept in textures and read through the\n"
-                                "hardware filter, a little faster, a small quality cost. RX 9000 only, and only with\n"
-                                "History filter off. Rebuilds OpenSR as the preset does.");
-
                     if (bool fast = config->OpenSrFast.value_or_default(); ImGui::Checkbox("Fast mode", &fast))
                     {
                         config->OpenSrFast = fast;

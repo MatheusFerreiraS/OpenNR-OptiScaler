@@ -59,7 +59,8 @@ enum OsrCreateOptions {
     OSR_OPTION_FAST = 1u << 1,          // L / M fast profile (OSR_RRL_FAST=1)
     OSR_OPTION_FILTER_FAST = 1u << 2,   // L / M history filter: the earlier bilinear guess (OSR_RRL_FILTER=0)
     OSR_OPTION_HISTORY_TEX = 1u << 3,   // with FILTER_FAST on RX 9000: the history in textures read through the hardware
-                                        // linear sampler (OSR_RRL_TEX=1); faster, not the same bits
+                                        // linear sampler; faster, not the same bits. Without OSR_OPTION_GIVEN it is on;
+                                        // OSR_RRL_TEX=0 in the environment turns it off in every case
 };
 
 enum OsrFrameFlags {
