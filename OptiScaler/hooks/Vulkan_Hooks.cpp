@@ -834,6 +834,12 @@ static VkResult hkvkCreateInstance(const VkInstanceCreateInfo* pCreateInfo, cons
         }
     }
 
+    if (const auto* ai = pCreateInfo->pApplicationInfo; ai != nullptr)
+        LOG_INFO("vkCreateInstance: application '{}' {:#x}, engine '{}' {:#x}, API {}.{}",
+                 ai->pApplicationName ? ai->pApplicationName : "", ai->applicationVersion,
+                 ai->pEngineName ? ai->pEngineName : "", ai->engineVersion, VK_API_VERSION_MAJOR(ai->apiVersion),
+                 VK_API_VERSION_MINOR(ai->apiVersion));
+
     VulkanSpoofing::hkvkCreateInstance(&localCreateInfo, pAllocator, pInstance);
 
     // FFX and Streamline use Vulkan 1.2 core functions like vkWaitSemaphores. Wine only provides those to 1.2 apps,

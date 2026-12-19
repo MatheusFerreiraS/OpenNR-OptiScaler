@@ -222,9 +222,12 @@ int main(int argc, char** argv)
         bool d32 = false;
         int rounds = 0, cycles = 0, settle = 0, pairA = kFFX, pairB = kOpenSR;
         bool flush = false, probe = false;
+        int loop = 0;
         for (int i = 9; i < argc; ++i)
         {
-            if (!strcmp(argv[i], "--d32"))
+            if (!strcmp(argv[i], "--loop") && i + 1 < argc)
+                loop = atoi(argv[++i]);
+            else if (!strcmp(argv[i], "--d32"))
                 d32 = true;
             else if (!strcmp(argv[i], "--switch") && i + 1 < argc)
                 rounds = atoi(argv[++i]);
@@ -258,7 +261,9 @@ int main(int argc, char** argv)
 
         Game g;
         VkApplicationInfo app { VK_STRUCTURE_TYPE_APPLICATION_INFO };
-        app.apiVersion = VK_API_VERSION_1_3;
+        app.apiVersion = getenv("SMOKE_VK11") ? VK_API_VERSION_1_1 : VK_API_VERSION_1_3; // a 1.1 game: OptiScaler raises it
+        app.pApplicationName = getenv("SMOKE_APP_NAME"); // driver profiles by name (A/B)
+        app.pEngineName = getenv("SMOKE_ENGINE_NAME");
         VkInstanceCreateInfo ici { VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO };
         ici.pApplicationInfo = &app;
         vk(vkCreateInstance(&ici, nullptr, &g.instance), "vkCreateInstance");
@@ -362,15 +367,18 @@ int main(int argc, char** argv)
             g.barrier(i, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, READ);
         };
         // one frame of the kit (f), evaluated; dump: the output written to <out dir>
-        auto frame = [&](int f, bool reset, bool dump)
+        auto frame = [&](int f, bool reset, bool dump, bool load = true)
         {
             char name[32];
             snprintf(name, sizeof name, "%04d.raw", f);
             g.begin();
-            upload(color, read_file(kit + "/color/" + name), 0);
-            upload(depth, read_file(kit + "/depth/" + name), uint64_t(rw) * rh * 8);
-            upload(motion, read_file(kit + "/motion_vectors/" + name), uint64_t(rw) * rh * 12);
-            upload(exposure, read_file(kit + "/exposure/" + name), uint64_t(rw) * rh * 16);
+            if (load)
+            {
+                upload(color, read_file(kit + "/color/" + name), 0);
+                upload(depth, read_file(kit + "/depth/" + name), uint64_t(rw) * rh * 8);
+                upload(motion, read_file(kit + "/motion_vectors/" + name), uint64_t(rw) * rh * 12);
+                upload(exposure, read_file(kit + "/exposure/" + name), uint64_t(rw) * rh * 16);
+            }
             if (fresh)
                 g.barrier(output, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
             fresh = false;
@@ -443,6 +451,15 @@ int main(int argc, char** argv)
         check(log.find("OpenSR: first frame") != std::string::npos, "frames evaluated by OpenSR");
         check(log.find("OpenSR stopped") == std::string::npos && log.find("switching to FSR") == std::string::npos,
               "OpenSR did not fall back");
+        if (loop) // the last frame's inputs again; OptiScaler logs the runtime's GPU time every 300 frames
+        {
+            for (int i = 0; i < loop; ++i)
+                frame(nf - 1, false, false, false);
+            const std::string after = read_log();
+            const size_t at = after.rfind("OpenSR: ready on");
+            if (at != std::string::npos)
+                printf("%s\n", after.substr(at, after.find('\n', at) - at).c_str());
+        }
 
         if (rounds)
         {
