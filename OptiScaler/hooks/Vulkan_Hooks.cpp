@@ -181,6 +181,7 @@ static bool FromFGOutput(void* returnAddress)
 static VkResult FGOutputQueuePresent(VkQueue queue, const VkPresentInfoKHR* pPresentInfo)
 {
     MenuCommon::FGOutputPresent();
+    ScopedVulkanCreatingSC scopedVulkanCreatingSC {};
 
     // OpenFG 3X+ in Vulkan: its extra generated frames go between FFX's generated and real presents
     if (OpenFG::VkMultiReady())
@@ -1557,6 +1558,8 @@ VALIDATE_HOOK(hkvkCreateSwapchainKHR, PFN_vkCreateSwapchainKHR)
 static VkResult hkvkCreateSwapchainKHR(VkDevice device, const VkSwapchainCreateInfoKHR* pCreateInfo,
                                        const VkAllocationCallbacks* pAllocator, VkSwapchainKHR* pSwapchain)
 {
+    ScopedVulkanCreatingSC scopedVulkanCreatingSC {};
+
     if (FromFGOutput(_ReturnAddress()))
         return o_CreateSwapchainKHR(device, pCreateInfo, pAllocator, pSwapchain);
 
@@ -1591,8 +1594,6 @@ static VkResult hkvkCreateSwapchainKHR(VkDevice device, const VkSwapchainCreateI
 
     // Everything below starts from the usage asked for above
     pCreateInfo = &requested;
-
-    ScopedVulkanCreatingSC scopedVulkanCreatingSC {};
 
     // Overlays and probes use tiny swapchains, they get no menu, FG or tracking like on DXGI
     // A recreate keeps its chain, oldSwapchain can be an FG handle
