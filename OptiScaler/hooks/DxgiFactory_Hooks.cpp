@@ -478,14 +478,20 @@ void DxgiFactoryHooks::HookToDLSSGFactory(IDXGIFactory* pFactory)
 
 // A D3D10 device answers for ID3D11Device too (D3D10 runs on the D3D11 core; a D3D11 device does not answer for
 // ID3D10Device), but it is no D3D11 game: neither the D3D11 hooks nor the D3D11 to D3D12 bridge take it. NR without
-// upscaling runs a D3D10 game through MenuOverlayDx's own D3D10 path.
+// upscaling runs a D3D10 game through MenuOverlayDx's own D3D10 path. A device the game made with D3D11CreateDevice
+// stays a D3D11 game's even when it answers for ID3D10Device too (a D3D11 game's did, Mass Effect LE).
 static bool IsD3D10(IUnknown* device)
 {
     ID3D10Device* d3d10 = nullptr;
     if (device->QueryInterface(IID_PPV_ARGS(&d3d10)) != S_OK)
         return false;
     d3d10->Release();
-    return true;
+    ID3D11Device* d3d11 = nullptr;
+    if (device->QueryInterface(IID_PPV_ARGS(&d3d11)) != S_OK)
+        return true;
+    const bool game11 = State::Instance().IsD3D11GameDevice(d3d11);
+    d3d11->Release();
+    return !game11;
 }
 
 HRESULT DxgiFactoryHooks::CreateSwapChain(IDXGIFactory* realFactory, IUnknown* pDevice, DXGI_SWAP_CHAIN_DESC* pDesc,

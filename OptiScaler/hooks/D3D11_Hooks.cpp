@@ -237,7 +237,8 @@ static HRESULT hkD3D11CreateDevice(IDXGIAdapter* pAdapter, D3D_DRIVER_TYPE Drive
                                    ppDevice, pFeatureLevel, ppImmediateContext);
     }
 
-    LOG_INFO("Caller: {}", Util::WhoIsTheCaller(_ReturnAddress()));
+    const std::string caller = Util::WhoIsTheCaller(_ReturnAddress());
+    LOG_INFO("Caller: {}", caller);
 
 #ifdef ENABLE_DEBUG_LAYER_DX11
     Flags |= D3D11_CREATE_DEVICE_DEBUG;
@@ -334,6 +335,8 @@ static HRESULT hkD3D11CreateDevice(IDXGIAdapter* pAdapter, D3D_DRIVER_TYPE Drive
     if (result == S_OK && ppDevice != nullptr && *ppDevice != nullptr)
     {
         State::Instance().AddD3D11Device(*ppDevice);
+        if (_strnicmp(caller.c_str(), "d3d10", 5) == 0)
+            State::Instance().MarkD3D10Device(*ppDevice);
         HookD3D11DeviceRelease(*ppDevice);
     }
 
@@ -357,7 +360,8 @@ static HRESULT hkD3D11CreateDeviceAndSwapChain(IDXGIAdapter* pAdapter, D3D_DRIVE
                                                ppImmediateContext);
     }
 
-    LOG_INFO("Caller: {}", Util::WhoIsTheCaller(_ReturnAddress()));
+    const std::string caller = Util::WhoIsTheCaller(_ReturnAddress());
+    LOG_INFO("Caller: {}", caller);
 
 #ifdef ENABLE_DEBUG_LAYER_DX11
     Flags |= D3D11_CREATE_DEVICE_DEBUG;
@@ -550,6 +554,8 @@ static HRESULT hkD3D11CreateDeviceAndSwapChain(IDXGIAdapter* pAdapter, D3D_DRIVE
     if (SUCCEEDED(result) && ppDevice != nullptr && *ppDevice != nullptr)
     {
         State::Instance().AddD3D11Device(*ppDevice);
+        if (_strnicmp(caller.c_str(), "d3d10", 5) == 0)
+            State::Instance().MarkD3D10Device(*ppDevice);
         HookD3D11DeviceRelease(*ppDevice);
     }
 
