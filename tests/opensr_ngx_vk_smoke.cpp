@@ -9,7 +9,13 @@
 //
 // --d32: depth in a D32_SFLOAT image. --switch N: after the frames, N times FSR then OpenSR again on the same handle (the
 // menu's pick, through the TestSwitch export of a test build of OptiScaler.dll), a few frames each; the process's
-// private bytes, handles and the device-local memory in use after each round.
+// private bytes, handles and the device-local memory in use after each round. --pair A B: the two upscalers of the
+// switches (Upscaler numbers, default 7 14: FSR and OpenSR). --cycle N: after the frames, N times ReleaseFeature and
+// CreateFeature1 on the same parameters (the upscaler the ini picks), a few frames each, the memory after each.
+// --settle MS: wait before each reading (the features left behind by a switch go 2 s after it). --flush: an empty
+// submit on the game's queue before each reading. --probe: after each round's reading, one more frame and a second
+// reading. After the last round or cycle, a reading every second for 8 s: AMD's Windows Vulkan driver keeps the commit
+// of freed memory for up to ~6 s after vkFreeMemory, so a reading right after a release can show memory already freed.
 //
 // The folder holds OptiScaler.dll, OptiScaler.ini ([OpenSR] Enabled=true), OpenSrRuntime.dll and opensr\ (kernels and
 // an nvngx_dlss*.dll). Exit code 0 when the feature ran on OpenSR on the game's device and every check passed.
@@ -214,13 +220,24 @@ int main(int argc, char** argv)
         const uint32_t rw = atoi(argv[2]), rh = atoi(argv[3]), ow = atoi(argv[4]), oh = atoi(argv[5]);
         const int nf = atoi(argv[6]);
         bool d32 = false;
-        int rounds = 0;
+        int rounds = 0, cycles = 0, settle = 0, pairA = kFFX, pairB = kOpenSR;
+        bool flush = false, probe = false;
         for (int i = 9; i < argc; ++i)
         {
             if (!strcmp(argv[i], "--d32"))
                 d32 = true;
             else if (!strcmp(argv[i], "--switch") && i + 1 < argc)
                 rounds = atoi(argv[++i]);
+            else if (!strcmp(argv[i], "--cycle") && i + 1 < argc)
+                cycles = atoi(argv[++i]);
+            else if (!strcmp(argv[i], "--flush"))
+                flush = true;
+            else if (!strcmp(argv[i], "--probe"))
+                probe = true;
+            else if (!strcmp(argv[i], "--settle") && i + 1 < argc)
+                settle = atoi(argv[++i]);
+            else if (!strcmp(argv[i], "--pair") && i + 2 < argc)
+                pairA = atoi(argv[i + 1]), pairB = atoi(argv[i + 2]), i += 2;
         }
         std::vector<float> jit;
         {
@@ -392,6 +409,8 @@ int main(int argc, char** argv)
         };
         auto memory = [&](const char* when)
         {
+            if (flush)
+                g.begin(), g.submit();
             PROCESS_MEMORY_COUNTERS_EX pm {};
             pm.cb = sizeof pm;
             GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&pm), sizeof pm);
@@ -400,12 +419,21 @@ int main(int argc, char** argv)
             VkPhysicalDeviceMemoryBudgetPropertiesEXT bp { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT };
             VkPhysicalDeviceMemoryProperties2 mp2 { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2, &bp };
             vkGetPhysicalDeviceMemoryProperties2(g.physical, &mp2);
-            double local = 0;
+            double local = 0, system = 0;
             for (uint32_t h = 0; h < mp2.memoryProperties.memoryHeapCount; ++h)
-                if (mp2.memoryProperties.memoryHeaps[h].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT)
-                    local += double(bp.heapUsage[h]);
-            printf("%s: private %.1f MB, handles %lu, device-local %.1f MB\n", when, pm.PrivateUsage / 1048576.0, handles,
-                   local / 1048576.0);
+                (mp2.memoryProperties.memoryHeaps[h].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT ? local : system) += double(bp.heapUsage[h]);
+            double heaps = 0;
+            HANDLE hs[256];
+            const DWORD nh = GetProcessHeaps(256, hs);
+            for (DWORD h = 0; h < nh && h < 256; ++h)
+            {
+                HEAP_SUMMARY sum { sizeof(HEAP_SUMMARY) };
+                if (HeapSummary(hs[h], 0, &sum))
+                    heaps += double(sum.cbCommitted);
+            }
+            printf("%s: private %.1f MB, handles %lu, device-local %.1f MB, working set %.1f MB, heaps %.1f MB, system heap %.1f MB\n",
+                   when, pm.PrivateUsage / 1048576.0, handles, local / 1048576.0, pm.WorkingSetSize / 1048576.0, heaps / 1048576.0,
+                   system / 1048576.0);
             fflush(stdout);
         };
 
@@ -422,25 +450,62 @@ int main(int argc, char** argv)
             const size_t made = count(log, "OpenSR: created on the game's Vulkan device");
             for (int r = 0; r < rounds; ++r)
             {
-                flip(kFFX, handle->Id);   // release, create, init: one evaluate each
+                flip(pairA, handle->Id);   // release, create, init: one evaluate each
                 for (int f = 0; f < 6; ++f)
                     frame(f % nf, f == 3, false);
-                flip(kOpenSR, handle->Id);
+                flip(pairB, handle->Id);
                 for (int f = 0; f < 6; ++f)
                     frame(f % nf, f == 3, false);
                 char when[32];
                 snprintf(when, sizeof when, "round %d", r + 1);
+                Sleep(settle);
                 memory(when);
+                if (probe)
+                {
+                    frame(0, false, false);
+                    memory((std::string(when) + " + 1 frame").c_str());
+                }
             }
             const std::string after = read_log();
-            check(count(after, "OpenSR: created on the game's Vulkan device") == made + size_t(rounds),
+            check(count(after, "OpenSR: created on the game's Vulkan device") ==
+                      made + size_t(rounds) * ((pairA == kOpenSR) + (pairB == kOpenSR)),
                   "OpenSR made again after every switch back");
             check(count(after, "init successful for") >= size_t(2 * rounds), "every switch initialised its upscaler");
             // the last frames on OpenSR again: written for a look; the features left behind go 2 s after a switch
             for (int f = 0; f < nf; ++f)
                 frame(f, f == 0, true);
-            Sleep(4000);
-            memory("4 s after the last switch");
+            for (int s = 1; s <= 8; ++s)
+            {
+                Sleep(1000);
+                const std::string when = std::to_string(s) + " s after the last switch";
+                memory(when.c_str());
+            }
+        }
+
+        if (cycles)
+        {
+            memory("before the cycles");
+            for (int r = 0; r < cycles; ++r)
+            {
+                vkDeviceWaitIdle(g.device);
+                ngx(release(handle), "ReleaseFeature");
+                handle = nullptr;
+                g.begin();
+                ngx(create(g.device, g.cmd, NVSDK_NGX_Feature_SuperSampling, p, &handle), "CreateFeature1");
+                g.submit();
+                for (int f = 0; f < 6; ++f)
+                    frame(f % nf, f == 0, false);
+                char when[32];
+                snprintf(when, sizeof when, "cycle %d", r + 1);
+                Sleep(settle);
+                memory(when);
+            }
+            for (int s = 1; s <= 8; ++s)
+            {
+                Sleep(1000);
+                const std::string when = std::to_string(s) + " s after the last cycle";
+                memory(when.c_str());
+            }
         }
 
         vkDeviceWaitIdle(g.device);
