@@ -16,7 +16,7 @@
 // end: a phase shows the scene's first frame, with Reset, until the kernels run, then <end> frames of the scene, so
 // two runs end on the same picture whatever time the kernels took. The scene starts a multiple of 8 frames after the
 // one the network was first seen ready on: OpenRR's output then repeats from run to run (mochizuki's on top of it
-// only on a quiet GPU, and not always). nr 1: a phase also waits until mochizuki on the denoised image
+// in some runs only). nr 1: a phase also waits until mochizuki on the denoised image
 // (NrOnDenoised=display) has run for as many frames (tools\test-openrr-denoised-reshade.cmd).
 //
 // The folder holds OptiScaler.dll + .pdb, OptiScaler.ini ([OpenNR-RR] Enabled=true, NrOnDenoised=off), the runtime

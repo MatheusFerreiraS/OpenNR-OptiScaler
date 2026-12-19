@@ -4,7 +4,7 @@ rem tests\openrr_compiler_smoke.cpp and runs it three times on one scene: NrOnDe
 rem ReShade, each for the same frames of the scene once the network (and in the display runs mochizuki) runs. Passes
 rem when the NR ran in both display runs: the log's last word on it is not a refusal, and the output differs from the
 rem off run's. Whether the output with ReShade is the one without it is only printed: OpenRR's part repeats from run
-rem to run, mochizuki's does on a quiet GPU most times and does not with other work on it.
+rem to run, mochizuki's on top of it in some runs only.
 rem d3d12.dll is delay-loaded, as in a game that loads it after OptiScaler: OptiScaler's device hook then sits over
 rem ReShade's and the split proxy wraps ReShade's list. Needs an RX 9000.
 rem   tools\test-openrr-denoised-reshade.cmd <OptiScaler build dir> <OpenRR stage> <nvngx_dlssd.dll> <mochizuki stage>
