@@ -687,6 +687,22 @@ class State
     {
         std::scoped_lock lock(_d3d11DevicesMutex);
         std::erase(_d3d11Devices, device);
+        std::erase(_d3d10Devices, device);
+    }
+
+    // One of them that d3d10.dll made for a D3D10 game (D3D10 runs on the D3D11 core)
+    void MarkD3D10Device(ID3D11Device* device)
+    {
+        std::scoped_lock lock(_d3d11DevicesMutex);
+        _d3d10Devices.push_back(device);
+    }
+
+    // Made with D3D11CreateDevice for a D3D11 game, not by d3d10.dll
+    bool IsD3D11GameDevice(IUnknown* device)
+    {
+        std::scoped_lock lock(_d3d11DevicesMutex);
+        return std::find(_d3d11Devices.begin(), _d3d11Devices.end(), device) != _d3d11Devices.end() &&
+               std::find(_d3d10Devices.begin(), _d3d10Devices.end(), device) == _d3d10Devices.end();
     }
 
     bool IsD3D11Device(IUnknown* device)
@@ -710,6 +726,7 @@ class State
     bool _d3d12DeviceCreated = false;
 
     std::vector<ID3D11Device*> _d3d11Devices;
+    std::vector<IUnknown*> _d3d10Devices;
     std::mutex _d3d11DevicesMutex;
 
     inline static bool _skipChecks = false;

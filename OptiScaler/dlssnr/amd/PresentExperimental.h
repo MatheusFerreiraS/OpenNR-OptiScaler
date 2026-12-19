@@ -1711,7 +1711,12 @@ struct Bridge10
         while ((hr = done10->GetData(nullptr, 0, 0)) == S_FALSE && GetTickCount64() < deadline)
             YieldProcessor();
         if (hr != S_OK)
-            throw std::runtime_error("NR without upscaling: the D3D10 copy of the frame timed out");
+            throw std::runtime_error(Failed("the D3D10 copy of the frame", hr));
+    }
+    static std::string Failed(const char* what, HRESULT hr)
+    {
+        return hr == S_FALSE ? std::format("NR without upscaling: {} timed out", what)
+                             : std::format("NR without upscaling: {} failed ({:08X})", what, static_cast<UINT>(hr));
     }
     void Wait11()
     {
@@ -1721,7 +1726,22 @@ struct Bridge10
         while ((hr = context->GetData(done11.Get(), nullptr, 0, 0)) == S_FALSE && GetTickCount64() < deadline)
             YieldProcessor();
         if (hr != S_OK)
-            throw std::runtime_error("NR without upscaling: NR's D3D11 work on the D3D10 frame timed out");
+            throw std::runtime_error(Failed("NR's D3D11 work on the D3D10 frame", hr));
+    }
+    // For good: the game's frame goes on as it is (Begin only read it, End did not copy back), and nothing of the
+    // bridge stays on the game's device. A removed device is named, as the game's next calls fail with it.
+    void Stop()
+    {
+        stopped = true;
+        const HRESULT game10 = game ? game->GetDeviceRemovedReason() : S_OK;
+        const HRESULT own11 = device ? device->GetDeviceRemovedReason() : S_OK;
+        if (game10 != S_OK || own11 != S_OK)
+            LOG_ERROR("NR without upscaling: device removed, the game's {:08X}, OptiScaler's D3D11 {:08X}",
+                      static_cast<UINT>(game10), static_cast<UINT>(own11));
+        back.Reset();
+        ReleaseShared();
+        done10.Reset();
+        game.Reset();
     }
     void ReleaseShared()
     {
@@ -1832,8 +1852,8 @@ inline ID3D11Texture2D* Begin10(IDXGISwapChain* sc, ID3D10Device* device, ID3D11
             status = e.what();
         }
         LOG_ERROR("{}", e.what());
-        bridge10->stopped = true;
-        bridge10->back.Reset();
+        if (bridge10)
+            bridge10->Stop();
         return nullptr;
     }
 }
@@ -1850,8 +1870,7 @@ inline void End10()
             status = e.what();
         }
         LOG_ERROR("{}", e.what());
-        bridge10->stopped = true;
-        bridge10->back.Reset();
+        bridge10->Stop();
     }
 }
 // Whether the last frame came out of the network, so a caller copying it elsewhere can skip unchanged frames.

@@ -891,11 +891,17 @@ void MenuOverlayDx::Present(IDXGISwapChain* pSwapChain, UINT SyncInterval, UINT 
                             const DXGI_PRESENT_PARAMETERS* pPresentParameters, IUnknown* pDevice, HWND hWnd, bool isUWP)
 {
     // D3D10: the frame crosses to OptiScaler's own D3D11 device, NR and the menu run there, and it comes back. Only
-    // with NR without upscaling on; otherwise OptiScaler leaves a D3D10 game's frames alone, as before.
+    // with NR without upscaling and NR itself on; otherwise OptiScaler leaves a D3D10 game's frames alone, as before.
+    // A device the game made with D3D11CreateDevice is a D3D11 game's even when it answers for ID3D10Device too (a
+    // D3D11 game did, Mass Effect LE): its frames take the D3D11 path. A real D3D10 device answers for ID3D11Device.
     Microsoft::WRL::ComPtr<ID3D10Device> device10;
-    if (!_dx10Target && pDevice && SUCCEEDED(pDevice->QueryInterface(IID_PPV_ARGS(&device10))))
+    Microsoft::WRL::ComPtr<ID3D11Device> gameDevice11;
+    if (!_dx10Target && pDevice && SUCCEEDED(pDevice->QueryInterface(IID_PPV_ARGS(&device10))) &&
+        !(SUCCEEDED(pDevice->QueryInterface(IID_PPV_ARGS(&gameDevice11))) &&
+          State::Instance().IsD3D11GameDevice(gameDevice11.Get())))
     {
-        if (!AmdPresentExperimental::IsTarget() || (Flags & DXGI_PRESENT_TEST) || (hWnd && IsIconic(hWnd)))
+        if (!AmdPresentExperimental::IsTarget() || !Config::Instance()->DlssNrEnabled.value_or_default() ||
+            (Flags & DXGI_PRESENT_TEST) || (hWnd && IsIconic(hWnd)))
             return;
         ID3D11Device* device11 = nullptr;
         ID3D11Texture2D* frame = AmdPresentExperimental::Begin10(pSwapChain, device10.Get(), &device11);
