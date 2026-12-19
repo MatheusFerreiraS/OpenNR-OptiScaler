@@ -9,12 +9,157 @@
 #include <misc/IdentifyGpu.h>
 #include <imgui/ImGuiNotify.hpp>
 
+#include <detours/detours.h>
+#include <psapi.h>
+
 #include <cmath>
 #include <format>
 #include <mutex>
+#include <unordered_map>
 
 namespace
 {
+// For reports on a slow game: the game's device as OpenSR got it, and the queue family of the command buffers the
+// game hands to Evaluate (its pools, followed from the device's creation on). Logged once each.
+std::mutex s_poolMutex;
+std::unordered_map<uint64_t, uint32_t> s_poolFamily, s_cbFamily;
+PFN_vkCreateCommandPool o_CreateCommandPool = nullptr;
+PFN_vkAllocateCommandBuffers o_AllocateCommandBuffers = nullptr;
+
+VkResult VKAPI_CALL hkCreateCommandPool(VkDevice device, const VkCommandPoolCreateInfo* info, const VkAllocationCallbacks* a,
+                                       VkCommandPool* pool)
+{
+    const VkResult r = o_CreateCommandPool(device, info, a, pool);
+    if (r == VK_SUCCESS && info != nullptr)
+    {
+        std::lock_guard lock(s_poolMutex);
+        s_poolFamily[(uint64_t) *pool] = info->queueFamilyIndex;
+    }
+    return r;
+}
+
+VkResult VKAPI_CALL hkAllocateCommandBuffers(VkDevice device, const VkCommandBufferAllocateInfo* info, VkCommandBuffer* cbs)
+{
+    const VkResult r = o_AllocateCommandBuffers(device, info, cbs);
+    if (r == VK_SUCCESS && info != nullptr)
+    {
+        std::lock_guard lock(s_poolMutex);
+        if (auto it = s_poolFamily.find((uint64_t) info->commandPool); it != s_poolFamily.end() && s_cbFamily.size() < 65536)
+            for (uint32_t i = 0; i < info->commandBufferCount; ++i)
+                s_cbFamily[(uint64_t) cbs[i]] = it->second;
+    }
+    return r;
+}
+
+void FollowPools(VkDevice device)
+{
+    if (o_CreateCommandPool != nullptr)
+        return;
+    o_CreateCommandPool = (PFN_vkCreateCommandPool) vkGetDeviceProcAddr(device, "vkCreateCommandPool");
+    o_AllocateCommandBuffers = (PFN_vkAllocateCommandBuffers) vkGetDeviceProcAddr(device, "vkAllocateCommandBuffers");
+    if (o_CreateCommandPool == nullptr || o_AllocateCommandBuffers == nullptr)
+        return;
+    DetourTransactionBegin();
+    DetourUpdateThread(GetCurrentThread());
+    DetourAttach(&(PVOID&) o_CreateCommandPool, hkCreateCommandPool);
+    DetourAttach(&(PVOID&) o_AllocateCommandBuffers, hkAllocateCommandBuffers);
+    if (DetourTransactionCommit() != NO_ERROR)
+        LOG_WARN("OpenSR Vulkan: the command pools cannot be followed");
+}
+
+std::string FamilyFlags(VkQueueFlags f)
+{
+    std::string s;
+    for (auto [bit, name] : { std::pair { VK_QUEUE_GRAPHICS_BIT, "graphics" }, { VK_QUEUE_COMPUTE_BIT, "compute" },
+                              { VK_QUEUE_TRANSFER_BIT, "transfer" } })
+        if (f & bit)
+            s += std::string(s.empty() ? "" : "+") + name;
+    return s;
+}
+
+std::vector<VkQueueFamilyProperties> Families(VkPhysicalDevice physicalDevice)
+{
+    uint32_t n = 0;
+    vkGetPhysicalDeviceQueueFamilyProperties(physicalDevice, &n, nullptr);
+    std::vector<VkQueueFamilyProperties> f(n);
+    vkGetPhysicalDeviceQueueFamilyProperties(physicalDevice, &n, f.data());
+    return f;
+}
+
+void LogGameDevice(VkPhysicalDevice physicalDevice, const VkDeviceCreateInfo* in)
+{
+    const auto families = Families(physicalDevice);
+    std::string queues;
+    for (uint32_t i = 0; i < in->queueCreateInfoCount; ++i)
+    {
+        const auto& q = in->pQueueCreateInfos[i];
+        std::string prio;
+        for (uint32_t j = 0; j < q.queueCount && q.pQueuePriorities != nullptr; ++j)
+            prio += std::format("{}{:.2f}", j ? "/" : "", q.pQueuePriorities[j]);
+        int global = -1;
+        for (auto* p = static_cast<const VkBaseInStructure*>(q.pNext); p != nullptr; p = p->pNext)
+            if (p->sType == VK_STRUCTURE_TYPE_DEVICE_QUEUE_GLOBAL_PRIORITY_CREATE_INFO_KHR)
+                global = (int) reinterpret_cast<const VkDeviceQueueGlobalPriorityCreateInfoKHR*>(p)->globalPriority;
+        queues += std::format("{}family {} ({}) x{} priority {}{}{}", i ? "; " : "", q.queueFamilyIndex,
+                              q.queueFamilyIndex < families.size() ? FamilyFlags(families[q.queueFamilyIndex].queueFlags) : "?",
+                              q.queueCount, prio, q.flags ? std::format(" flags {}", q.flags) : "",
+                              global >= 0 ? std::format(" global priority {}", global) : "");
+    }
+    std::string chain, robust;
+    if (in->pEnabledFeatures != nullptr && in->pEnabledFeatures->robustBufferAccess)
+        robust += " robustBufferAccess";
+    for (auto* p = static_cast<const VkBaseInStructure*>(in->pNext); p != nullptr; p = p->pNext)
+    {
+        chain += std::format("{}{}", chain.empty() ? "" : " ", (int) p->sType);
+        if (p->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2 &&
+            reinterpret_cast<const VkPhysicalDeviceFeatures2*>(p)->features.robustBufferAccess)
+            robust += " robustBufferAccess";
+        if (p->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ROBUSTNESS_2_FEATURES_EXT)
+        {
+            const auto* r = reinterpret_cast<const VkPhysicalDeviceRobustness2FeaturesEXT*>(p);
+            robust += std::format(" robustness2 ({} {} {})", r->robustBufferAccess2, r->robustImageAccess2, r->nullDescriptor);
+        }
+        if (p->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES &&
+            reinterpret_cast<const VkPhysicalDeviceVulkan13Features*>(p)->robustImageAccess)
+            robust += " robustImageAccess";
+        if (p->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_ROBUSTNESS_FEATURES_EXT &&
+            reinterpret_cast<const VkPhysicalDevicePipelineRobustnessFeaturesEXT*>(p)->pipelineRobustness)
+            robust += " pipelineRobustness";
+    }
+    std::string exts;
+    for (uint32_t i = 0; i < in->enabledExtensionCount; ++i)
+        exts += std::format("{}{}", i ? " " : "", in->ppEnabledExtensionNames[i]);
+    LOG_INFO("OpenSR Vulkan: the game's device: queues [{}]; robustness [{}]; chain sTypes [{}]; {} extensions [{}]", queues,
+             robust.empty() ? "none" : robust.substr(1), chain, in->enabledExtensionCount, exts);
+}
+
+// the queue family of the game's command buffer, and the Vulkan layers loaded in the process (a layer's DLL exports
+// vkNegotiateLoaderLayerInterfaceVersion)
+void LogGameFrame(VkPhysicalDevice physicalDevice, VkCommandBuffer cb)
+{
+    std::string family = "unknown (its pool was made before the device was followed)";
+    {
+        std::lock_guard lock(s_poolMutex);
+        if (auto it = s_cbFamily.find((uint64_t) cb); it != s_cbFamily.end())
+        {
+            const auto families = Families(physicalDevice);
+            family = std::format("{} ({})", it->second, it->second < families.size() ? FamilyFlags(families[it->second].queueFlags) : "?");
+        }
+    }
+    std::string layers;
+    HMODULE mods[1024];
+    DWORD bytes = 0;
+    if (EnumProcessModules(GetCurrentProcess(), mods, sizeof(mods), &bytes))
+        for (DWORD i = 0; i < bytes / sizeof(HMODULE) && i < 1024; ++i)
+            if (GetProcAddress(mods[i], "vkNegotiateLoaderLayerInterfaceVersion") != nullptr)
+            {
+                char name[MAX_PATH] = {};
+                GetModuleFileNameA(mods[i], name, MAX_PATH);
+                layers += std::string(layers.empty() ? "" : ", ") + name;
+            }
+    LOG_INFO("OpenSR Vulkan: the game's command buffer is of queue family {}; Vulkan layers loaded: [{}]", family,
+             layers.empty() ? "none" : layers);
+}
 std::mutex s_vkMutex;
 // the device the runtime's setup went into at vkCreateDevice
 VkDevice s_vkDevice = VK_NULL_HANDLE;
@@ -87,6 +232,7 @@ bool PrepareVkDevice(VkPhysicalDevice physicalDevice, uint32_t instanceApiVersio
     LOG_INFO("OpenSR Vulkan: the runtime's extensions, features and queue go into the game's device ({} extensions, {} "
              "queue families)",
              out->enabledExtensionCount, out->queueCreateInfoCount);
+    LogGameDevice(physicalDevice, in);
     return true;
 }
 
@@ -110,6 +256,7 @@ void FinishVkDevice(void* setup, VkPhysicalDevice physicalDevice, VkDevice devic
     s_vkPhysical = physicalDevice;
     s_vkReason.clear();
     LOG_INFO("OpenSR Vulkan: device {:p} made for the runtime", (void*) device);
+    FollowPools(device);
 }
 
 bool VkUsable(VkDevice device, VkPhysicalDevice physicalDevice, std::string* why)
@@ -408,6 +555,8 @@ bool OpenSrFeatureVk::EvaluateInternal(VkCommandBuffer InCmdBuffer, NVSDK_NGX_Pa
                  frame.exposure.resource != nullptr ? (int) _images[3].format : -1,
                  read == VK_IMAGE_LAYOUT_GENERAL ? "GENERAL" : "SHADER_READ_ONLY_OPTIMAL", frame.pre_exposure,
                  frame.mv_scale_x, frame.mv_scale_y);
+    if (_frameCount == 0)
+        LogGameFrame(PhysicalDevice, InCmdBuffer);
 
     _hasColor = true;
     _hasDepth = frame.depth.resource != nullptr;
