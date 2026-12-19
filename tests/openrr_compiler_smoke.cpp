@@ -11,7 +11,13 @@
 // compiler 2) and New the ACO ones.
 //
 //   openrr_compiler_smoke.exe <scene dir> <out dir> [frames after ready = 8] [max frames a phase = 600]
-//                             [switches = 2] [resizes = 0] [modes = 0]
+//                             [switches = 2] [resizes = 0] [modes = 0] [end = 0] [nr = 0]
+//
+// end: a phase shows the scene's first frame, with Reset, until the kernels run, then <end> frames of the scene, so
+// two runs end on the same picture whatever time the kernels took. The scene starts a multiple of 8 frames after the
+// one the network was first seen ready on: OpenRR's output then repeats from run to run (mochizuki's on top of it
+// only on a quiet GPU, and not always). nr 1: a phase also waits until mochizuki on the denoised image
+// (NrOnDenoised=display) has run for as many frames (tools\test-openrr-denoised-reshade.cmd).
 //
 // The folder holds OptiScaler.dll + .pdb, OptiScaler.ini ([OpenNR-RR] Enabled=true, NrOnDenoised=off), the runtime
 // (OpenNrRrRuntime.dll) and opennr-rr\ (shaders, shaders-aco, aco, nvngx_dlssd.dll). Exit code 0 when every phase
@@ -118,6 +124,8 @@ int main(int argc, char** argv)
         const int after = argc > 3 ? atoi(argv[3]) : 8, maxFrames = argc > 4 ? atoi(argv[4]) : 600;
         const int switches = argc > 5 ? atoi(argv[5]) : 2, resizes = argc > 6 ? atoi(argv[6]) : 0;
         const int modes = argc > 7 ? atoi(argv[7]) : 0;
+        const uint32_t end = argc > 8 ? atoi(argv[8]) : 0;
+        const bool nr = argc > 9 && atoi(argv[9]) != 0;
         // the scene's sizes and frame count, from sequence.json (no JSON parser needed for three numbers)
         const std::string seq(reinterpret_cast<const char*>(read_file(scene + "/sequence.json").data()));
         auto pair = [&](const char* key, uint32_t& a, uint32_t& b)
@@ -149,6 +157,7 @@ int main(int argc, char** argv)
         auto acoMissing = (const std::string& (*) ()) symbol(opti, L"OpenNrRr::AcoMissing");
         auto setMode = modes ? (void (*)(const char*)) symbol(opti, L"OpenNrRr::SetMode") : nullptr;
         auto fastState = (int (*)()) symbol(opti, L"OpenNrRr::FastModeState");
+        auto nrStatus = nr ? (std::string (*)()) symbol(opti, L"OpenNrRr::DenoisedNrStatus") : nullptr;
 
         IDXGIFactory6* f = nullptr;
         check(CreateDXGIFactory2(0, IID_PPV_ARGS(&f)), "CreateDXGIFactory2");
@@ -320,14 +329,17 @@ int main(int argc, char** argv)
         // -1 any
         auto run = [&](const char* phase, uint32_t want, int mode = -1) -> bool
         {
-            int readyFrames = -1;
+            int readyFrames = -1, nrFrames = 0, refusedFrames = 0;
+            int64_t start = -1; // end: the frame the scene starts on
+            std::string lastNr;
             uint32_t lastCompiler = 99, lastState = 99;
             int lastFast = 99;
             const auto t0 = std::chrono::steady_clock::now();
             for (int i = 0; i < maxFrames; ++i, ++frame)
             {
+                const uint32_t sf = end == 0 ? frame % nf : start < 0 ? 0 : uint32_t(frame - start) % nf;
                 char n[32];
-                snprintf(n, sizeof n, "/%04u.raw", frame % nf);
+                snprintf(n, sizeof n, "/%04u.raw", sf);
                 for (const auto& g : guides)
                 {
                     // a static guide (the exposure) has only its first frame
@@ -343,7 +355,7 @@ int main(int argc, char** argv)
                 p->Set(NVSDK_NGX_Parameter_Jitter_Offset_Y, 0.0f);
                 p->Set(NVSDK_NGX_Parameter_MV_Scale_X, 1.0f);
                 p->Set(NVSDK_NGX_Parameter_MV_Scale_Y, 1.0f);
-                p->Set(NVSDK_NGX_Parameter_Reset, frame % nf == 0 ? 1 : 0);
+                p->Set(NVSDK_NGX_Parameter_Reset, sf == 0 ? 1 : 0);
                 p->Set(NVSDK_NGX_Parameter_DLSS_Render_Subrect_Dimensions_Width, rw);
                 p->Set(NVSDK_NGX_Parameter_DLSS_Render_Subrect_Dimensions_Height, rh);
                 p->Set(NVSDK_NGX_Parameter_DLSS_Pre_Exposure, 1.0f);
@@ -375,10 +387,27 @@ int main(int argc, char** argv)
                            in.compiler_message[0] ? ", ACO not used: " : "", in.compiler_message, fast, in.message);
                     lastCompiler = in.compiler, lastState = in.state, lastFast = fast;
                 }
+                if (nrStatus)
+                {
+                    const std::string status = nrStatus();
+                    if (status != lastNr)
+                        printf("  %s frame %u: NR on the denoised image: %s\n", phase, frame, status.c_str());
+                    lastNr = status;
+                    nrFrames = status.ends_with(": running") ? nrFrames + 1 : 0;
+                    refusedFrames = status.rfind("not running", 0) == 0 ? refusedFrames + 1 : 0;
+                    if (refusedFrames > after)
+                    {
+                        printf("%s: FAIL, NR on the denoised image %s\n", phase, status.c_str());
+                        return false;
+                    }
+                }
                 if (readyFrames < 0 && have && in.state == ONR_RR_STATE_READY && (in.compiler != 0) == (want != 0) &&
                     (mode < 0 || fast == mode))
                     readyFrames = 0;
-                if (readyFrames >= 0 && ++readyFrames > after)
+                const bool settled = readyFrames >= 0 && ++readyFrames > after && (!nrStatus || nrFrames > after);
+                if (settled && end != 0 && start < 0)
+                    start = readyFrames % 8 == 0 ? int64_t(frame) + 1 : -1;
+                else if (settled && (end == 0 || frame - start + 1 == end))
                 {
                     uint8_t* m = nullptr;
                     check(rb->Map(0, nullptr, reinterpret_cast<void**>(&m)), "map rb");
@@ -397,7 +426,7 @@ int main(int argc, char** argv)
                     }
                     rb->Unmap(0, nullptr);
                     printf("%s: OK at frame %u, output hash %016llx (scene frame %u), %ux%u, process VRAM %.0f MB\n", phase,
-                           frame, (unsigned long long) hash, frame % nf, ow, oh, vramMb());
+                           frame, (unsigned long long) hash, sf, ow, oh, vramMb());
                     ++frame;
                     return true;
                 }
