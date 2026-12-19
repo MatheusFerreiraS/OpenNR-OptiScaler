@@ -394,6 +394,8 @@ bool OpenSrFeatureVk::InitInternal(VkCommandBuffer InCmdBuffer, NVSDK_NGX_Parame
              DepthInverted() ? "reversed Z" : "standard Z", LowResMV() ? "render-size" : "display-size",
              JitteredMV() ? "jittered" : "not jittered", OsrAutoExposure() ? "auto" : "the game's texture",
              wstring_to_string(dlss));
+    LOG_WARN("OpenSR on Vulkan is experimental: in some games it costs several times its D3D12 time (Red Dead Redemption 2, "
+             "1080p Quality on an RX 9070 XT: K 2.8 ms, M 14.6 ms against 0.76 / 1.15 on D3D12); compare the GPU time with FSR");
 
     SetInit(true);
     return true;

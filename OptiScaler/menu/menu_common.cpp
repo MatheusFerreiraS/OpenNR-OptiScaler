@@ -4826,6 +4826,9 @@ void MenuCommon::RenderActiveUpscalerSettings(RenderMenuContext& ctx)
                     ImGui::TextWrapped("%s", info.message);
             }
 
+            if (state.api == Vulkan)
+                ImGui::TextDisabled("OpenSR: %s", "experimental on Vulkan, in some games it costs several times its D3D12 time");
+
             ImGui::TextDisabled("Weights: %s", OpenSr::DlssShown().c_str());
             ImGui::Spacing();
             ImGui::Spacing();
