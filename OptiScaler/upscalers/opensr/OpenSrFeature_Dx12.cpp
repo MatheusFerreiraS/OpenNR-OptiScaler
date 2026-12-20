@@ -8,6 +8,7 @@
 #include <imgui/ImGuiNotify.hpp>
 #include <dlssnr/amd/AmdBridge.h>
 #include <dlssnr/submission/InteropList.h>
+#include <dlssnr/backend/Selector.h>
 
 #include <cmath>
 #include <filesystem>
@@ -494,6 +495,15 @@ bool OpenSrFeatureDx12::InitInternal(ID3D12GraphicsCommandList* InCommandList, N
         ScopedNoReShadeLayer noReShadeLayer {};
         ScopedCreatingD3DDevice creatingDevice {};
         ScopedSkipSpoofingGlobal skipSpoofing {};
+        // vkd3d-proton's BeginVkCommandBufferInterop takes only its own lists: the runtime's list stays native when
+        // our proxy is armed (mochizuki or OpenRR)
+        std::optional<DlssNr::Submission::SuppressProxyWrap> nativeLists;
+        if (IdentifyGpu::getPrimaryGpu().d3d12IsVkd3dProton)
+        {
+            nativeLists.emplace();
+            LOG_INFO("OpenSR on vkd3d-proton: the runtime's lists are made native (game's lists proxied: {})",
+                     DlssNr::Backend::SubmissionHooksWanted());
+        }
         rc = s_api.Create(&info, &_context);
     }
 
