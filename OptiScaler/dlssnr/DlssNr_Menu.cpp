@@ -29,9 +29,27 @@
 #include <cstring>
 
 #include <menu/i18n/MenuLocaleImGui.h>
+#include <upscalers/opennr_rr/OpenNrRrFeature_Dx12.h>
 
 namespace DlssNr
 {
+
+// With OpenRR running Ray Reconstruction, NR is mochizuki on its denoised image and the bridge never sees a frame:
+// its status would stay at "waiting for an upscaler frame". Empty when OpenRR is not the current feature.
+static std::string OpenRrNrStatus()
+{
+    const auto feature = State::Instance().currentFeature;
+    if (feature == nullptr || feature->GetUpscalerType() != Upscaler::OpenNrRr)
+        return {};
+    const auto status = OpenNrRr::DenoisedNrStatus();
+    return "OpenRR's denoised image: " + (status.empty() ? std::string("NrOnDenoised is off") : status);
+}
+
+static std::string BridgeStatus()
+{
+    const auto openRr = OpenRrNrStatus();
+    return openRr.empty() ? DlssNr::AmdBridge::Status() : openRr;
+}
 
 // The "(?)" marker every control carries, matching the rest of the menu.
 static void HelpMarker(const char* tip)
@@ -680,6 +698,12 @@ static void MochizukiBuildProgress(Config* config, uint32_t network)
                                "Checking the RX 7000 network: on a new driver every pipeline is compiled"
                                "\nonce apart from the game first. This takes 1 to 2 minutes; NR shows"
                                "\nwhen it is ready.");
+        // RADV compiles the network itself (no prebuilt pipelines on Linux): about 3 minutes the first time
+        else if (Util::IsWine())
+            ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.0f, 1.0f),
+                               "Building the network: NR shows when it is ready. On Linux the first build"
+                               "\ncompiles every pipeline in the driver and takes a few minutes; the next"
+                               "\nstarts read them from the pipeline cache.");
         else
             ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.0f, 1.0f),
                                "Building the network: NR shows when it is ready. The first build in a"
@@ -1221,7 +1245,7 @@ void RenderMenu(Config* config, float menuResScale)
 
             if (ImGui::TreeNode("Info"))
             {
-                ImGui::TextWrapped("%s", DlssNr::AmdBridge::Status().c_str());
+                ImGui::TextWrapped("%s", BridgeStatus().c_str());
                 VulkanSeamLine();
                 ImGui::TextWrapped("Runs before Super Resolution only, so a game driving Ray Reconstruction"
                                    " gets no NR. Built for a render resolution of 1080p or less.");
@@ -1564,7 +1588,7 @@ void RenderMenu(Config* config, float menuResScale)
             if (auto section = ScopedCollapsingHeader("Info##mzsection"); section.IsHeaderOpen())
             {
                 ScopedIndent indent {};
-                ImGui::TextWrapped("%s", DlssNr::AmdBridge::Status().c_str());
+                ImGui::TextWrapped("%s", BridgeStatus().c_str());
                 VulkanSeamLine();
                 if (const auto runtimeStatus = DlssNr::AmdBridge::RuntimeStatus(); !runtimeStatus.empty())
                     ImGui::TextWrapped("%s", runtimeStatus.c_str());
@@ -2123,7 +2147,7 @@ void RenderMenu(Config* config, float menuResScale)
                 }
                 else
                 {
-                    ImGui::TextWrapped("%s", DlssNr::AmdBridge::Status().c_str());
+                    ImGui::TextWrapped("%s", BridgeStatus().c_str());
                     VulkanSeamLine();
                 }
                 ImGui::TextWrapped("AMD HIP backend. Each pass owns independent temporal history. More passes increase "
@@ -2254,6 +2278,11 @@ void RenderMenu(Config* config, float menuResScale)
             // mochizuki builds its network on its first frames; until then IsRunning says no
             else if (MochizukiNrInfo info {}; DlssNr::Backend::LmxxfBackend::MochizukiInfo(info) && info.building)
                 ImGui::TextUnformatted("Building the network; frames pass through until it is ready.");
+            else if (const auto openRr = OpenRrNrStatus(); !openRr.empty())
+                ImGui::TextWrapped("%s", openRr.c_str());
+            // the runtime has frames but cannot run on them (no split here, for one): say why, not "waiting"
+            else if (const auto status = DlssNr::AmdBridge::Status(); status.find("NO NR") != std::string::npos)
+                ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.3f, 1.0f), "%s", status.c_str());
             else if (enabled)
                 ImGui::TextUnformatted("Waiting for the upscaler to run.");
         }
