@@ -78,7 +78,14 @@ const char* LinuxUnavailableNote()
 
 bool OpenNrRrSplits()
 {
-    static const bool split = !IdentifyGpu::getPrimaryGpu().d3d12IsVkd3dProton;
+    // Under Proton the device can reach HookToDevice before hkD3D12CreateDevice ran the vkd3d-proton check (seen in
+    // Cyberpunk with dxgi=n,b): run it here, or the flag still reads false and the game's lists get our proxy
+    static const bool split = []
+    {
+        if (Util::IsWine())
+            IdentifyGpu::updateD3d12Capabilities();
+        return !IdentifyGpu::getPrimaryGpu().d3d12IsVkd3dProton;
+    }();
     return split;
 }
 
