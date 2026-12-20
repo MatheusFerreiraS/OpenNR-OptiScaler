@@ -541,6 +541,20 @@ void IdentifyGpu::updateD3d12Capabilities(D3d12Proxy::PFN_D3D12CreateDevice o_D3
             else
                 pD3D12CreateDevice = D3d12Proxy::D3D12CreateDevice_();
 
+            {
+                // A stale entry point here crashed the first start of Cyberpunk under Proton
+                HMODULE owner = nullptr;
+                wchar_t ownerPath[MAX_PATH] {};
+                if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                                           GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                                       (LPCWSTR) pD3D12CreateDevice, &owner))
+                    GetModuleFileNameW(owner, ownerPath, MAX_PATH);
+
+                LOG_INFO("D3D12 probe device through {:X} ({}), d3d12.dll at {:X}", (size_t) pD3D12CreateDevice,
+                         ownerPath[0] ? wstring_to_string(ownerPath) : "no module, a hook trampoline",
+                         (size_t) D3d12Proxy::Module());
+            }
+
             // D3D12 device is needed to be able to query amdxc and check for vkd3d-proton
             ScopedCreatingD3DDevice scopedCreating {};
             ScopedSkipVulkanHooks skipVulkanHooks {};
