@@ -92,6 +92,8 @@ bool OpenNrRrSplits()
 // The runtimes that run between the two halves of the game's command list need the split: lmxxf, mochizuki and
 // OpenRR. Like NrBackend, OpenRR's and NR's Enabled count as the game started with them: NR off at launch leaves
 // the game's lists unwrapped for the session. OpenRR is on by default, so it only counts with its runtime installed.
+// Under Proton OpenRR does not arm them (vkd3d-proton), so mochizuki counts with NR off too: NR switched on in the
+// menu then finds the split, as it does on Windows through OpenRR.
 bool SubmissionHooksWanted()
 {
     static const bool openNrRr = []
@@ -102,6 +104,14 @@ bool SubmissionHooksWanted()
     }();
     static const bool nr = Config::Instance()->DlssNrEnabled.value_or_default();
     const auto kind = ActiveKindFromConfig();
+    if (kind == Kind::Mochizuki && !nr && Util::IsWine())
+    {
+        static std::atomic<bool> logged { false };
+        if (!logged.exchange(true))
+            LOG_INFO("Proton: NrBackend=mochizuki with NR off at start: the submission hooks are armed anyway, so NR "
+                     "can be switched on in the menu");
+        return true;
+    }
     return (nr && ((LmxxfWired() && kind == Kind::Lmxxf) || kind == Kind::Mochizuki)) || (openNrRr && OpenNrRrSplits());
 }
 
