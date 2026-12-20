@@ -2251,6 +2251,9 @@ void RenderMenu(Config* config, float menuResScale)
                 ImGui::TextDisabled("Pick an upscaler marked w/Dx12 above, or Save Settings and restart: with NR on, "
                                     "the game starts on the w/Dx12 one.");
             }
+            // mochizuki builds its network on its first frames; until then IsRunning says no
+            else if (MochizukiNrInfo info {}; DlssNr::Backend::LmxxfBackend::MochizukiInfo(info) && info.building)
+                ImGui::TextUnformatted("Building the network; frames pass through until it is ready.");
             else if (enabled)
                 ImGui::TextUnformatted("Waiting for the upscaler to run.");
         }
