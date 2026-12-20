@@ -41,6 +41,7 @@ enum class GameQuirk : uint64_t
                          // for every upscaleSize change (Split Fiction)
     DeferStreamlineUntilRenderApi, // RDR2 creates D3D12 probe devices even when rendering with Vulkan
     MenuClicksFromLowLevelHook,    // Menu clicks only reach a low-level mouse hook (Assetto Corsa with CSP)
+    NvngxSwapchainUpgrade,    // FG Input Nvngx: DLSS-G only sees swapchains that are created through Streamline
     // Don't forget to add the new entry to printQuirks
     _
 };

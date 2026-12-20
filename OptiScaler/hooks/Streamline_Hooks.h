@@ -18,6 +18,8 @@
 
 #include "Hook_Utils.h"
 
+#include <dxgi1_2.h>
+
 struct NVSDK_NGX_Parameter;
 
 struct Adapter
@@ -280,6 +282,9 @@ class StreamlineHooks
     static void unhookInterposer();
     static void forgetInterposer();
     static void hookInterposer(HMODULE slInterposer);
+    // FG Input Nvngx: DLSS-G only sees swapchains that are created through Streamline
+    static bool nvngxUpgrade();
+    static IDXGIFactory2* upgradeFactory(IDXGIFactory* factory);
     static inline HMODULE hookedInterposerModule = nullptr;
 
     // Plugin hooks
