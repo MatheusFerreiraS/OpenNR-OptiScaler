@@ -3761,7 +3761,8 @@ void EvaluateAtSeam(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* par
             // it is routine and stays quiet. Only the seam after it is reported.
             if (postPlacement && beforeSrOnly)
                 ReportSkipOnce(forcePost ? "Ray Reconstruction is active; this AMD NR runtime runs before Super "
-                                           "Resolution only"
+                                           "Resolution only (with OpenRR it runs on OpenRR's denoised image: see "
+                                           "OpenRR's \"mochizuki on the denoised image\" line)"
                                          : "AMD neural: this NR runtime runs before Super Resolution only");
             else if (postPlacement && !forcePost)
                 ReportSkipOnce(forcePost ? "Ray Reconstruction is active; choose \"After the finished frame\" to "
