@@ -233,7 +233,8 @@ bool FeatureProvider_Dx12::ChangeFeature(Upscaler upscaler, ID3D12Device* device
         {
             contextData->featureKey = Upscaler::OpenNrRr;
         }
-        else if (contextData->featureKey == Upscaler::OpenNrRr)
+        // OpenSR picked for Super Resolution marks this handle too; Ray Reconstruction keeps OpenRR (below)
+        else if (contextData->featureKey == Upscaler::OpenNrRr && state.newBackend != Upscaler::OpenSr)
         {
             // Leaving OpenRR, by choice or after a failure: the provider Ray Reconstruction had before it.
             state.newBackend = fsrRrCapable ? Upscaler::FSR_RR : dlssdCapable ? Upscaler::DLSSD : Upscaler::FSR21;
