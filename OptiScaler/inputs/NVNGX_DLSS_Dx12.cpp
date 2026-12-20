@@ -165,10 +165,12 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_Init_Ext(unsigned long long InApp
     _d3d12DeviceDestroyed = false;
     State::Instance().currentD3D12Device = InDevice;
     D3D12Hooks::HookDevice(InDevice);
+    LOG_INFO("Device hooks done");
 
     State::Instance().nvngxDx12Inited = true;
 
     UpscalerInputsDx12::Init(InDevice);
+    LOG_INFO("Init done");
 
     return NVSDK_NGX_Result_Success;
 }
