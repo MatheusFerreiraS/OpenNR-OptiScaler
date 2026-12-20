@@ -279,10 +279,12 @@ class Tracker
     std::unordered_map<uint64_t, uint32_t> suppress_;
 };
 
+// Never destroyed: list releases still reach hkListRelease while the DLL's statics go at process exit (LatencyFleX 2's
+// timing lists under Proton), after a function-local static would already be gone
 inline Tracker& GraphicsTracker()
 {
-    static Tracker tracker;
-    return tracker;
+    static Tracker* tracker = new Tracker();
+    return *tracker;
 }
 
 // List-specific nesting suppresses temporary SR/NR state. Explicit trampoline
