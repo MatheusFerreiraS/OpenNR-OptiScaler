@@ -26,7 +26,17 @@ class D3d12Proxy
     static void Init(HMODULE module = nullptr)
     {
         if (_dll != nullptr)
-            return;
+        {
+            // Streamline loads d3d12.dll as an import of sl.common, unloads all its plugins once and loads them again.
+            // The d3d12.dll we took the entry points from can be gone by then, with another dll at its address.
+            const auto current = ModulePath(_dll);
+            if (_wcsicmp(current.c_str(), _dllPath.c_str()) == 0)
+                return;
+
+            LOG_WARN("d3d12.dll at {:X} is no longer loaded (now: {}), taking its entry points again", (size_t) _dll,
+                     current.empty() ? "nothing" : wstring_to_string(current));
+            Reset();
+        }
 
         if (module == nullptr)
         {
@@ -43,6 +53,21 @@ class D3d12Proxy
 
         if (_dll == nullptr)
             return;
+
+        _dllPath = ModulePath(_dll);
+
+        // Under Proton that unload really happens and d3d12.dll comes back at another address: our entry points and
+        // export hooks would stay in the dead image (on the first start of Cyberpunk, sl.dlss_g took its place and the
+        // GPU probe called into it). Keep the one we hooked loaded, the reloaded plugins then import the same one.
+        if (State::Instance().isRunningOnLinux)
+        {
+            HMODULE pinned = nullptr;
+            if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
+                                   (LPCWSTR) _dll, &pinned))
+                LOG_INFO("Pinned d3d12.dll at {:X}: {}", (size_t) _dll, wstring_to_string(_dllPath));
+            else
+                LOG_WARN("Could not pin d3d12.dll at {:X}: {}", (size_t) _dll, GetLastError());
+        }
 
         _D3D12CreateDevice = (PFN_D3D12CreateDevice) KernelBaseProxy::GetProcAddress_()(_dll, "D3D12CreateDevice");
         _D3D12SerializeRootSignature =
@@ -298,6 +323,28 @@ class D3d12Proxy
 
   private:
     inline static HMODULE _dll = nullptr;
+    inline static std::wstring _dllPath;
+
+    static std::wstring ModulePath(HMODULE module)
+    {
+        wchar_t path[MAX_PATH * 2] {};
+        const auto len = GetModuleFileNameW(module, path, (DWORD) std::size(path));
+        return std::wstring(path, len);
+    }
+
+    static void Reset()
+    {
+        _dll = nullptr;
+        _dllPath.clear();
+        _D3D12CreateDevice = nullptr;
+        _D3D12SerializeRootSignature = nullptr;
+        _D3D12CreateRootSignatureDeserializer = nullptr;
+        _D3D12SerializeVersionedRootSignature = nullptr;
+        _D3D12CreateVersionedRootSignatureDeserializer = nullptr;
+        _D3D12GetDebugInterface = nullptr;
+        _D3D12EnableExperimentalFeatures = nullptr;
+        _D3D12GetInterface = nullptr;
+    }
 
     inline static PFN_D3D12CreateDevice _D3D12CreateDevice = nullptr;
     inline static PFN_D3D12SerializeRootSignature _D3D12SerializeRootSignature = nullptr;

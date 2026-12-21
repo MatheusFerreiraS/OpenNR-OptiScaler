@@ -23,7 +23,9 @@ IDXGIVkInteropDevice : public IUnknown
     virtual void STDMETHODCALLTYPE GetSubmissionQueue(VkQueue * pQueue, uint32_t* pQueueFamilyIndex) = 0;
 };
 
-std::atomic<std::shared_ptr<Lfx2Device>> active_instance;
+// Never destroyed: at process exit the D3D12 timing objects would be released from the DLL's static teardown, into
+// hooks and a runtime already going (Cyberpunk's crash reporter on every exit under Proton)
+std::atomic<std::shared_ptr<Lfx2Device>>& active_instance = *new std::atomic<std::shared_ptr<Lfx2Device>>();
 
 // Out of band queues are set apart before any output runs
 std::mutex out_of_band_mutex;

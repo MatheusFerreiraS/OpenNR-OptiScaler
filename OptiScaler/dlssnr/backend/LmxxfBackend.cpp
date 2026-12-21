@@ -947,9 +947,13 @@ ID3D12Resource* LmxxfBackend::Record(ID3D12GraphicsCommandList* cmd, const AmdPr
                                                  reinterpret_cast<void**>(&logical))) ||
                       !logical))
     {
+        // Not armed: NR (and, off Proton, OpenRR) was off at the start, so no list of this session is split
+        const bool armed = DlssNr::Submission::Hooks::IsArmed();
         if (!boundaryLogged)
         {
             boundaryLogged = true;
+            LOG_WARN("lmxxf: no split here: submission hooks armed {}, proxy wrap {}", armed,
+                     DlssNr::Submission::Hooks::ProxyWrapEnabled());
             // Whose list it is: the module its methods come from (the driver's for a native list).
             HMODULE owner = nullptr;
             char name[MAX_PATH] {};
@@ -960,7 +964,9 @@ ID3D12Resource* LmxxfBackend::Record(ID3D12GraphicsCommandList* cmd, const AmdPr
                      "swapchain by a module not taken for the game's; frames on it get no NR (logged once)",
                      (size_t) cmd, name);
         }
-        return declineFrame("lmxxf: same-frame boundary unavailable (original Color; NO NR)");
+        return declineFrame(armed ? "lmxxf: same-frame boundary unavailable (original Color; NO NR)"
+                                  : "lmxxf: the game's lists are not split this session; restart the game with NR on "
+                                    "(NO NR)");
     }
     const bool ineligible = logical && logical->IsSplitIneligible();
     char status[160] {};
