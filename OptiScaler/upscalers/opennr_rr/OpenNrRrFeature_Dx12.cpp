@@ -168,7 +168,10 @@ DenoisedNr& Denoised()
 // D3D12 backend, and a picture format the composite can write.
 bool OnOutputFromConfig(const OnrRrFrame& frame)
 {
-    if (_stricmp(Config::Instance()->OpenNrRrNrImage.value_or_default().c_str(), "output") != 0 || Denoised().outputFailed)
+    // vkd3d-proton: the runtime's Record gives no denoised image, so the output is the only image NR can run on
+    if ((!IdentifyGpu::getPrimaryGpu().d3d12IsVkd3dProton &&
+         _stricmp(Config::Instance()->OpenNrRrNrImage.value_or_default().c_str(), "output") != 0) ||
+        Denoised().outputFailed)
         return false;
     const auto format = AmdPreSr::ReadFormat(static_cast<ID3D12Resource*>(frame.output.resource)->GetDesc().Format);
     return OpenNrRrOutputNr::PictureFormat(format);
@@ -1431,6 +1434,11 @@ bool OpenNrRrFeatureDx12::EvaluateD3d12(ID3D12GraphicsCommandList* InCommandList
     void* job = nullptr;
     // edit is off when the list cannot be split
     const bool onOutput = edit != ONR_RR_EDIT_OFF && OnOutputFromConfig(frame);
+    if (edit != ONR_RR_EDIT_OFF && !onOutput && IdentifyGpu::getPrimaryGpu().d3d12IsVkd3dProton)
+    {
+        why = "on vkd3d-proton OpenRR gives no denoised image, and NR on its output is off (the output's format, or it failed)";
+        edit = ONR_RR_EDIT_OFF;
+    }
     const uint32_t hop = onOutput ? uint32_t(ONR_RR_EDIT_OFF) : edit;
 
     if (const int32_t rc = s_record(_context, &frame, DlssNr::Submission::InteropList(list), hop,

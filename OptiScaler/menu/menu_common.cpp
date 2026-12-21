@@ -4857,16 +4857,21 @@ void MenuCommon::RenderActiveUpscalerSettings(RenderMenuContext& ctx)
                             "image is; the RR keeps its own history.");
 
                 const char* nrImages[] = { "Denoised", "Output (experiment)" };
-                int nrImage = config->OpenNrRrNrImage.value_or_default() == "output" ? 1 : 0;
+                // vkd3d-proton: OpenRR gives no denoised image there, the NR always reads the output
+                const bool outputOnly = IdentifyGpu::getPrimaryGpu().d3d12IsVkd3dProton;
+                int nrImage = outputOnly || config->OpenNrRrNrImage.value_or_default() == "output" ? 1 : 0;
                 ImGui::PushItemWidth(150.0f * menuResScale);
+                ImGui::BeginDisabled(outputOnly);
                 if (ImGui::Combo("NR image", &nrImage, nrImages, 2))
                     config->OpenNrRrNrImage = nrImage == 1 ? "output" : "denoised";
+                ImGui::EndDisabled();
                 ImGui::PopItemWidth();
                 ShowTooltip("What the NR reads, D3D12 backend.\n"
                             "Denoised: the network's image before its temporal post; the change is kept with RR's own\n"
                             "vectors and gates.\n"
                             "Output: RR's finished picture at the render size, without jitter; the change goes back on\n"
-                            "that picture with a history on OptiScaler's side.");
+                            "that picture with a history on OptiScaler's side.\n"
+                            "On Linux (vkd3d-proton) it is always the output.");
 
                 float deltaRate = config->OpenNrRrNrDeltaRate.value_or_default();
                 ImGui::PushItemWidth(150.0f * menuResScale);
