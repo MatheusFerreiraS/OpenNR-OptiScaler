@@ -387,6 +387,8 @@ void StartBuild(ID3D12Device* device, uint32_t width, uint32_t height, DXGI_FORM
             OfgResult result;
             {
                 ScopedNoReShadeLayer noReShadeLayer {};
+                // on Proton the runtime checks the GPU through Vulkan: the real one, on this thread only
+                ScopedSkipSpoofingThread skipSpoofing {};
                 result = s_create(&ci, &ctx);
             }
             const LUID luid = device->GetAdapterLuid();
