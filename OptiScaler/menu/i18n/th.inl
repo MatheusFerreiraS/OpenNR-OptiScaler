@@ -719,6 +719,7 @@
 { "FSR FG Settings", "การตั้งค่า FSR FG" },
 { "FSR hooks", "Hook ของ FSR" },
 { "FSR-RR Advanced Settings", "การตั้งค่าขั้นสูงของ FSR-RR" },
+{ "FSR-RR did not start, see the log", "FSR-RR ไม่เริ่มทำงาน ดู log" },
 { "FSR3/4-FG, RDNA4 autoupgrades to FSR4-FG\n\nFSR4-FG sometimes better/worse than XeFG", "FSR3/4-FG, RDNA4 อัปเกรดเป็น FSR4-FG อัตโนมัติ\n\nFSR4-FG บางครั้งดีกว่า/แย่กว่า XeFG" },
 { "FSR4 DP4a wenETA, AMD plz", "FSR4 DP4a wenETA, AMD plz" },
 { "FSR4 Model", "โมเดล FSR4" },

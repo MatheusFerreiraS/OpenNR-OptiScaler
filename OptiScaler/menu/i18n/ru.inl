@@ -719,6 +719,7 @@
 { "FSR FG Settings", "Настройки FSR FG" },
 { "FSR hooks", "Хуки FSR" },
 { "FSR-RR Advanced Settings", "Расширенные настройки FSR-RR" },
+{ "FSR-RR did not start, see the log", "FSR-RR не запустился, смотрите лог" },
 { "FSR3/4-FG, RDNA4 autoupgrades to FSR4-FG\n\nFSR4-FG sometimes better/worse than XeFG", "FSR3/4-FG, на RDNA4 автоматически апгрейдится до FSR4-FG\n\nFSR4-FG иногда лучше, иногда хуже XeFG" },
 { "FSR4 DP4a wenETA, AMD plz", "FSR4 DP4a wenETA, AMD plz" },
 { "FSR4 Model", "Модель FSR4" },

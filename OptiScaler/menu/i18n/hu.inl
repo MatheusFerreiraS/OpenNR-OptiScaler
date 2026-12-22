@@ -719,6 +719,7 @@
 { "FSR FG Settings", "FSR FG beállítások" },
 { "FSR hooks", "FSR hookok" },
 { "FSR-RR Advanced Settings", "FSR-RR haladó beállítások" },
+{ "FSR-RR did not start, see the log", "Az FSR-RR nem indult el, lásd a naplót" },
 { "FSR3/4-FG, RDNA4 autoupgrades to FSR4-FG\n\nFSR4-FG sometimes better/worse than XeFG", "FSR3/4-FG, RDNA4-en automatikusan FSR4-FG-re vált\n\nAz FSR4-FG néha jobb/rosszabb, mint az XeFG" },
 { "FSR4 DP4a wenETA, AMD plz", "FSR4 DP4a wenETA, AMD plz" },
 { "FSR4 Model", "FSR4 modell" },

@@ -719,6 +719,7 @@
 { "FSR FG Settings", "FSR FG 设置" },
 { "FSR hooks", "FSR 挂钩" },
 { "FSR-RR Advanced Settings", "FSR-RR 高级设置" },
+{ "FSR-RR did not start, see the log", "FSR-RR 未能启动，请查看日志" },
 { "FSR3/4-FG, RDNA4 autoupgrades to FSR4-FG\n\nFSR4-FG sometimes better/worse than XeFG", "FSR3/4-FG，RDNA4 会自动升级到 FSR4-FG\n\nFSR4-FG 有时比 XeFG 好，有时更差" },
 { "FSR4 DP4a wenETA, AMD plz", "FSR4 DP4a 啥时候出，AMD 求你了" },
 { "FSR4 Model", "FSR4 模型" },
