@@ -10,12 +10,17 @@
 // c / (1 + c) without IsHDR; motion vectors at output size from the nearest render pixel, in output pixels, without
 // MVLowRes; no depth), so the output compares byte for byte with the runtime driven alone.
 //
+// --debug: the D3D12 debug layer, any error fails the run. --rtuav: the game keeps the colour as a render
+// target and the motion vectors as a UAV, as Unreal's NGX plugin does. --unreal: the engine type given to NGX is Unreal.
+// Copied as Smoke-Win64-Shipping.exe, and built with a version resource, OptiScaler takes it for an Unreal game by name.
+//
 // The folder holds OptiScaler.dll, OptiScaler.ini ([OpenSR] Enabled=true, sharpening and output scaling off),
 // OpenSrRuntime.dll and opensr\ (kernels and an nvngx_dlss*.dll). Exit code 0 when every frame ran through OpenSR.
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <d3d12.h>
+#include <d3d12sdklayers.h>
 #include <dxgi1_6.h>
 
 #include <nvsdk_ngx.h>
@@ -106,7 +111,7 @@ int main(int argc, char** argv)
         int flags = NVSDK_NGX_DLSS_Feature_Flags_IsHDR | NVSDK_NGX_DLSS_Feature_Flags_MVLowRes |
                     NVSDK_NGX_DLSS_Feature_Flags_DepthInverted;
         uint32_t sw = rw, sh = rh;
-        bool ldr = false, mvhi = false, nodepth = false;
+        bool ldr = false, mvhi = false, nodepth = false, debug = false, rtuav = false, unreal = false;
         for (int i = 9; i < argc; ++i)
         {
             if (!strcmp(argv[i], "--flags") && i + 1 < argc)
@@ -119,6 +124,12 @@ int main(int argc, char** argv)
                 mvhi = true, flags &= ~NVSDK_NGX_DLSS_Feature_Flags_MVLowRes;
             else if (!strcmp(argv[i], "--nodepth"))
                 nodepth = true;
+            else if (!strcmp(argv[i], "--debug"))
+                debug = true;
+            else if (!strcmp(argv[i], "--rtuav"))
+                rtuav = true;
+            else if (!strcmp(argv[i], "--unreal"))
+                unreal = true;
         }
         std::vector<float> jit;
         {
@@ -134,13 +145,20 @@ int main(int argc, char** argv)
         if (!opti)
             throw std::runtime_error("OptiScaler.dll did not load");
         auto init = (NVSDK_NGX_Result (*)(unsigned long long, const wchar_t*, ID3D12Device*, NVSDK_NGX_Version)) GetProcAddress(opti, "NVSDK_NGX_D3D12_Init");
+        auto initProject = (NVSDK_NGX_Result (*)(const char*, NVSDK_NGX_EngineType, const char*, const wchar_t*, ID3D12Device*, NVSDK_NGX_Version, const NVSDK_NGX_FeatureCommonInfo*)) GetProcAddress(opti, "NVSDK_NGX_D3D12_Init_ProjectID");
         auto alloc = (decltype(&NVSDK_NGX_D3D12_AllocateParameters)) GetProcAddress(opti, "NVSDK_NGX_D3D12_AllocateParameters");
         auto create = (decltype(&NVSDK_NGX_D3D12_CreateFeature)) GetProcAddress(opti, "NVSDK_NGX_D3D12_CreateFeature");
         auto evaluate = (decltype(&NVSDK_NGX_D3D12_EvaluateFeature)) GetProcAddress(opti, "NVSDK_NGX_D3D12_EvaluateFeature");
         auto release = (decltype(&NVSDK_NGX_D3D12_ReleaseFeature)) GetProcAddress(opti, "NVSDK_NGX_D3D12_ReleaseFeature");
         auto shutdown = (decltype(&NVSDK_NGX_D3D12_Shutdown1)) GetProcAddress(opti, "NVSDK_NGX_D3D12_Shutdown1");
-        if (!init || !alloc || !create || !evaluate || !release || !shutdown)
+        if (!init || !initProject || !alloc || !create || !evaluate || !release || !shutdown)
             throw std::runtime_error("OptiScaler.dll lacks the NGX D3D12 exports");
+
+        if (ID3D12Debug* layer = nullptr; debug)
+        {
+            check(D3D12GetDebugInterface(IID_PPV_ARGS(&layer)), "D3D12GetDebugInterface");
+            layer->EnableDebugLayer();
+        }
 
         IDXGIFactory6* f = nullptr;
         check(CreateDXGIFactory2(0, IID_PPV_ARGS(&f)), "CreateDXGIFactory2");
@@ -157,6 +175,12 @@ int main(int argc, char** argv)
             throw std::runtime_error("no AMD adapter");
         ID3D12Device* dev = nullptr;
         check(D3D12CreateDevice(ad, D3D_FEATURE_LEVEL_12_0, IID_PPV_ARGS(&dev)), "D3D12CreateDevice");
+        ID3D12InfoQueue* messages = nullptr;
+        if (debug)
+        {
+            check(dev->QueryInterface(IID_PPV_ARGS(&messages)), "ID3D12InfoQueue");
+            messages->SetMessageCountLimit(~0ull);
+        }
         D3D12_COMMAND_QUEUE_DESC qd { D3D12_COMMAND_LIST_TYPE_DIRECT };
         ID3D12CommandQueue* q = nullptr;
         check(dev->CreateCommandQueue(&qd, IID_PPV_ARGS(&q)), "queue");
@@ -182,11 +206,11 @@ int main(int argc, char** argv)
             check(cl->Reset(ca, nullptr), "list reset");
         };
 
-        auto tex = [&](uint32_t w, uint32_t h, DXGI_FORMAT fmt, D3D12_RESOURCE_STATES st)
+        auto tex = [&](uint32_t w, uint32_t h, DXGI_FORMAT fmt, D3D12_RESOURCE_STATES st, D3D12_RESOURCE_FLAGS more = D3D12_RESOURCE_FLAG_NONE)
         {
             D3D12_HEAP_PROPERTIES hp { D3D12_HEAP_TYPE_DEFAULT };
             D3D12_RESOURCE_DESC rd { D3D12_RESOURCE_DIMENSION_TEXTURE2D, 0, w, h, 1, 1, fmt, { 1, 0 },
-                                     D3D12_TEXTURE_LAYOUT_UNKNOWN, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS };
+                                     D3D12_TEXTURE_LAYOUT_UNKNOWN, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS | more };
             ID3D12Resource* r = nullptr;
             check(dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &rd, st, nullptr, IID_PPV_ARGS(&r)), "texture");
             return r;
@@ -203,9 +227,10 @@ int main(int argc, char** argv)
 
         const auto SRV = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
         const auto UAV = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
-        ID3D12Resource* color = tex(rw, rh, DXGI_FORMAT_R16G16B16A16_FLOAT, SRV);
+        const auto colorState = rtuav ? D3D12_RESOURCE_STATE_RENDER_TARGET : SRV, mvState = rtuav ? UAV : SRV;
+        ID3D12Resource* color = tex(rw, rh, DXGI_FORMAT_R16G16B16A16_FLOAT, colorState, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET);
         ID3D12Resource* depth = tex(rw, rh, DXGI_FORMAT_R32_FLOAT, SRV);
-        ID3D12Resource* mv = mvhi ? tex(ow, oh, DXGI_FORMAT_R32G32_FLOAT, SRV) : tex(rw, rh, DXGI_FORMAT_R16G16_FLOAT, SRV);
+        ID3D12Resource* mv = mvhi ? tex(ow, oh, DXGI_FORMAT_R32G32_FLOAT, mvState) : tex(rw, rh, DXGI_FORMAT_R16G16_FLOAT, mvState);
         ID3D12Resource* expo = tex(1, 1, DXGI_FORMAT_R32_FLOAT, SRV);
         ID3D12Resource* out = tex(ow, oh, DXGI_FORMAT_R16G16B16A16_FLOAT, UAV);
         const uint64_t cp = (uint64_t(rw) * 8 + 255) & ~255ull, dp = (uint64_t(rw) * 4 + 255) & ~255ull;
@@ -214,7 +239,7 @@ int main(int argc, char** argv)
         const uint32_t opitch = (ow * 8 + 255) & ~255u;
         ID3D12Resource* rb = buf(uint64_t(opitch) * oh, D3D12_HEAP_TYPE_READBACK, D3D12_RESOURCE_STATE_COPY_DEST);
 
-        auto upload = [&](uint64_t off, ID3D12Resource* t, const std::vector<uint8_t>& data, uint32_t w, uint32_t h, uint32_t bpp)
+        auto upload = [&](uint64_t off, ID3D12Resource* t, const std::vector<uint8_t>& data, uint32_t w, uint32_t h, uint32_t bpp, D3D12_RESOURCE_STATES st)
         {
             const uint32_t pitch = (w * bpp + 255) & ~255u;
             uint8_t* m = nullptr;
@@ -222,7 +247,7 @@ int main(int argc, char** argv)
             for (uint32_t y = 0; y < h; ++y)
                 memcpy(m + off + uint64_t(y) * pitch, data.data() + uint64_t(y) * w * bpp, size_t(w) * bpp);
             up->Unmap(0, nullptr);
-            D3D12_RESOURCE_BARRIER b = tr(t, SRV, D3D12_RESOURCE_STATE_COPY_DEST);
+            D3D12_RESOURCE_BARRIER b = tr(t, st, D3D12_RESOURCE_STATE_COPY_DEST);
             cl->ResourceBarrier(1, &b);
             D3D12_RESOURCE_DESC rd = t->GetDesc();
             D3D12_PLACED_SUBRESOURCE_FOOTPRINT fp {};
@@ -236,7 +261,11 @@ int main(int argc, char** argv)
             cl->ResourceBarrier(1, &b);
         };
 
-        ngx(init(0x5e5e, L".", dev, NVSDK_NGX_Version_API), "NVSDK_NGX_D3D12_Init");
+        if (unreal)
+            ngx(initProject("5e5e5e5e-0000-4000-8000-000000000000", NVSDK_NGX_ENGINE_TYPE_UNREAL, "5.4", L".", dev, NVSDK_NGX_Version_API, nullptr),
+                "NVSDK_NGX_D3D12_Init_ProjectID");
+        else
+            ngx(init(0x5e5e, L".", dev, NVSDK_NGX_Version_API), "NVSDK_NGX_D3D12_Init");
         NVSDK_NGX_Parameter* p = nullptr;
         ngx(alloc(&p), "AllocateParameters");
         p->Set(NVSDK_NGX_Parameter_Width, rw);
@@ -265,8 +294,8 @@ int main(int argc, char** argv)
                         px[i] = DirectX_f2h(v > 0 ? v / (1.0f + v) : 0.0f);
                     }
             }
-            upload(o_c, color, col, rw, rh, 8);
-            upload(o_d, depth, read_file(kit + "/depth/" + n), rw, rh, 4);
+            upload(o_c, color, col, rw, rh, 8, colorState);
+            upload(o_d, depth, read_file(kit + "/depth/" + n), rw, rh, 4, SRV);
             if (mvhi)
             {
                 std::vector<uint8_t> m = read_file(kit + "/motion_vectors/" + n), o(size_t(ow) * oh * 8);
@@ -279,11 +308,11 @@ int main(int argc, char** argv)
                         const float v[2] = { DirectX_h2f(src[0]) * float(ow) / float(rw), DirectX_h2f(src[1]) * float(oh) / float(rh) };
                         memcpy(o.data() + (size_t(y) * ow + x) * 8, v, 8);
                     }
-                upload(o_m, mv, o, ow, oh, 8);
+                upload(o_m, mv, o, ow, oh, 8, mvState);
             }
             else
-                upload(o_m, mv, read_file(kit + "/motion_vectors/" + n), rw, rh, 4);
-            upload(o_e, expo, read_file(kit + "/exposure/" + n), 1, 1, 4);
+                upload(o_m, mv, read_file(kit + "/motion_vectors/" + n), rw, rh, 4, mvState);
+            upload(o_e, expo, read_file(kit + "/exposure/" + n), 1, 1, 4, SRV);
 
             p->Set(NVSDK_NGX_Parameter_Color, color);
             p->Set(NVSDK_NGX_Parameter_Depth, nodepth ? nullptr : depth);
@@ -326,6 +355,26 @@ int main(int argc, char** argv)
 
         ngx(release(handle), "ReleaseFeature");
         shutdown(dev);
+        if (debug)
+        {
+            uint64_t errors = 0;
+            for (UINT64 i = 0; i < messages->GetNumStoredMessages(); ++i)
+            {
+                SIZE_T size = 0;
+                messages->GetMessage(i, nullptr, &size);
+                std::vector<char> data(size);
+                auto* m = reinterpret_cast<D3D12_MESSAGE*>(data.data());
+                if (FAILED(messages->GetMessage(i, m, &size)))
+                    continue;
+                if (m->Severity > D3D12_MESSAGE_SEVERITY_ERROR)
+                    continue;
+                if (errors++ < 4)
+                    printf("debug layer: %s\n", m->pDescription);
+            }
+            printf("%llu debug layer errors\n", errors);
+            if (errors)
+                throw std::runtime_error("the debug layer found errors");
+        }
         printf("ok, %d frames\n", nf);
         return 0;
     }
