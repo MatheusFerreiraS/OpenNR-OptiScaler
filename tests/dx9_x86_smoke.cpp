@@ -18,6 +18,7 @@
 //                        holds the cursor in place); the drags then reach their start by relative moves only
 //   --reset-at F WxH     Reset the device to a new size at frame F
 //   --refused-reset      with --reset-at: first ask for a Reset the runtime refuses
+//   --refused-size       the same with a size only the swap chain refuses, and --ex shows with Present
 //   --kill-host-at F     end the host process at frame F; the proxy must start another
 //   --hold-key F0 F1 VK  press VK at F0 and release it at F1; the game must see the release
 //   --ctrl-click-at F X Y  Ctrl + left click at X,Y (client pixels) from frame F on
@@ -517,7 +518,7 @@ int main(int argc, char** argv)
 {
     bool ex = false, native = false, vsync = false, windowThread = false, expectBridged = false, expectFg = false,
          screen = false, expectUnhooked = false, fullscreen = false, secondDevice = false, clip = false,
-         presentRects = false, foreignHook = false, stateBlock = false, refusedReset = false;
+         presentRects = false, foreignHook = false, stateBlock = false, refusedReset = false, refusedSize = false;
     int interval = -1, switchAt = -1, flipEvery = 0, flips = 0, lateRequestAt = -1, lostAt = -1, pan = -1,
         measureAt = -1, measureGap = 0;
     WORD pollVk = 0;
@@ -581,6 +582,8 @@ int main(int argc, char** argv)
             stateBlock = true;
         else if (a == "--refused-reset")
             refusedReset = true;
+        else if (a == "--refused-size")
+            refusedReset = refusedSize = true;
         else if (a == "--foreign-hook")
             foreignHook = true;
         else if (a == "--lose-device-at")
@@ -865,7 +868,8 @@ int main(int argc, char** argv)
             dest { LONG(width / 2), 0, LONG(width), LONG(height) };
         const RECT* from = presentRects ? &source : nullptr;
         const RECT* to = presentRects ? &dest : nullptr;
-        return ex ? deviceEx->PresentEx(from, to, nullptr, nullptr, 0) : device->Present(from, to, nullptr, nullptr);
+        return ex && !refusedSize ? deviceEx->PresentEx(from, to, nullptr, nullptr, 0)
+                                  : device->Present(from, to, nullptr, nullptr);
     };
     auto ShowSecond = [&](int n)
     {
@@ -1197,9 +1201,12 @@ int main(int argc, char** argv)
             if (refusedReset)
             {
                 D3DPRESENT_PARAMETERS bad = params;
-                bad.BackBufferFormat = D3DFMT_DXT1;
+                if (refusedSize)
+                    bad.BackBufferWidth = 100000;
+                else
+                    bad.BackBufferFormat = D3DFMT_DXT1;
                 if (SUCCEEDED(ex ? deviceEx->ResetEx(&bad, nullptr) : device->Reset(&bad)))
-                    return Fail("a Reset to DXT1 was taken");
+                    return Fail("a Reset the runtime should refuse was taken");
             }
             const HRESULT hr = ex ? deviceEx->ResetEx(&params, nullptr) : device->Reset(&params);
             if (FAILED(hr))

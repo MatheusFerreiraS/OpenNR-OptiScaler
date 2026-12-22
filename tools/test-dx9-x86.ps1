@@ -163,6 +163,9 @@ try {
         '--refused-reset') + $screenArg) $null
     Run-Case 'refused-reset-ex' @() (@('--ex', '--frames', '400', '--expect-bridged', '--reset-at', '200',
         '1600x900', '--refused-reset') + $screenArg) $null
+    # A ResetEx only the swap chain refuses writes over the table too: a D3D9Ex game that shows with Present.
+    Run-Case 'refused-size-ex' @() (@('--ex', '--frames', '400', '--expect-bridged', '--reset-at', '200',
+        '1600x900', '--refused-size') + $screenArg) $null
     $nr = @('[DlssNr]', 'Enabled=true', 'PresentWithoutUpscaler=true', 'NrBackend=daniel')
     Run-Case 'nr' $nr (@('--frames', '500', '--expect-bridged', '--key-at', '250', '0x65', '--key-at', '350', '0x65') + $screenArg) {
         param($text)

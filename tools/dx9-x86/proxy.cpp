@@ -349,15 +349,17 @@ void PrepareReset(IDirect3DDevice9* device, D3DPRESENT_PARAMETERS* params)
 
 // BeginStateBlock and a refused Reset write the runtime's methods over the device's table, and so over every hook in
 // it: the game's Presents were not seen again. The slots get back what they held, ours or another module's over ours.
-// The D3D9Ex slots are left alone by both.
+// So does a ResetEx refused by the swap chain. The D3D9Ex slots are left alone by all three.
 template <class Call> HRESULT KeepHooks(IDirect3DDevice9* device, Call call)
 {
     auto table = *reinterpret_cast<void***>(device);
     void* const held[] { table[16], table[17], table[60] };
     const HRESULT result = call();
     for (const auto [slot, ours] : { std::pair { 16, held[0] }, { 17, held[1] }, { 60, held[2] } })
-        if (table[slot] != ours)
-            table[slot] = ours;
+    {
+        void* erased = nullptr;
+        Replace(&table[slot], ours, &erased);
+    }
     return result;
 }
 HRESULT STDMETHODCALLTYPE HookReset(IDirect3DDevice9* device, D3DPRESENT_PARAMETERS* params)
@@ -368,7 +370,7 @@ HRESULT STDMETHODCALLTYPE HookReset(IDirect3DDevice9* device, D3DPRESENT_PARAMET
 HRESULT STDMETHODCALLTYPE HookResetEx(IDirect3DDevice9Ex* device, D3DPRESENT_PARAMETERS* params, D3DDISPLAYMODEEX* mode)
 {
     PrepareReset(device, params);
-    return reset9Ex(device, params, params && params->Windowed ? nullptr : mode);
+    return KeepHooks(device, [&] { return reset9Ex(device, params, params && params->Windowed ? nullptr : mode); });
 }
 
 HRESULT STDMETHODCALLTYPE HookBeginBlock(IDirect3DDevice9* device)
