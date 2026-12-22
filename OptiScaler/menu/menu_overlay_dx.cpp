@@ -862,13 +862,7 @@ void MenuOverlayDx::CleanupRenderTarget(bool clearQueue, HWND hWnd)
     if (clearQueue)
         AmdPresentExperimental::BeforeResize();
 
-    // Same order as Present: the overlay lock (final image) before the menu lock
-    std::unique_lock lock(_overlayMutex, std::defer_lock);
-    if (AmdPresentExperimental::IsTarget())
-        lock.lock();
-
-    std::scoped_lock menuLock(_menuMutex);
-
+    // Before the locks: it waits for the FG output's presents, which take them in Present
     auto fg = State::Instance().currentFG;
     if (fg != nullptr && fg->FrameGenerationContext() != nullptr && fg->IsActive())
     {
@@ -876,6 +870,13 @@ void MenuOverlayDx::CleanupRenderTarget(bool clearQueue, HWND hWnd)
         fg->UpdateTarget();
         fg->Deactivate();
     }
+
+    // Same order as Present: the overlay lock (final image) before the menu lock
+    std::unique_lock lock(_overlayMutex, std::defer_lock);
+    if (AmdPresentExperimental::IsTarget())
+        lock.lock();
+
+    std::scoped_lock menuLock(_menuMutex);
 
     if (_dx11Device)
         CleanupRenderTargetDx11(false);
