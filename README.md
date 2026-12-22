@@ -7,7 +7,7 @@ by open and community runtimes. Everything else OptiScaler does (FSR, XeSS, fram
 This README covers what the fork adds. For OptiScaler itself, see the
 [upstream project](https://github.com/optiscaler/OptiScaler) and its wiki.
 
-Discord: <https://discord.gg/wYhvS3JSHM>
+Discord: <https://discord.gg/2Tvt9KNWTt>
 
 Ko-fi: <https://ko-fi.com/T6T213OVFE>
 
@@ -21,8 +21,13 @@ Ko-fi: <https://ko-fi.com/T6T213OVFE>
 | NR, mochizuki 0.1.1 (Vulkan) | RX 9000; RX 7000, RDNA3 APUs and RX 6000 (INT8) on experimental networks |
 | Ray Reconstruction, OpenRR 0.2.1 | RX 9000 (RX 7000 and RDNA 3.5 experimental), D3D12 and Vulkan games |
 | Ray Reconstruction, FSR-RR (AMD Ray Regeneration) | RX 9000 |
-| Super Resolution, OpenSR 0.1.3 (DLSS SR presets K, L, M) | RX 9000 (RX 7000 and RDNA 3.5 experimental), D3D12 games |
+| Super Resolution, OpenSR 0.1.3 (DLSS SR presets K, L, M) | RX 9000 (RX 7000 and RDNA 3.5 experimental; RX 6000 experimental, preset K only), D3D12 games (Vulkan games experimental, ini only) |
 | Frame generation, OpenFG 0.1.2 (DLSS-FG presets C and A) | RX 9000 (RX 7000 and RDNA 3.5 experimental), D3D12 games; D3D11, Vulkan and 32-bit games experimental |
+
+On **Linux** (experimental) OpenSR, OpenRR, OpenFG and mochizuki run through Proton with Mesa's RADV driver; danielblnc and
+lmxxf need HIP and do not. The installer has a Linux version. Only the RX 9070 XT has been tested; RX 7000 and RX 6000 get the same files as on
+Windows, untested. Steps, limits and logs:
+[docs/LINUX.md](docs/LINUX.md).
 
 ## Install
 
@@ -51,7 +56,8 @@ or downloaded by the installer.
   and [mochizuki0323's Vulkan port](https://gitlab.com/mochizuki0323/DLSSNR-AMD).
 - **NR before upscaling, or on the final image** in games without an upscaler (D3D9, D3D11, D3D12, Vulkan, OpenGL).
 - **OpenSR**: our own DLSS Super Resolution runtime (GPL-3.0-or-later), presets K, L and M built from the game's
-  `nvngx_dlss.dll` 310.5 or newer (310.2 and 310.3 carry K alone). Off by default; settings in `[OpenSR]`.
+  `nvngx_dlss.dll` 310.5 or newer (310.2 and 310.3 carry K alone). D3D12 games. In Vulkan games it is experimental, only with
+  `[OpenSR] Enabled=true`, and much slower in the one game tried (Red Dead Redemption 2). Off by default; settings in `[OpenSR]`.
 - **OpenFG**: our own DLSS Frame Generation runtime (GPL-3.0-or-later), built from the game's `nvngx_dlssg.dll`, up to
   6X (`FGOutput=openfg`). Settings beside `FGOutput` in `[FrameGen]`; D3D11 through the D3D12 bridge, Vulkan (on the
   game's own swapchain with `OpenFGVulkanNative`), final image and 32-bit games are experimental and off by default.
@@ -69,6 +75,8 @@ or downloaded by the installer.
 - **Hardware lines in the FPS overlay** (GPU, CPU and RAM, off by default, `FpsOverlayGpu/Cpu/Ram` in `[Menu]`).
 - **32-bit games**: D3D9, D3D10, D3D11 and OpenGL through the proxies in `x86\` and a 64-bit host
   ([tools/dx9-x86/README.md](tools/dx9-x86/README.md)).
+- **Plugins**: the plugin API is official OptiScaler's (v3), so plugins made for it load here (`LoadAsiPlugins`). The plugin
+  editions of OpenSR, OpenFG and OpenRR are skipped, because they are built in.
 - An NR toggle key (Numpad 5), a neural pass timer on the FPS overlay, an optional "NR ON" badge, and a screenshot key
   (F6) that saves the frame with NR applied.
 
@@ -103,6 +111,7 @@ OpenRR, OpenSR and OpenFG are built from their own repositories. CI checks forma
 - [lmxxf/dlss5-on-amd-9070xt-porting](https://github.com/lmxxf/dlss5-on-amd-9070xt-porting) (MIT), vendored under
   `third_party/lmxxf`.
 - [mochizuki0323/DLSSNR-AMD](https://gitlab.com/mochizuki0323/DLSSNR-AMD) (MIT), vendored under `third_party/mochizuki`.
+- [Thiago Fraga](https://github.com/ThiagoFraga761): mochizuki's frame buffers under Proton, and its build on Linux.
 - [burak113/OptiScaler](https://github.com/burak113/OptiScaler/tree/ffx-denoise-experimental): FSR-RR.
 - [Coldwood1026/OptiScalerDp4aUnlock](https://github.com/Coldwood1026/OptiScalerDp4aUnlock): the XeFG multi frame
   generation unlock and pacing. YiBoF added its Intel Arc support.
