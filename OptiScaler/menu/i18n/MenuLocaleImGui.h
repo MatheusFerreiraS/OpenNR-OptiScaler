@@ -190,9 +190,28 @@ inline bool InputTextWithHint(const char* label, const char* hint, char* buf, si
     return ::ImGui::InputTextWithHint(MenuLocale::Label(label), MenuLocale::Text(hint), buf, buf_size, flags, callback,
                                       user_data);
 }
+inline bool InputText(const char* label, char* buf, size_t buf_size, ImGuiInputTextFlags flags = 0,
+                      ImGuiInputTextCallback callback = nullptr, void* user_data = nullptr)
+{
+    return ::ImGui::InputText(MenuLocale::Label(label), buf, buf_size, flags, callback, user_data);
+}
 inline bool ColorEdit3(const char* label, float col[3], ImGuiColorEditFlags flags = 0)
 {
     return ::ImGui::ColorEdit3(MenuLocale::Label(label), col, flags);
+}
+
+// The three together: the ID that opens a popup is the one it begins with.
+inline void OpenPopup(const char* str_id, ImGuiPopupFlags popup_flags = 0)
+{
+    ::ImGui::OpenPopup(MenuLocale::Label(str_id), popup_flags);
+}
+inline bool BeginPopup(const char* str_id, ImGuiWindowFlags flags = 0)
+{
+    return ::ImGui::BeginPopup(MenuLocale::Label(str_id), flags);
+}
+inline bool BeginPopupModal(const char* name, bool* p_open = nullptr, ImGuiWindowFlags flags = 0)
+{
+    return ::ImGui::BeginPopupModal(MenuLocale::Label(name), p_open, flags);
 }
 
 inline void TableSetupColumn(const char* label, ImGuiTableColumnFlags flags = 0, float init_width_or_weight = 0.0f,

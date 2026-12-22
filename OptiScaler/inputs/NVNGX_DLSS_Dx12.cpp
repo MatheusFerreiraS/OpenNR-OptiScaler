@@ -661,7 +661,8 @@ static Upscaler OpenSrBackend(NVSDK_NGX_Parameter* params, Upscaler fallback)
     if (const auto why = OpenSr::Refusal(flags, width, height, outWidth, outHeight); !why.empty())
     {
         LOG_INFO("OpenSR not used for this feature: {}", why);
-        ImGui::InsertNotification({ ImGuiToastType::Info, 8000, "OpenSR not used: %s", why.c_str() });
+        ImGui::InsertNotification({ ImGuiToastType::Info, 8000, "OpenSR not used: %s",
+                                    MenuLocale::Status(why).c_str() });
         return fallback;
     }
 

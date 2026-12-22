@@ -131,6 +131,58 @@ static void testIds(const char* code, std::vector<ImGuiID>& plain, std::vector<I
     check(strcmp(MenuLocale::Label("##hidden"), "##hidden") == 0, "bare id stays");
 }
 
+// The statuses the code builds, as the menu shows them: nothing of the values is lost, no English is left where the
+// language has a text, and English gives the status itself.
+static void testStatus(const char* code)
+{
+    using MenuLocale::Status;
+    using MenuLocale::Text;
+    static const char* const samples[] = {
+        "waiting for the first frame",
+        "Vulkan: running at 2560x1440, preset B (A goes up to 1440 lines) (3X)",
+        "not running: OpenFgRuntime.dll did not load (error 126)",
+        "Vulkan native off (no Vulkan device yet), D3D12 window: building pipelines for 3840x2160 (first run: a few seconds)",
+        "mochizuki: NR session start failed (attempt 2; retrying in 4 s)",
+        "NR without upscaling: Turned off: the GPU held one NR job for 5.0 s; VRAM was over budget (9 of 8 GB), the "
+        "warning before a freeze that can lock the PC. Turn NR on again to retry, or try another runtime. "
+        "AmdStallStandDownMs=0 turns this check off.",
+        "Now at 70%, 60 fps rendered, 3 of 8 changes used",
+        "Now at 70%, measuring\nChange limit reached (8): it stays here until turned off and on",
+        "Person protection active | person mask ready",
+        "some text nobody translated: 100%s {} ##x",
+    };
+
+    if (strcmp(code, "en") == 0)
+    {
+        for (const char* sample : samples)
+            checkEq(Status(sample), sample, "status in English");
+        return;
+    }
+
+    checkEq(Status(samples[0]), Text(samples[0]), "status without values");
+    checkEq(Status(samples[9]), samples[9], "unknown status");
+    for (int i = 0; i < 9; i++)
+        check(Status(samples[i]) != samples[i], samples[i]);
+
+    const auto has = [&](int i, std::initializer_list<const char*> values)
+    {
+        const std::string out = Status(samples[i]);
+        for (const char* value : values)
+            check(out.find(value) != out.npos, value);
+    };
+    has(1, { "2560x1440", "B", "3X" });
+    has(2, { "OpenFgRuntime.dll", "126" });
+    has(3, { "3840x2160", Text("no Vulkan device yet") });
+    has(4, { "mochizuki: ", "NR session start", "2", "4" });
+    has(5, { "5.0 s", "9 of 8 GB", "VRAM" });
+    has(6, { "70%", "60", "3", "8" });
+    has(8, { Text("Person protection active"), Text("person mask ready") });
+
+    if (strcmp(code, "pt-BR") == 0)
+        for (const char* sample : samples)
+            std::printf("  %s\n", Status(sample).c_str());
+}
+
 // Glyphs missing from the fonts in this language's table.
 static size_t testGlyphs(const char* code)
 {
@@ -330,6 +382,8 @@ int main(int argc, char** argv)
         std::printf("%-7s %-6zu %-6zu %s\n", code, count, kept, missing == 0 ? "ok" : "MISSING");
 
         checkEq(MenuLocale::Text("no such text##x"), "no such text##x", "unknown text falls through");
+
+        testStatus(code);
 
         // A format with ##: one %s and one %d stay, nothing repeats them
         const std::string fsr = MenuLocale::Format("FSR %s##%d");

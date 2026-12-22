@@ -145,6 +145,32 @@ size_t CountBraces(std::string_view text)
     return n;
 }
 
+// What the {} of pattern stand for in text; false when it is another text.
+bool MatchBraces(std::string_view pattern, std::string_view text, std::vector<std::string_view>& taken)
+{
+    size_t at = pattern.find("{}");
+    if (at == pattern.npos || !text.starts_with(pattern.substr(0, at)))
+        return false;
+
+    text.remove_prefix(at);
+    while (at != pattern.npos)
+    {
+        pattern.remove_prefix(at + 2);
+        at = pattern.find("{}");
+        const std::string_view literal = pattern.substr(0, at);
+        const size_t end = at != pattern.npos       ? text.find(literal)
+                           : text.ends_with(literal) ? text.size() - literal.size()
+                                                     : text.npos;
+        if (end == text.npos)
+            return false;
+
+        taken.push_back(text.substr(0, end));
+        text.remove_prefix(end + literal.size());
+    }
+
+    return true;
+}
+
 struct Item
 {
     const char* text;
@@ -430,6 +456,45 @@ const char* TextOrNull(std::string_view english)
 
     const auto item = table->items.find(english);
     return item != table->items.end() ? item->second.text : nullptr;
+}
+
+std::string Status(std::string_view english)
+{
+    if (const char* text = TextOrNull(english))
+        return text;
+
+    // The pattern with the most text of its own is the closest one.
+    const char* best = nullptr;
+    size_t bestLength = 0;
+    std::vector<std::string_view> values;
+    for (size_t i = 0; i < Tables::StatusCount(); i++)
+    {
+        const std::string_view pattern = Tables::StatusText(i);
+        const size_t length = pattern.size() - CountBraces(pattern) * 2;
+        std::vector<std::string_view> taken;
+        if (length > bestLength && MatchBraces(pattern, english, taken))
+        {
+            best = pattern.data();
+            bestLength = length;
+            values = std::move(taken);
+        }
+    }
+
+    if (best == nullptr)
+        return std::string(english);
+
+    const std::string_view text = Text(best);
+    std::string out;
+    size_t from = 0;
+    for (const std::string_view value : values)
+    {
+        const size_t at = text.find("{}", from);
+        out += text.substr(from, at - from);
+        out += Status(value);
+        from = at + 2;
+    }
+    out += text.substr(from);
+    return out;
 }
 
 const char* Text(const char* english)

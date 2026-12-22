@@ -2827,7 +2827,7 @@ void MenuCommon::HandleMenuShortcuts(RenderMenuContext& ctx)
             {
                 ImGuiToast toast { ImGuiToastType::Warning, 8000 };
                 toast.setTitle("DLSS Neural Rendering turned off");
-                toast.setContent("%s", note.c_str());
+                toast.setContent("%s", MenuLocale::Status(note).c_str());
                 ImGui::InsertNotification(toast);
             }
             shownStandDown = std::move(note);
@@ -4542,7 +4542,7 @@ void MenuCommon::RenderUpscalerPicker(RenderMenuContext& ctx)
     if (rrOnAmd && !openNrRrOffered)
     {
         ImGui::Spacing();
-        ImGui::TextDisabled("OpenRR: %s", openNrRrReason.c_str());
+        ImGui::TextDisabled("OpenRR: %s", MenuLocale::Status(openNrRrReason).c_str());
     }
 
     if ((state.api == DX12 || state.api == Vulkan) && !usesRr && !vkRr && primaryGpu.vendorId != VendorId::Nvidia &&
@@ -4551,7 +4551,7 @@ void MenuCommon::RenderUpscalerPicker(RenderMenuContext& ctx)
         if (std::string openSrReason; !(state.api == DX12 ? OpenSrOffered(&openSrReason) : OpenSrOfferedVk(&openSrReason)))
         {
             ImGui::Spacing();
-            ImGui::TextDisabled("OpenSR: %s", openSrReason.c_str());
+            ImGui::TextDisabled("OpenSR: %s", MenuLocale::Status(openSrReason).c_str());
         }
     }
 
@@ -4977,7 +4977,7 @@ void MenuCommon::RenderActiveUpscalerSettings(RenderMenuContext& ctx)
             }
 
             if (const auto nrStatus = OpenNrRr::DenoisedNrStatus(); !nrStatus.empty())
-                ImGui::TextWrapped("NR: %s", nrStatus.c_str());
+                ImGui::TextWrapped("NR: %s", MenuLocale::Status(nrStatus).c_str());
 
             if (OnrRrInfo info {}; OpenNrRr::Info(info))
             {
@@ -8216,9 +8216,9 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
             ImGui::EndDisabled();
 
             if (const auto status = OpenFG::Status(); status.starts_with("not running"))
-                ImGui::TextColored(StatusError(), "OpenFG %s", status.c_str());
+                ImGui::TextColored(StatusError(), "OpenFG %s", MenuLocale::Status(status).c_str());
             else
-                ImGui::Text("OpenFG: %s", status.c_str());
+                ImGui::Text("OpenFG: %s", MenuLocale::Status(status).c_str());
 
             if (openFgHint != nullptr)
                 ImGui::TextColored(StatusWarn(), "%s", MenuLocale::Text(openFgHint));
@@ -8708,7 +8708,8 @@ void MenuCommon::RenderFGModeSlider(RenderMenuContext& ctx, const char* label, i
 
         const int gameMode =
             state.dlssgInputGameEnabled ? std::min(state.dlssgInputGameInterpolationCount, maxMode) : 0;
-        return std::format("{} ({})", modeName(mode), modeName(gameMode));
+        return std::format("{} ({})", MenuLocale::Text(modeName(mode).c_str()),
+                           MenuLocale::Text(modeName(gameMode).c_str()));
     };
 
     ImGui::PushItemWidth(150.0f * ctx.menuResScale);
@@ -9378,7 +9379,7 @@ void MenuCommon::RenderFrameGenerationRuntimeSettings(RenderMenuContext& ctx)
             ImGui::Text("Game's DLSS-FG:");
             ImGui::SameLine();
             if (auto count = state.GameDlssgGenerating() ? state.dlssgLastSetFrames : 0; count > 0)
-                ImGui::TextColored(toneMapColor(ImVec4(0.f, 1.f, 0.25f, 1.f)), std::format("ON {}x", count + 1).c_str());
+                ImGui::TextColored(toneMapColor(ImVec4(0.f, 1.f, 0.25f, 1.f)), "ON %dx", (int) count + 1);
             else
                 ImGui::TextColored(StatusError(), "OFF");
         }
@@ -9499,8 +9500,8 @@ void MenuCommon::RenderFrameGenerationRuntimeSettings(RenderMenuContext& ctx)
             else if (status.metering)
             {
                 ImGui::TextColored(StatusOk(), "Driver pacing: %s",
-                                   status.mode == AmdExtFlipMeterMode_FrameIndex ? "frame index mode"
-                                                                                 : "adaptive mode");
+                                   MenuLocale::Text(status.mode == AmdExtFlipMeterMode_FrameIndex ? "frame index mode"
+                                                                                                 : "adaptive mode"));
             }
             else if (status.generatedFrames != 0)
             {
@@ -9577,7 +9578,7 @@ void MenuCommon::RenderFrameGenerationRuntimeSettings(RenderMenuContext& ctx)
             else if (targetFps > 0.0f && constantSupported)
             {
                 ImGui::TextColored(StatusOk(), "Constant %.0f FPS, paced by %s", targetFps,
-                                   status.metering ? "the driver" : "OptiScaler");
+                                   status.metering ? MenuLocale::Text("the driver") : "OptiScaler");
 
                 ImGui::Text("Latency: %.1f ms", status.latencyMs);
                 ShowTooltip("Time from when the game started a frame until it's shown.\n"
@@ -9586,8 +9587,8 @@ void MenuCommon::RenderFrameGenerationRuntimeSettings(RenderMenuContext& ctx)
             else if (status.metering)
             {
                 ImGui::TextColored(StatusOk(), "Driver pacing: %s",
-                                   status.mode == AmdExtFlipMeterMode_FrameIndex ? "frame index mode"
-                                                                                 : "adaptive mode");
+                                   MenuLocale::Text(status.mode == AmdExtFlipMeterMode_FrameIndex ? "frame index mode"
+                                                                                                 : "adaptive mode"));
                 ShowTooltip("AMD driver flip metering holds the flips of the generated frames\n"
                             "Adaptive mode is FSR's and paces one generated frame,\n"
                             "frame index mode paces more");
@@ -9626,10 +9627,11 @@ void MenuCommon::RenderFrameGenerationRuntimeSettings(RenderMenuContext& ctx)
                 if (ImGui::Button("Create .reg file##flipmeter"))
                     regFile = swapChain->WriteMaxGenFramesRegFile(regFrames);
 
-                ShowTooltip(std::format("Sets the DWORD Gmx_DriverFramePacingMaxGenFrames to {} ({}X) in the GPU's\n"
+                const UINT regMultiplier = regFrames + 1;
+                ShowTooltip(std::vformat(MenuLocale::Text("Sets the DWORD Gmx_DriverFramePacingMaxGenFrames to {} ({}X) in the GPU's\n"
                                         "driver key under HKLM\\SYSTEM\\CurrentControlSet\\Control\\Class\\\n"
-                                        "{{4d36e968-e325-11ce-bfc1-08002be10318}}",
-                                        regFrames, regFrames + 1)
+                                        "{{4d36e968-e325-11ce-bfc1-08002be10318}}"),
+                                         std::make_format_args(regFrames, regMultiplier))
                                 .c_str());
 
                 if (regFile.has_value() && regFile->has_value())
@@ -9640,7 +9642,8 @@ void MenuCommon::RenderFrameGenerationRuntimeSettings(RenderMenuContext& ctx)
                 }
                 else if (regFile.has_value())
                 {
-                    ImGui::TextColored(StatusError(), "Couldn't create it: %s", regFile->error().c_str());
+                    ImGui::TextColored(StatusError(), "Couldn't create it: %s",
+                                       MenuLocale::Status(regFile->error()).c_str());
                 }
             }
         }
@@ -10604,7 +10607,7 @@ void MenuCommon::RenderFramerateSettings(RenderMenuContext& ctx)
         if (state.rtssReflexInjection)
             currentMethod.append(" (RTSS)");
 
-        ImGui::Text("Current method: %s", currentMethod.c_str());
+        ImGui::Text("Current method: %s", MenuLocale::Text(currentMethod.c_str()));
 
         if (activeOutput == LowLatencyMode::AntiLag2)
             ShowTooltip("FSR Anti-Lag 2.0 is the new name for AntiLag 2\nDon't ask me why");
@@ -10720,11 +10723,11 @@ void MenuCommon::RenderLowLatencySettings(RenderMenuContext& ctx)
 
         ImGui::TableNextColumn();
 
-        ImGui::Text("Active input: %s", GetMenuOptionLabel(lowLatencyInput, activeInput).c_str());
+        ImGui::Text("Active input: %s", MenuLocale::Text(GetMenuOptionLabel(lowLatencyInput, activeInput).c_str()));
 
         ImGui::TableNextColumn();
 
-        ImGui::Text("Active output: %s", GetMenuOptionLabel(lowLatencyOutput, activeOutput).c_str());
+        ImGui::Text("Active output: %s", MenuLocale::Text(GetMenuOptionLabel(lowLatencyOutput, activeOutput).c_str()));
 
         ImGui::EndTable();
     }
@@ -10870,7 +10873,7 @@ void MenuCommon::RenderLowLatencySettings(RenderMenuContext& ctx)
     if (auto reason = InputCommon::incompatibility(activeInput, activeOutput))
     {
         ImGui::PushStyleColor(ImGuiCol_Text, StatusWarn());
-        ImGui::TextWrapped("Incompatible: %s", reason);
+        ImGui::TextWrapped("Incompatible: %s", MenuLocale::Text(reason));
         ImGui::PopStyleColor();
     }
 
@@ -12281,7 +12284,8 @@ void MenuCommon::RenderFpsOverlaySettings(RenderMenuContext& ctx)
 
             if (!custom)
             {
-                statusText(StrFmt("The rows of %s, set Overlay Type to Custom to change them.", fpsType[currentType]));
+                statusText(StrFmt("The rows of %s, set Overlay Type to Custom to change them.",
+                                  MenuLocale::Text(fpsType[currentType])));
             }
 
             ImGui::BeginDisabled(!custom);
@@ -13550,7 +13554,7 @@ void MenuCommon::RenderStatusInfo(RenderMenuContext& ctx)
             if (!set)
                 return;
 
-            barriers += barriers.empty() ? name : std::string(", ") + name;
+            barriers += (barriers.empty() ? "" : ", ") + std::string(MenuLocale::Text(name));
         };
         addBarrier("Color", config->ColorResourceBarrier.has_value());
         addBarrier("Depth", config->DepthResourceBarrier.has_value());
@@ -13799,7 +13803,7 @@ void MenuCommon::RenderMainMenuSideBar(RenderMenuContext& ctx)
             dragSwallowClick = true;
         }
         else if (draggedTab < 0 && ImGui::IsItemHovered())
-            ImGui::SetTooltip("%s\nDrag up or down to move it", kTabName[i]);
+            ImGui::SetTooltip("%s\nDrag up or down to move it", MenuLocale::Text(kTabName[i]));
     };
     // The dragged button last, over the others.
     for (int pos = 0; pos < count; ++pos)
@@ -14351,7 +14355,7 @@ void MenuCommon::RenderMainMenuBottomBar(RenderMenuContext& ctx)
 
         if (!config->saveProblem.empty())
             ImGui::InsertNotification({ saved ? ImGuiToastType::Warning : ImGuiToastType::Error, 20000, "%s",
-                                        config->saveProblem.c_str() });
+                                        MenuLocale::Status(config->saveProblem).c_str() });
     }
 
     ImGui::SameLine(0.0f, 6.0f);
@@ -14726,7 +14730,7 @@ void MenuCommon::RenderHudlessResourcesWindow(RenderMenuContext& ctx, ImGuiWindo
                     ImGui::Text("%08x, %s->%s, Count: %llu, %s", (size_t) it->first,
                                 GetSourceString(it->second.captureInfo & 0xFF).c_str(),
                                 GetDispatchString(it->second.captureInfo & 0xFF00).c_str(), it->second.usageCount,
-                                it->second.enabled ? "Active" : "Passive");
+                                MenuLocale::Text(it->second.enabled ? "Active" : "Passive"));
 
                     ImGui::TableSetColumnIndex(1);
 
