@@ -155,6 +155,14 @@ try {
     # Another module's hooks over the proxy's Present and CreateDevice, then a second device (Steam's overlay and
     # FusionFix in GTA IV): the proxy must not take them for the originals and call itself until the stack runs out.
     Run-Case 'foreign-hook' @() (@('--foreign-hook', '--frames', '300', '--expect-bridged') + $screenArg) $null
+    # State blocks recorded every frame: the runtime writes over the device's table each time.
+    Run-Case 'state-block' @() (@('--state-block', '--frames', '300', '--expect-bridged') + $screenArg) $null
+    Run-Case 'state-block-ex' @() (@('--ex', '--state-block', '--frames', '300', '--expect-bridged') + $screenArg) $null
+    # The same after a Reset the runtime refuses.
+    Run-Case 'refused-reset' @() (@('--frames', '400', '--expect-bridged', '--reset-at', '200', '1600x900',
+        '--refused-reset') + $screenArg) $null
+    Run-Case 'refused-reset-ex' @() (@('--ex', '--frames', '400', '--expect-bridged', '--reset-at', '200',
+        '1600x900', '--refused-reset') + $screenArg) $null
     $nr = @('[DlssNr]', 'Enabled=true', 'PresentWithoutUpscaler=true', 'NrBackend=daniel')
     Run-Case 'nr' $nr (@('--frames', '500', '--expect-bridged', '--key-at', '250', '0x65', '--key-at', '350', '0x65') + $screenArg) {
         param($text)
