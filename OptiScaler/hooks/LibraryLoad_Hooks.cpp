@@ -108,8 +108,9 @@ HMODULE LibraryLoadHooks::LoadLibraryCheckW(std::wstring libName, LPCWSTR lpLibF
     to_lower_in_place(normalizedPath);
 
     // Before the path checks below, which touch the file system: some callers load this dll every frame.
-    if ((State::Instance().workingMode != WorkingMode::Dxgi || !State::Instance().skipDxgiLoadChecks) &&
-        CheckDllNameW(&libName, &dllNamesW))
+    // The name first, skipDxgiLoadChecks is thread_local and some loader threads have no TLS.
+    if (CheckDllNameW(&libName, &dllNamesW) &&
+        (State::Instance().workingMode != WorkingMode::Dxgi || !State::Instance().skipDxgiLoadChecks))
     {
         // A load by system directory path wants the system dll. When the chained original is not the system one
         // (DXVK's dxgi as dxgi-original.dll) serving Opti would hand it that original instead. The Vulkan loader
@@ -529,7 +530,7 @@ HMODULE LibraryLoadHooks::LoadLibraryCheckW(std::wstring libName, LPCWSTR lpLibF
         return module;
     }
 
-    if (!State::Instance().skipDxgiLoadChecks && CheckDllNameW(&libName, &dxgiNamesW))
+    if (CheckDllNameW(&libName, &dxgiNamesW) && !State::Instance().skipDxgiLoadChecks)
     {
         auto module = NtdllProxy::LoadLibraryExW_Ldr(libName.c_str(), NULL, 0);
 
