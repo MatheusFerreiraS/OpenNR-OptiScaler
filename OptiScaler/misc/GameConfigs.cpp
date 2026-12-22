@@ -156,7 +156,8 @@ const std::vector<GameConfig> gameConfigs = {
     // Keeper (+ WinGDK PaganIdol), Witchfire, Satisfactory, The Sinking City Remastered
     // FG Input Nvngx: they present on an XeFG / FSR FG swapchain and never hand a swapchain to Streamline
     {
-        .ueExes = { "keeper", "paganidol", "witchfire", "factorygamesteam", "thesinkingcityremastered" },
+        .ueExes = { "keeper", "paganidol", "witchfire", "factorygamesteam", "factorygameegs",
+                    "thesinkingcityremastered" },
         .quirks = { NvngxSwapchainUpgrade },
     },
 
