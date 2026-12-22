@@ -33,6 +33,8 @@
 // without FG, and as before once it is on again. "counter" (native, INI with ShowFps): the frame rates the performance
 // overlay shows (MenuCommon::shownFps / shownBaseFps) against the real frames measured here and the presents of the
 // pacing lines. "menu" (with toggle): OptiScaler's menu open during the switching (MenuCommon::_isVisible).
+// "load<N>": N ms of GPU work a frame (buffer fills, in submits of about 2 ms), "cpu<N>": N ms of CPU work, "ahead":
+// two frames in flight. "quiet": the window is shown without activating it and no key is sent.
 
 namespace
 {
@@ -44,8 +46,8 @@ std::atomic<long long> lastPresentUs { 0 }, longestUs { 0 };
 // "immediate": the game presents without vsync, as Detroit: Become Human was set up
 bool immediate = false;
 bool native = false, live = false, validate = false, allQueues = false, failSwap = false, toggle = false,
-     counter = false, menu = false;
-int cap = 0;
+     counter = false, menu = false, quiet = false, ahead = false;
+int cap = 0, load = 0, cpu = 0;
 std::atomic<int> sideSubmits { 0 };
 int multiplier = 2;
 int failures = 0;
@@ -71,6 +73,8 @@ void Step(const char* name, bool ok)
 // as XeFG, stops while the game window is in the background.
 void Focus()
 {
+    if (quiet)
+        return;
     keybd_event(VK_MENU, 0, 0, 0);
     keybd_event(VK_MENU, 0, KEYEVENTF_KEYUP, 0);
     SetForegroundWindow(game);
@@ -101,7 +105,7 @@ void Gui(HANDLE ready)
     AdjustWindowRect(&rect, WS_OVERLAPPEDWINDOW, FALSE);
     game = CreateWindowW(type.lpszClassName, L"Opti Vulkan OpenFG smoke", WS_OVERLAPPEDWINDOW, 40, 40,
                          rect.right - rect.left, rect.bottom - rect.top, nullptr, nullptr, type.hInstance, nullptr);
-    ShowWindow(game, SW_SHOW);
+    ShowWindow(game, quiet ? SW_SHOWNOACTIVATE : SW_SHOW);
     Focus();
     SetEvent(ready);
     MSG message;
@@ -137,8 +141,12 @@ struct Renderer
     std::vector<VkImage> images;
     std::vector<VkSemaphore> acquired, rendered;
     VkCommandPool pool = VK_NULL_HANDLE;
-    VkCommandBuffer command = VK_NULL_HANDLE;
-    VkFence fence = VK_NULL_HANDLE;
+    VkCommandBuffer commands[2] {};
+    VkFence fences[2] {};
+    uint32_t frameSlot = 0;
+    VkBuffer heavy = VK_NULL_HANDLE;
+    VkDeviceMemory heavyMemory = VK_NULL_HANDLE;
+    std::vector<VkCommandBuffer> work; // load: one submit each
     VkBuffer bar = VK_NULL_HANDLE;
     VkDeviceMemory barMemory = VK_NULL_HANDLE;
     uint32_t acquireSlot = 0;
@@ -320,11 +328,12 @@ struct Renderer
         VkCommandBufferAllocateInfo allocate { VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO };
         allocate.commandPool = pool;
         allocate.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-        allocate.commandBufferCount = 1;
-        VK_CHECK(vkAllocateCommandBuffers(device, &allocate, &command));
+        allocate.commandBufferCount = 2;
+        VK_CHECK(vkAllocateCommandBuffers(device, &allocate, commands));
         VkFenceCreateInfo fenceInfo { VK_STRUCTURE_TYPE_FENCE_CREATE_INFO };
         fenceInfo.flags = VK_FENCE_CREATE_SIGNALED_BIT;
-        VK_CHECK(vkCreateFence(device, &fenceInfo, nullptr, &fence));
+        for (auto& fence : fences)
+            VK_CHECK(vkCreateFence(device, &fenceInfo, nullptr, &fence));
         // a white 128x128 block sliding across the frame: real motion for the optical flow
         VkBufferCreateInfo bufferInfo { VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO };
         bufferInfo.size = 128 * 128 * 4;
@@ -349,6 +358,70 @@ struct Renderer
         VK_CHECK(vkMapMemory(device, barMemory, 0, bufferInfo.size, 0, &mapped));
         std::memset(mapped, 0xFF, bufferInfo.size);
         vkUnmapMemory(device, barMemory);
+        return load == 0 || Load(memory);
+    }
+
+    // load<N>: fills of a 128 MB buffer, their time measured here first
+    bool Load(const VkPhysicalDeviceMemoryProperties& memory)
+    {
+        VkBufferCreateInfo bufferInfo { VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO };
+        bufferInfo.size = 128ull << 20;
+        bufferInfo.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+        VK_CHECK(vkCreateBuffer(device, &bufferInfo, nullptr, &heavy));
+        VkMemoryRequirements requirements {};
+        vkGetBufferMemoryRequirements(device, heavy, &requirements);
+        VkMemoryAllocateInfo memoryInfo { VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO };
+        memoryInfo.allocationSize = requirements.size;
+        for (uint32_t i = memory.memoryTypeCount; i-- > 0;)
+            if ((requirements.memoryTypeBits & (1u << i)) &&
+                memory.memoryTypes[i].propertyFlags == VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)
+                memoryInfo.memoryTypeIndex = i;
+        VK_CHECK(vkAllocateMemory(device, &memoryInfo, nullptr, &heavyMemory));
+        VK_CHECK(vkBindBufferMemory(device, heavy, heavyMemory, 0));
+        auto record = [&](int fills)
+        {
+            VkCommandBufferAllocateInfo allocate { VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO };
+            allocate.commandPool = pool;
+            allocate.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+            allocate.commandBufferCount = 1;
+            VkCommandBuffer cmd = VK_NULL_HANDLE;
+            vkAllocateCommandBuffers(device, &allocate, &cmd);
+            VkCommandBufferBeginInfo begin { VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
+            begin.flags = VK_COMMAND_BUFFER_USAGE_SIMULTANEOUS_USE_BIT;
+            vkBeginCommandBuffer(cmd, &begin);
+            for (int i = 0; i < fills; ++i)
+            {
+                VkMemoryBarrier barrier { VK_STRUCTURE_TYPE_MEMORY_BARRIER };
+                barrier.srcAccessMask = barrier.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+                vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1,
+                                     &barrier, 0, nullptr, 0, nullptr);
+                vkCmdFillBuffer(cmd, heavy, 0, VK_WHOLE_SIZE, i);
+            }
+            vkEndCommandBuffer(cmd);
+            return cmd;
+        };
+        auto run = [&](VkCommandBuffer cmd)
+        {
+            VkSubmitInfo submit { VK_STRUCTURE_TYPE_SUBMIT_INFO };
+            submit.commandBufferCount = 1;
+            submit.pCommandBuffers = &cmd;
+            const auto start = std::chrono::steady_clock::now();
+            vkQueueSubmit(queue, 1, &submit, VK_NULL_HANDLE);
+            vkQueueWaitIdle(queue);
+            return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+        };
+        const VkCommandBuffer probe = record(20);
+        double ms = 0;
+        for (int i = 0; i < 60; ++i) // the clocks go up first
+            ms = run(probe);
+        const int parts = std::max(load / 2, 1);
+        const int fills = std::max(int(load * 20 / ms / parts + 0.5), 1);
+        for (int i = 0; i < parts; ++i)
+            work.push_back(record(fills));
+        double total = 0;
+        for (auto cmd : work)
+            total += run(cmd);
+        Print("render: GPU load %d submits of %d fills, %.1f ms alone", parts, fills, total);
         return true;
     }
 
@@ -413,9 +486,14 @@ struct Renderer
         if (!chain || recreate.exchange(false) || caps.currentExtent.width != extent.width ||
             caps.currentExtent.height != extent.height)
             return Recreate();
+        const VkFence fence = fences[frameSlot];
+        const VkCommandBuffer command = commands[frameSlot];
         VK_CHECK(vkWaitForFences(device, 1, &fence, VK_TRUE, 5'000'000'000ull));
         if (cap > 0)
             Hold();
+        for (const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(cpu);
+             std::chrono::steady_clock::now() < until;)
+            YieldProcessor();
         const uint32_t slot = acquireSlot++ % acquired.size();
         uint32_t index = 0;
         auto result = vkAcquireNextImageKHR(device, chain, 5'000'000'000ull, acquired[slot], VK_NULL_HANDLE, &index);
@@ -456,6 +534,13 @@ struct Renderer
         vkCmdPipelineBarrier(command, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0,
                              nullptr, 0, nullptr, 1, &barrier);
         VK_CHECK(vkEndCommandBuffer(command));
+        for (auto& cmd : work)
+        {
+            VkSubmitInfo submit { VK_STRUCTURE_TYPE_SUBMIT_INFO };
+            submit.commandBufferCount = 1;
+            submit.pCommandBuffers = &cmd;
+            VK_CHECK(vkQueueSubmit(queue, 1, &submit, VK_NULL_HANDLE));
+        }
         const VkPipelineStageFlags stage = VK_PIPELINE_STAGE_TRANSFER_BIT;
         VkSubmitInfo submit { VK_STRUCTURE_TYPE_SUBMIT_INFO };
         submit.waitSemaphoreCount = 1;
@@ -466,6 +551,8 @@ struct Renderer
         submit.signalSemaphoreCount = 1;
         submit.pSignalSemaphores = &rendered[index];
         VK_CHECK(vkQueueSubmit(queue, 1, &submit, fence));
+        if (ahead)
+            frameSlot ^= 1;
         VkPresentInfoKHR present { VK_STRUCTURE_TYPE_PRESENT_INFO_KHR };
         present.waitSemaphoreCount = 1;
         present.pWaitSemaphores = &rendered[index];
@@ -501,7 +588,10 @@ struct Renderer
             vkDestroySwapchainKHR(device, chain, nullptr);
         vkDestroyBuffer(device, bar, nullptr);
         vkFreeMemory(device, barMemory, nullptr);
-        vkDestroyFence(device, fence, nullptr);
+        if (heavy)
+            vkDestroyBuffer(device, heavy, nullptr), vkFreeMemory(device, heavyMemory, nullptr);
+        for (auto fence : fences)
+            vkDestroyFence(device, fence, nullptr);
         vkDestroyCommandPool(device, pool, nullptr);
         vkDestroyDevice(device, nullptr);
         vkDestroySurfaceKHR(instance, surface, nullptr);
@@ -784,6 +874,12 @@ int wmain(int argc, wchar_t** argv)
         menu |= wcscmp(argv[i], L"menu") == 0;
         if (wcsncmp(argv[i], L"cap", 3) == 0 && iswdigit(argv[i][3]))
             cap = _wtoi(argv[i] + 3);
+        if (wcsncmp(argv[i], L"cpu", 3) == 0 && iswdigit(argv[i][3]))
+            cpu = _wtoi(argv[i] + 3);
+        if (wcsncmp(argv[i], L"load", 4) == 0 && iswdigit(argv[i][4]))
+            load = _wtoi(argv[i] + 4);
+        quiet |= wcscmp(argv[i], L"quiet") == 0;
+        ahead |= wcscmp(argv[i], L"ahead") == 0;
         if (argv[i][0] == L'x' && iswdigit(argv[i][1]))
             multiplier = std::clamp(_wtoi(argv[i] + 1), 2, 6);
     }
@@ -864,9 +960,9 @@ int wmain(int argc, wchar_t** argv)
     Phase("resize 1600x900", 16);
     recreate = true;
     Phase("same-size swapchain", 11);
-    ShowWindow(game, SW_MINIMIZE);
+    ShowWindow(game, quiet ? SW_SHOWMINNOACTIVE : SW_MINIMIZE);
     Phase("minimized", 4, false);
-    ShowWindow(game, SW_RESTORE);
+    ShowWindow(game, quiet ? SW_SHOWNOACTIVATE : SW_RESTORE);
     Focus();
     Phase("restored", 16);
 
