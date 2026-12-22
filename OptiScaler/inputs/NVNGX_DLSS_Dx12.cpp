@@ -1495,7 +1495,7 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_EvaluateFeature(ID3D12GraphicsCom
         ID3D12Resource* original = nullptr;
         bool substituted = false;
 
-        void run(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* p, NVSDK_NGX_Feature f)
+        void run(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* p, NVSDK_NGX_Feature f, IFeature* upscaler)
         {
             // The dual-feature arrangement runs the model inside the upscaler's own pipeline instead.
             // Both would be the same model twice on the same frame.
@@ -1511,7 +1511,7 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_EvaluateFeature(ID3D12GraphicsCom
                 original == nullptr)
                 return;
 
-            DlssNr::EvaluateBeforeUpscale(cmdList, p);
+            DlssNr::EvaluateBeforeUpscale(cmdList, p, upscaler);
 
             if (auto* edited = DlssNr::PreUpscaleResult(); edited != nullptr)
             {
@@ -1533,13 +1533,13 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_EvaluateFeature(ID3D12GraphicsCom
         if (cfg.DLSSEnabled.value_or_default() && NVNGXProxy::D3D12_EvaluateFeature() != nullptr)
         {
             PreUpscaleNr preNr;
-            preNr.run(InCmdList, InParameters, feature);
+            preNr.run(InCmdList, InParameters, feature, nullptr);
 
             LOG_DEBUG("Passthrough to native DLSS EvaluateFeature for handle {}", handleId);
 
             // Pre-SR placement runs on the render-resolution colour of Super Resolution and of Ray Reconstruction.
             if (feature == NVSDK_NGX_Feature_SuperSampling || feature == NVSDK_NGX_Feature_RayReconstruction)
-                DlssNr::EvaluateBeforeUpscale(InCmdList, InParameters);
+                DlssNr::EvaluateBeforeUpscale(InCmdList, InParameters, nullptr);
 
             NVSDK_NGX_Result result = NVNGXProxy::D3D12_EvaluateFeature()(NVNGXProxy::ForModule(InCmdList),
                                                                           InFeatureHandle, InParameters, InCallback);
@@ -1556,7 +1556,7 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_EvaluateFeature(ID3D12GraphicsCom
             // the same per-frame cost, placed at one seam or the other.
             if (result == NVSDK_NGX_Result_Success && feature != NVSDK_NGX_Feature_FrameGeneration &&
                 !preNr.substituted)
-                DlssNr::EvaluateAfterUpscale(InCmdList, InParameters, nullptr,
+                DlssNr::EvaluateAfterUpscale(InCmdList, InParameters, nullptr, nullptr,
                                              feature == NVSDK_NGX_Feature_RayReconstruction);
 
             return result;
@@ -1582,19 +1582,18 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_EvaluateFeature(ID3D12GraphicsCom
     // FSR-RR runs the before-SR pass itself, between its denoise and its upscale (FSRDFeatureDx12::EvaluateInternal).
     // OpenRR needs the list's one split for itself, so the before-SR pass does not run on its frames.
     const auto ctxIt = Dx12Contexts.find(InFeatureHandle->Id);
-    const Upscaler featureType = ctxIt != Dx12Contexts.end() && ctxIt->second.feature != nullptr
-                                     ? ctxIt->second.feature->GetUpscalerType()
-                                     : Upscaler::Reset;
+    const auto upscaler = [&] { return ctxIt != Dx12Contexts.end() ? ctxIt->second.feature.get() : nullptr; };
+    const Upscaler featureType = upscaler() != nullptr ? upscaler()->GetUpscalerType() : Upscaler::Reset;
     const bool nrInsideFeature = featureType == Upscaler::FSR_RR || featureType == Upscaler::OpenNrRr;
 
     if ((feature == NVSDK_NGX_Feature_SuperSampling || feature == NVSDK_NGX_Feature_RayReconstruction) &&
         !nrInsideFeature)
-        DlssNr::EvaluateBeforeUpscale(InCmdList, InParameters);
+        DlssNr::EvaluateBeforeUpscale(InCmdList, InParameters, upscaler());
 
     // OptiScaler internal handling
     PreUpscaleNr preNr;
     if (featureType != Upscaler::OpenNrRr)
-        preNr.run(InCmdList, InParameters, feature);
+        preNr.run(InCmdList, InParameters, feature, upscaler());
 
     const NVSDK_NGX_Result optiResult = TryEvaluateOptiFeature(InCmdList, InFeatureHandle, InParameters, InCallback);
 
@@ -1609,7 +1608,8 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_EvaluateFeature(ID3D12GraphicsCom
     // EvaluateAfterUpscale declines by itself on a frame the pipeline stage already handled, so every
     // call site is covered rather than this one.
     if (optiResult == NVSDK_NGX_Result_Success && feature != NVSDK_NGX_Feature_FrameGeneration && !preNr.substituted)
-        DlssNr::EvaluateAfterUpscale(InCmdList, InParameters, nullptr, feature == NVSDK_NGX_Feature_RayReconstruction);
+        DlssNr::EvaluateAfterUpscale(InCmdList, InParameters, upscaler(), nullptr,
+                                     feature == NVSDK_NGX_Feature_RayReconstruction);
 
     return optiResult;
 }

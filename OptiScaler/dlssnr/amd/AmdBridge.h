@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <string>
 class Config;
+class IFeature;
 namespace AmdPreSr
 {
 struct Settings;
@@ -64,12 +65,14 @@ void ReserveForUpscaler(ID3D12Device*, UINT renderWidth, UINT renderHeight, UINT
 // NR without upscaling is about to build its mochizuki network: the one the upscaler path kept after its upscaler went
 // is released first. Skipped while an upscaler frame is being recorded.
 void ReleaseForPresent();
-bool Before(ID3D12GraphicsCommandList*, NVSDK_NGX_Parameter*, ID3D12CommandQueue*);
+// The feature is the upscaler of this evaluate; the output size is read from it.
+bool Before(ID3D12GraphicsCommandList*, NVSDK_NGX_Parameter*, IFeature*, ID3D12CommandQueue*);
 // Post-upscale placement: runs the model over the frame the upscaler (or Ray Reconstruction) has
 // already finished, and hands its answer back instead of substituting the upscaler's input. The
 // caller owns writing it into the frame, because only it knows that surface's format and state.
 // Returns true when the backend owns this frame (result may still be null on a skipped frame).
-bool After(ID3D12GraphicsCommandList*, NVSDK_NGX_Parameter*, ID3D12CommandQueue*, ID3D12Resource** outResult);
+bool After(ID3D12GraphicsCommandList*, NVSDK_NGX_Parameter*, IFeature*, ID3D12CommandQueue*,
+           ID3D12Resource** outResult);
 void Restore(NVSDK_NGX_Parameter*);
 bool HasReplacement(NVSDK_NGX_Parameter*);
 void InvalidateHistory();
