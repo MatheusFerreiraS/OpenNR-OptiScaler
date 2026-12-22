@@ -6,9 +6,10 @@
 //
 // --mvhi: motion vectors at output size, without MVLowRes. --pad: the output texture is this much larger than the
 // output. --shrink: the render subrect of the last phase (dynamic resolution).
-// The folder holds OptiScaler.dll, OptiScaler.ini ([DlssNr] Enabled=true, NrBackend, MochizukiPlacement=after) and the
-// NR runtime. shot<phase>.f32: the luminance of each phase's last frame. Static frames run for <seconds>, the callback runs, and they run for 3 s more. Exit code 0 when the
-// picture is the same before and after it.
+// The folder holds OptiScaler.dll, OptiScaler.ini ([DlssNr] Enabled=true, NrBackend, MochizukiPlacement=after, [Log]
+// LogToFile=true, LogLevel=1) and the NR runtime. shot<phase>.f32: the luminance of each phase's last frame. Static
+// frames run for <seconds>, the callback runs, and they run for 3 s more. Exit code 0 when the network ran in every phase
+// and the picture is the same before and after the callback.
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -48,6 +49,24 @@ static void ngx(NVSDK_NGX_Result r, const char* w)
         snprintf(b, sizeof b, "%s failed 0x%08x", w, (unsigned) r);
         throw std::runtime_error(b);
     }
+}
+
+// The bridge's last word on the network in OptiScaler.log (mochizuki, lmxxf) is that it recorded a frame; danielblnc
+// says it in amd_presr.log. While the network is being built the game's frame goes through, and it is not black either.
+static bool NetworkRuns()
+{
+    const auto read = [](const char* name)
+    {
+        std::ifstream file(name, std::ios::binary);
+        return std::string { std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>() };
+    };
+    const std::string log = read("OptiScaler.log");
+    const size_t at = log.rfind("lmxxf status: ");
+    if (at == std::string::npos)
+        return read("amd_presr.log").find("Completed AMD pre-SR") != std::string::npos;
+    const std::string status = log.substr(at, log.find('\n', at) - at);
+    printf("  %s\n", status.c_str());
+    return status.find("Record ok") != std::string::npos || status.find(": running") != std::string::npos;
 }
 
 static float DirectX_h2f(uint16_t x) {
@@ -108,6 +127,8 @@ int main(int argc, char** argv)
         }
         const uint32_t aw = ow + padW, ah = oh + padH;
 
+        for (const char* old : { "OptiScaler.log", "amd_presr.log" })
+            std::remove(old);
         HMODULE opti = LoadLibraryW(L"OptiScaler.dll");
         if (!opti)
             throw std::runtime_error("OptiScaler.dll did not load");
@@ -253,6 +274,7 @@ int main(int argc, char** argv)
         {
             const ULONGLONG end = GetTickCount64() + ULONGLONG(secs * 1000);
             const int first = fi;
+            const bool ranBefore = NetworkRuns();
             for (bool last = false; !last; ++fi)
             {
                 last = GetTickCount64() >= end;
@@ -301,6 +323,9 @@ int main(int argc, char** argv)
             rb->Unmap(0, nullptr);
             printf("  %d frames, black %.2f%% of the %ux%u output (%.2f%% of its top left %ux%u)\n", fi - first,
                    100. * black / keep.size(), ow, oh, 100. * blackIn / (double(rw) * rh), rw, rh);
+            // Before the first phase it is still being made
+            if (!NetworkRuns() || (first && !ranBefore))
+                throw std::runtime_error("the network did not run (LogToFile off, or a cold cache: raise <seconds>)");
             return black;
         };
         auto difference = [&](const std::vector<float>& a, const std::vector<float>& b)
