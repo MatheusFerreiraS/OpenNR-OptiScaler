@@ -326,7 +326,7 @@ class State
     // for realtime changes
     ankerl::unordered_dense::map<unsigned int, bool> changeBackend;
     Upscaler newBackend = Upscaler::Reset;
-    // D3D12: the backend asked of each handle, taken by that handle alone when its change starts
+    // D3D12 and Vulkan: the backend asked of each handle, taken by that handle alone when its change starts
     ankerl::unordered_dense::map<unsigned int, std::optional<Upscaler>> backendRequests;
 
     void RequestBackend(unsigned int handleId, Upscaler backend)

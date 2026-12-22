@@ -195,44 +195,54 @@ bool FeatureProvider_Vk::ChangeFeature(Upscaler upscaler, VkInstance instance, V
     Config& cfg = *Config::Instance();
 
     // Ray reconstruction runs on DLSSD (NVIDIA's, NeuralHub's or a custom one from Nvngx_RR) or OpenRR, picked
-    // through newBackend
+    // through the request
     const bool rrFeature = contextData->featureID == NVSDK_NGX_Feature_RayReconstruction;
     const bool rayReconstruction = rrFeature || state.rrHandles.contains(handleId);
-    Upscaler& backend = state.newBackend;
+    Upscaler& backend = contextData->newBackend;
+
+    if (contextData->changeBackendCounter == 0)
+    {
+        // Without a request it is a recreation, or the fallback a failed init left here
+        if (auto request = std::exchange(state.backendRequests[handleId], std::nullopt); request.has_value())
+        {
+            backend = request.value();
+            state.newBackend = Upscaler::Reset;
+        }
+    }
 
     const bool dlssOnNonCapable = !IdentifyGpu::getPrimaryGpu().dlssCapable && !DlssNr::AmdBridge::NgxHostInstalled() &&
-                                  (state.newBackend == Upscaler::DLSS || state.newBackend == Upscaler::DLSS_on12) &&
-                                  CustomProviders::Selected(API::Vulkan, state.newBackend).empty();
+                                  (backend == Upscaler::DLSS || backend == Upscaler::DLSS_on12) &&
+                                  CustomProviders::Selected(API::Vulkan, backend).empty();
 
     // A recreated OpenRR stays OpenRR; the config only names Super Resolution upscalers
-    if (state.newBackend == Upscaler::Reset && rrFeature && contextData->feature != nullptr &&
+    if (backend == Upscaler::Reset && rrFeature && contextData->feature != nullptr &&
         contextData->feature->GetUpscalerType() == Upscaler::OpenNrRr)
-        state.newBackend = Upscaler::OpenNrRr;
+        backend = Upscaler::OpenNrRr;
 
-    if (state.newBackend == Upscaler::Reset || dlssOnNonCapable)
-        state.newBackend = cfg.VulkanUpscaler.value_or_default();
+    if (backend == Upscaler::Reset || dlssOnNonCapable)
+        backend = cfg.VulkanUpscaler.value_or_default();
 
     // OpenRR only takes a Ray Reconstruction feature on the device made for it
-    if (state.newBackend == Upscaler::OpenNrRr && contextData->changeBackendCounter == 0)
+    if (backend == Upscaler::OpenNrRr && contextData->changeBackendCounter == 0)
     {
         std::string why;
         if (!rrFeature || !OpenNrRr::VkUsable(device, pd, &why))
         {
             LOG_WARN("OpenRR not taken: {}", rrFeature ? why : "not a Ray Reconstruction feature");
-            state.newBackend = Upscaler::Reset;
+            backend = Upscaler::Reset;
             state.changeBackend[handleId] = false;
             return true;
         }
     }
 
     // OpenSR picked (or recreated) where it cannot run: FSR instead
-    if (state.newBackend == Upscaler::OpenSr && contextData->changeBackendCounter == 0)
+    if (backend == Upscaler::OpenSr && contextData->changeBackendCounter == 0)
     {
         if (std::string why; rrFeature || !OpenSr::VkUsable(device, pd, &why))
         {
             LOG_INFO("OpenSR not used: {}", rrFeature ? "a Ray Reconstruction feature" : why);
             ImGui::InsertNotification({ ImGuiToastType::Warning, 10000, "OpenSR cannot run here, see the log" });
-            state.newBackend = Upscaler::FFX;
+            backend = Upscaler::FFX;
         }
     }
 
@@ -395,7 +405,7 @@ bool FeatureProvider_Vk::ChangeFeature(Upscaler upscaler, VkInstance instance, V
             LOG_INFO("init successful for {0}, upscaler changed", UpscalerDisplayName(backend));
 
             backend = Upscaler::Reset;
-            state.changeBackend[handleId] = false;
+            state.changeBackend[handleId] = state.backendRequests[handleId].has_value(); // Asked meanwhile
         }
 
         // Delete only the temporary table this provider created. The game's own table is

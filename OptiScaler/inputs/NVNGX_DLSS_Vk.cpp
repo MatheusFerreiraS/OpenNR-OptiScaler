@@ -1242,7 +1242,7 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_VULKAN_EvaluateFeature(VkCommandBuffer 
     if (state.changeBackend[handleId])
     {
         auto successfulPhase =
-            FeatureProvider_Vk::ChangeFeature(state.newBackend, vkInstance, vkPD, vkDevice, InCmdList, vkGIPA, vkGDPA,
+            FeatureProvider_Vk::ChangeFeature(contextData->newBackend, vkInstance, vkPD, vkDevice, InCmdList, vkGIPA, vkGDPA,
                                               handleId, InParameters, contextData);
         evalCounter = 0;
 
@@ -1308,7 +1308,7 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_VULKAN_EvaluateFeature(VkCommandBuffer 
         if (rayReconstruction)
             Nvngx_RR::InitFailed(deviceContext);
         else
-            state.newBackend = Upscaler::FSR22;
+            contextData->newBackend = Upscaler::FSR22;
 
         state.changeBackend[handleId] = true;
         return NVSDK_NGX_Result_Success;

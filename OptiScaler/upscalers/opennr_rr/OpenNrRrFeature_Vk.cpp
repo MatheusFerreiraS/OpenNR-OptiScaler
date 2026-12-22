@@ -281,9 +281,7 @@ void OpenNrRrFeatureVk::FallBack(const std::string& why)
     ImGui::InsertNotification({ ImGuiToastType::Warning, 10000, "OpenRR stopped, see the log" });
     OpenNrRr::Block(why);
 
-    auto& state = State::Instance();
-    state.newBackend = Upscaler::FSR22;
-    state.changeBackend[Handle()->Id] = true;
+    State::Instance().RequestBackend(Handle()->Id, Upscaler::FSR22);
 }
 
 bool OpenNrRrFeatureVk::InitInternal(VkCommandBuffer InCmdBuffer, NVSDK_NGX_Parameter* InParameters)
