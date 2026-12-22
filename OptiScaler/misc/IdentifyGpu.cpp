@@ -504,6 +504,7 @@ void IdentifyGpu::updateD3d12Capabilities(D3d12Proxy::PFN_D3D12CreateDevice o_D3
             lock.unlock();
             return waitD3d12Probe(); // Another thread got here first
         }
+        d3d12ProbeLimit = GetTickCount64() + 2000;
         d3d12ProbeThread = GetCurrentThreadId();
         hasD3d12Capabilities = true;
     }
@@ -675,8 +676,9 @@ void IdentifyGpu::updateD3d12Capabilities(D3d12Proxy::PFN_D3D12CreateDevice o_D3
                             localDevice->AddRef();
                             auto post = localDevice->Release();
 
-                            // Prevent amdxc64 leaking the d3d12 device
-                            while (!d3d12DeviceInUse && post > 0 && post > pre)
+                            // Prevent amdxc64 leaking the d3d12 device. With others already on it (pre above 1) the
+                            // difference can be theirs
+                            while (!d3d12DeviceInUse && pre == 1 && post > pre)
                             {
                                 localDevice->Release();
                                 post--;
@@ -863,19 +865,15 @@ void IdentifyGpu::updateD3d12Capabilities(D3d12Proxy::PFN_D3D12CreateDevice o_D3
 
 void IdentifyGpu::waitD3d12Probe()
 {
-    const auto limit = GetTickCount64() + 2000;
-    while (d3d12ProbeThread != 0 && d3d12ProbeThread != GetCurrentThreadId() && !d3d12DeviceInUse)
-    {
-        if (GetTickCount64() >= limit)
-        {
-            std::scoped_lock lock(d3d12ReferencesMutex);
-            d3d12DeviceInUse = true;
-            LOG_WARN("The D3D12 probe takes too long, going on without it");
-            return;
-        }
-
+    while (d3d12ProbeThread != 0 && d3d12ProbeThread != GetCurrentThreadId() && GetTickCount64() < d3d12ProbeLimit)
         Sleep(1);
-    }
+
+    if (hasD3d12Capabilities && (d3d12ProbeThread == 0 || d3d12ProbeThread == GetCurrentThreadId()))
+        return;
+
+    std::scoped_lock lock(d3d12ReferencesMutex);
+    if (!d3d12DeviceInUse.exchange(true))
+        LOG_WARN("D3D12 device created before the GPU probe ended");
 }
 
 void IdentifyGpu::updateInt8Support(bool sdkSupportsInt8, bool driverSupportsInt8)

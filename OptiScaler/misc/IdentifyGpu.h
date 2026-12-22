@@ -87,7 +87,8 @@ class IdentifyGpu
 {
     inline static std::atomic<bool> hasD3d12Capabilities { false }; // Or a thread is on it, d3d12ProbeThread
     inline static std::atomic<DWORD> d3d12ProbeThread { 0 };        // 0 once they are in the cache
-    // Someone gave up waiting for the probe and may be using the device: it can't undo references anymore
+    inline static std::atomic<ULONGLONG> d3d12ProbeLimit { 0 };     // Nobody waits for it past this tick
+    // Someone creates a device without having waited for the probe to end: it can't undo references anymore
     inline static std::atomic<bool> d3d12DeviceInUse { false };
     inline static std::mutex d3d12ReferencesMutex {};
     inline static std::mutex mutex {};
@@ -118,7 +119,7 @@ class IdentifyGpu
     // Goes before every D3D12 device creation, waits for a probe running on another thread
     static void updateD3d12Capabilities(D3d12Proxy::PFN_D3D12CreateDevice o_D3D12CreateDevice = nullptr);
     // D3D12 returns the same device for an adapter, and the probe counts its references to undo amdxc64's leak: a device
-    // made meanwhile would be freed in use. Waits 2 s at most, the caller can hold a lock the probe needs
+    // made meanwhile would be freed in use. Until 2 s into the probe at most, the caller can hold a lock it needs
     static void waitD3d12Probe();
     static void updateInt8Support(bool sdkSupportsInt8, bool driverSupportsInt8);
 
