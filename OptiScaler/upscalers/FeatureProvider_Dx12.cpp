@@ -188,28 +188,37 @@ bool FeatureProvider_Dx12::ChangeFeature(Upscaler upscaler, ID3D12Device* device
     if (!state.changeBackend[handleId])
         return false;
 
-    // Ray reconstruction runs on DLSSD, FSR-RR or OpenRR, picked through newBackend and the context's featureKey
+    // Ray reconstruction runs on DLSSD, FSR-RR or OpenRR, picked through the request and the context's featureKey
     // (below); a custom DLSSD comes from Nvngx_RR
     const bool rayReconstruction =
         contextData->featureID == NVSDK_NGX_Feature_RayReconstruction || state.rrHandles.contains(handleId);
-    Upscaler& backend = state.newBackend;
+    Upscaler& backend = contextData->newBackend;
+
+    if (contextData->changeBackendCounter == 0)
+    {
+        // Without a request it is a recreation, or the fallback a failed init left here
+        if (auto request = std::exchange(state.backendRequests[handleId], std::nullopt); request.has_value())
+        {
+            backend = request.value();
+            state.newBackend = Upscaler::Reset;
+        }
+    }
 
     // danielblnc 0.8.0's host left out beside another NR runtime: DLSS picked in the menu loads it now.
-    if ((state.newBackend == Upscaler::DLSS || state.newBackend == Upscaler::DLSSD) &&
-        DlssNr::AmdBridge::NgxHostDeferred())
+    if ((backend == Upscaler::DLSS || backend == Upscaler::DLSSD) && DlssNr::AmdBridge::NgxHostDeferred())
         DlssNr::AmdBridge::EnsureNgxHost(device, nullptr, true);
 
     const bool dlssOnNonCapable = !IdentifyGpu::getPrimaryGpu().dlssCapable && !state.NeuralHubArmOk &&
-                                  (state.newBackend == Upscaler::DLSS || state.newBackend == Upscaler::DLSSD) &&
-                                  CustomProviders::Selected(API::DX12, state.newBackend).empty() &&
+                                  (backend == Upscaler::DLSS || backend == Upscaler::DLSSD) &&
+                                  CustomProviders::Selected(API::DX12, backend).empty() &&
                                   !(rayReconstruction && !Nvngx_RR::SelectedName(API::DX12).empty());
-    const bool recreate = state.newBackend == Upscaler::Reset;
-    // A recreated OpenRR stays OpenRR; the config only names Super Resolution upscalers
+    const bool recreate = backend == Upscaler::Reset;
+    // A recreated Ray Reconstruction stays on its provider; the config only names Super Resolution upscalers
     if (recreate && contextData->featureID == NVSDK_NGX_Feature_RayReconstruction &&
-        contextData->featureKey == Upscaler::OpenNrRr)
-        state.newBackend = Upscaler::OpenNrRr;
+        (contextData->featureKey == Upscaler::OpenNrRr || contextData->featureKey == Upscaler::FSR_RR))
+        backend = contextData->featureKey;
     else if (recreate || dlssOnNonCapable)
-        state.newBackend = cfg.Dx12Upscaler.value_or_default();
+        backend = cfg.Dx12Upscaler.value_or_default();
 
     if (contextData->featureID == NVSDK_NGX_Feature_RayReconstruction)
     {
@@ -221,16 +230,18 @@ bool FeatureProvider_Dx12::ChangeFeature(Upscaler upscaler, ID3D12Device* device
         const bool fsrRrCapable =
             primaryGpu.vendorId != VendorId::Nvidia && FfxApiProxy::IsDenoiserApiImplementedDx12();
         const bool openNrRrCapable =
-            state.newBackend == Upscaler::OpenNrRr && device != nullptr && OpenNrRr::Usable(device->GetAdapterLuid());
+            backend == Upscaler::OpenNrRr && device != nullptr && OpenNrRr::Usable(device->GetAdapterLuid());
 
-        if ((state.newBackend == Upscaler::DLSS || state.newBackend == Upscaler::DLSSD) && dlssdCapable)
+        if ((backend == Upscaler::DLSS || backend == Upscaler::DLSSD ||
+             (recreate && contextData->featureKey == Upscaler::DLSSD)) &&
+            dlssdCapable)
         {
-            state.newBackend = Upscaler::DLSSD;
+            backend = Upscaler::DLSSD;
             contextData->featureKey = Upscaler::DLSSD;
         }
-        else if ((state.newBackend == Upscaler::FFX || state.newBackend == Upscaler::FSR_RR) && fsrRrCapable)
+        else if ((backend == Upscaler::FFX || backend == Upscaler::FSR_RR) && fsrRrCapable)
         {
-            state.newBackend = Upscaler::FSR_RR;
+            backend = Upscaler::FSR_RR;
             contextData->featureKey = Upscaler::FSR_RR;
         }
         else if (openNrRrCapable)
@@ -238,36 +249,37 @@ bool FeatureProvider_Dx12::ChangeFeature(Upscaler upscaler, ID3D12Device* device
             contextData->featureKey = Upscaler::OpenNrRr;
         }
         // OpenSR picked for Super Resolution marks this handle too; Ray Reconstruction keeps OpenRR (below)
-        else if (contextData->featureKey == Upscaler::OpenNrRr && state.newBackend != Upscaler::OpenSr)
+        else if (contextData->featureKey == Upscaler::OpenNrRr && backend != Upscaler::OpenSr)
         {
             // Leaving OpenRR, by choice or after a failure: the provider Ray Reconstruction had before it.
-            state.newBackend = fsrRrCapable ? Upscaler::FSR_RR : dlssdCapable ? Upscaler::DLSSD : Upscaler::FSR21;
-            contextData->featureKey = state.newBackend;
+            backend = fsrRrCapable ? Upscaler::FSR_RR : dlssdCapable ? Upscaler::DLSSD : Upscaler::FSR21;
+            contextData->featureKey = backend;
         }
-        else if (state.newBackend != contextData->featureKey)
+        else if (backend != contextData->featureKey)
         {
-            state.newBackend = contextData->featureKey;
+            backend = contextData->featureKey;
         }
     }
-    else if (state.newBackend == Upscaler::OpenNrRr)
+    else if (backend == Upscaler::OpenNrRr || backend == Upscaler::FSR_RR)
     {
-        // OpenRR is for Ray Reconstruction only. A Super Resolution feature recreated while the config names it
+        // These are for Ray Reconstruction only. A Super Resolution feature recreated while the config names it
         // runs FFX; one asked to switch to it keeps what it runs.
         if (!recreate)
         {
+            backend = Upscaler::Reset;
             state.changeBackend[handleId] = false;
             return false;
         }
 
-        state.newBackend = Upscaler::FFX;
+        backend = Upscaler::FFX;
     }
-    else if (state.newBackend == Upscaler::OpenSr &&
+    else if (backend == Upscaler::OpenSr &&
              (device == nullptr || !OpenSr::Usable(device->GetAdapterLuid())))
     {
         // OpenSR picked (or recreated) where it cannot run: FSR instead
         LOG_INFO("OpenSR not used: {}", OpenSr::Reason());
         ImGui::InsertNotification({ ImGuiToastType::Warning, 10000, "OpenSR cannot run here, see the log" });
-        state.newBackend = Upscaler::FFX;
+        backend = Upscaler::FFX;
     }
 
     contextData->changeBackendCounter++;
@@ -476,10 +488,16 @@ bool FeatureProvider_Dx12::ChangeFeature(Upscaler upscaler, ID3D12Device* device
                 backend = Upscaler::XeSS;
                 ImGui::InsertNotification({ ImGuiToastType::Warning, 10000, "Falling back to XeSS" });
             }
-            else
+            else if (backend != Upscaler::FSR21)
             {
                 backend = Upscaler::FSR21;
                 ImGui::InsertNotification({ ImGuiToastType::Warning, 10000, "Falling back to FSR 2.1.2" });
+            }
+            else
+            {
+                // The last fallback, the evaluate says when to try again
+                state.changeBackend[handleId] = false;
+                return false;
             }
 
             state.changeBackend[handleId] = true;
@@ -491,7 +509,8 @@ bool FeatureProvider_Dx12::ChangeFeature(Upscaler upscaler, ID3D12Device* device
             LOG_INFO("init successful for {0}, upscaler changed", UpscalerDisplayName(backend));
 
             backend = Upscaler::Reset;
-            state.changeBackend[handleId] = false;
+            state.changeBackend[handleId] = state.backendRequests[handleId].has_value(); // Asked meanwhile
+            contextData->givenUp = 0;
         }
 
         // Delete only the temporary table this provider created. The game's own table is

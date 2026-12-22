@@ -423,9 +423,7 @@ void OpenSrFeatureVk::FallBack(const std::string& why)
     ImGui::InsertNotification({ ImGuiToastType::Warning, 10000, "OpenSR stopped, the upscaler goes back to FSR (see the log)" });
     OpenSr::Block(why);
 
-    auto& state = State::Instance();
-    state.newBackend = Upscaler::FFX;
-    state.changeBackend[Handle()->Id] = true;
+    State::Instance().RequestBackend(Handle()->Id, Upscaler::FFX);
 }
 
 bool OpenSrFeatureVk::EvaluateInternal(VkCommandBuffer InCmdBuffer, NVSDK_NGX_Parameter* InParameters)

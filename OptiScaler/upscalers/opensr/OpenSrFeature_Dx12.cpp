@@ -560,9 +560,7 @@ void OpenSrFeatureDx12::FallBack(const std::string& why)
 
     OpenSr::Block(why);
 
-    auto& state = State::Instance();
-    state.newBackend = Upscaler::FFX;
-    state.changeBackend[Handle()->Id] = true;
+    State::Instance().RequestBackend(Handle()->Id, Upscaler::FFX);
 }
 
 bool OpenSrFeatureDx12::EvaluateInternal(ID3D12GraphicsCommandList* InCommandList, NVSDK_NGX_Parameter* InParameters)

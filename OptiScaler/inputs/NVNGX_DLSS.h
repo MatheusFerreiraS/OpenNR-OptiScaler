@@ -81,5 +81,7 @@ template <typename FeatureType> struct ContextData
     int createFlags = 0, createQuality = 0;
     bool createParamsFromGame = false; // The game's table, never destroyed by Opti
     int changeBackendCounter = 0;
+    Upscaler newBackend = Upscaler::Reset; // D3D12 and Vulkan: what this feature is changing to
     UINT64 lastEvalFrame = 0;
+    unsigned int givenUp = 0; // Evaluates since no backend started
 };

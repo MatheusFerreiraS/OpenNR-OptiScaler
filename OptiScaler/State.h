@@ -331,6 +331,15 @@ class State
     // for realtime changes
     ankerl::unordered_dense::map<unsigned int, bool> changeBackend;
     Upscaler newBackend = Upscaler::Reset;
+    // D3D12 and Vulkan: the backend asked of each handle, taken by that handle alone when its change starts
+    ankerl::unordered_dense::map<unsigned int, std::optional<Upscaler>> backendRequests;
+
+    void RequestBackend(unsigned int handleId, Upscaler backend)
+    {
+        newBackend = backend;
+        backendRequests[handleId] = backend;
+        changeBackend[handleId] = true;
+    }
 
     // Handles of the game's ray reconstruction, they run on a DLSSD picked by Nvngx_RR
     ankerl::unordered_dense::set<unsigned int> rrHandles;

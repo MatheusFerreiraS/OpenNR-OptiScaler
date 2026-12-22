@@ -194,7 +194,7 @@ class MenuCommon
     static void RenderUpscalerCombo(const API api, Upscaler currentUpscaler, const std::vector<Upscaler>& options,
                                     bool rrFeature = false);
     static void AddDx11Backends(Upscaler upscaler);
-    static void AddDx12Backends(Upscaler upscaler);
+    static void AddDx12Backends(Upscaler upscaler, bool rr);
     static void AddVulkanBackends(Upscaler upscaler);
     template <HasDefaultValue B> static void AddResourceBarrier(std::string name, CustomOptional<int32_t, B>* value);
     template <typename TOption>
@@ -305,6 +305,10 @@ class MenuCommon
 
     // True if the last RenderMenu call drew the blur texture, so the renderer needs to update it
     static bool BackgroundBlurUsed() { return _bgBlurUsed; }
+
+    // Asks state.newBackend of the kind of feature the menu shows, Super Resolution or Ray Reconstruction. The other
+    // kind is recreated on what it runs, or left alone with shownOnly
+    static void RequestBackends(bool shownOnly);
 
     static bool RenderMenu();
     // A key binding button as in the Keybinds section; id keeps its state and ImGui ID apart from the others.

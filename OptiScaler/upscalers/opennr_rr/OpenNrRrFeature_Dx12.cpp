@@ -750,9 +750,7 @@ __declspec(noinline) void SetCompiler(uint32_t compiler, unsigned int handleId)
 {
     Config::Instance()->OpenNrRrCompiler = compiler == 1 ? "aco" : "llpc";
     LOG_INFO("OpenRR: compiler {} asked for, recreating the feature", compiler == 1 ? "aco" : "llpc");
-    auto& state = State::Instance();
-    state.newBackend = Upscaler::OpenNrRr;
-    state.changeBackend[handleId] = true;
+    State::Instance().RequestBackend(handleId, Upscaler::OpenNrRr);
 }
 
 // not inlined either, for the same smoke
@@ -1010,9 +1008,7 @@ void OpenNrRrFeatureDx12::FallBack(const std::string& why)
 
     OpenNrRr::Block(why);
 
-    auto& state = State::Instance();
-    state.newBackend = Upscaler::FSR_RR;
-    state.changeBackend[Handle()->Id] = true;
+    State::Instance().RequestBackend(Handle()->Id, Upscaler::FSR_RR);
 }
 
 bool OpenNrRrFeatureDx12::FillFrame(const NVSDK_NGX_Parameter& params, OnrRrFrame& frame)

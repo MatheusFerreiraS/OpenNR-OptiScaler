@@ -1242,7 +1242,7 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_VULKAN_EvaluateFeature(VkCommandBuffer 
     if (state.changeBackend[handleId])
     {
         auto successfulPhase =
-            FeatureProvider_Vk::ChangeFeature(state.newBackend, vkInstance, vkPD, vkDevice, InCmdList, vkGIPA, vkGDPA,
+            FeatureProvider_Vk::ChangeFeature(contextData->newBackend, vkInstance, vkPD, vkDevice, InCmdList, vkGIPA, vkGDPA,
                                               handleId, InParameters, contextData);
         evalCounter = 0;
 
@@ -1262,6 +1262,33 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_VULKAN_EvaluateFeature(VkCommandBuffer 
 
     state.currentFeature = deviceContext;
     state.vkFeatureIsRr = contextData->featureID == NVSDK_NGX_Feature_RayReconstruction;
+
+    const bool rayReconstruction = state.rrHandles.contains(handleId);
+
+    if (!deviceContext->IsInited() && (rayReconstruction || deviceContext->GetUpscalerType() == Upscaler::FSR21))
+    {
+        if (rayReconstruction && Nvngx_RR::InitFailed(deviceContext))
+        {
+            state.changeBackend[handleId] = true;
+            return NVSDK_NGX_Result_Success;
+        }
+
+        // The last fallback isn't retried at once (as on D3D12): the game's image goes to the output, unscaled
+        if (contextData->givenUp++ == 0)
+        {
+            LOG_ERROR("Feature '{}' failed to initialize, nothing left to try", deviceContext->Name());
+            ImGui::InsertNotification({ ImGuiToastType::Error, 10000, "Upscaler failed to run!" });
+        }
+        else if (contextData->givenUp > 600)
+        {
+            // Whatever stopped it may have passed
+            contextData->givenUp = 1;
+            state.changeBackend[handleId] = true;
+        }
+
+        ShowInputVk(InCmdList, InParameters, deviceContext->RenderWidth(), deviceContext->RenderHeight());
+        return NVSDK_NGX_Result_Success;
+    }
 
     // A backend ending in _on12 does its work on a D3D12 device and IFeature_VkwDx12 runs the model there, on the
     // D3D12 command list, over the D3D12 copies of these surfaces (the D3D12 seam, AMD runtimes included). Running it
@@ -1296,7 +1323,6 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_VULKAN_EvaluateFeature(VkCommandBuffer 
     else
         ImGui::InsertNotification({ ImGuiToastType::Error, 10000, "Upscaler failed to run!" });
 
-    const bool rayReconstruction = state.rrHandles.contains(handleId);
     const auto configuredBackend =
         rayReconstruction ? Nvngx_RR::Backend(API::Vulkan) : Config::Instance()->VulkanUpscaler.value_or_default();
 
@@ -1308,7 +1334,7 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_VULKAN_EvaluateFeature(VkCommandBuffer 
         if (rayReconstruction)
             Nvngx_RR::InitFailed(deviceContext);
         else
-            state.newBackend = Upscaler::FSR22;
+            contextData->newBackend = Upscaler::FSR22;
 
         state.changeBackend[handleId] = true;
         return NVSDK_NGX_Result_Success;

@@ -92,9 +92,8 @@ enum class UiTargetMode
     HLG
 };
 
-#define MARK_ALL_BACKENDS_CHANGED()                                                                                    \
-    for (auto& singleChangeBackend : State::Instance().changeBackend)                                                  \
-        singleChangeBackend.second = true;
+#define MARK_ALL_BACKENDS_CHANGED() MenuCommon::RequestBackends(false)
+#define MARK_SHOWN_BACKENDS_CHANGED() MenuCommon::RequestBackends(true)
 
 static float fontSize = 14.0f; // just changing this doesn't make other elements scale ideally
 static ImVec2 overlaySize(0.0f, 0.0f);
@@ -987,6 +986,24 @@ void MenuCommon::ShowResetButton(CustomOptional<bool, NoDefault>* initFlag, std:
     ImGui::EndDisabled();
 }
 
+void MenuCommon::RequestBackends(bool shownOnly)
+{
+    auto& state = State::Instance();
+    const auto picked = state.newBackend;
+    const auto* shown = state.currentFeature;
+    const bool shownIsRr = shown != nullptr && state.rrHandles.contains(shown->Handle()->Id);
+
+    for (auto& [handleId, change] : state.changeBackend)
+    {
+        if (shown == nullptr || state.rrHandles.contains(handleId) == shownIsRr)
+            state.RequestBackend(handleId, picked);
+        else if (!shownOnly)
+            state.RequestBackend(handleId, Upscaler::Reset);
+    }
+
+    state.newBackend = picked;
+}
+
 inline void MenuCommon::ReInitUpscaler()
 {
     if (!State::Instance().currentFeature)
@@ -1542,20 +1559,18 @@ static bool OpenSrOffered(std::string* reason)
 // Vulkan: whether OpenSR runs on the game's device (made for it at vkCreateDevice); reason says why not
 static bool OpenSrOfferedVk(std::string* reason) { return OpenSr::VkUsable(VK_NULL_HANDLE, VK_NULL_HANDLE, reason); }
 
-void MenuCommon::AddDx12Backends(Upscaler upscaler)
+void MenuCommon::AddDx12Backends(Upscaler upscaler, bool rr)
 {
     std::vector<Upscaler> options { Upscaler::XeSS, Upscaler::FSR21, Upscaler::FSR22, Upscaler::FFX, Upscaler::DLSS };
     std::string reason;
 
     // Super Resolution is running: OpenSR is one more upscaler for it
     if (upscaler == Upscaler::OpenSr ||
-        (upscaler != Upscaler::FSR_RR && upscaler != Upscaler::DLSSD && upscaler != Upscaler::OpenNrRr &&
-         IdentifyGpu::getPrimaryGpu().vendorId != VendorId::Nvidia && OpenSrOffered(&reason)))
+        (!rr && IdentifyGpu::getPrimaryGpu().vendorId != VendorId::Nvidia && OpenSrOffered(&reason)))
         options.push_back(Upscaler::OpenSr);
 
     // Ray Reconstruction is running: OpenRR is one more provider for it
-    if ((upscaler == Upscaler::FSR_RR || upscaler == Upscaler::DLSSD || upscaler == Upscaler::OpenNrRr) &&
-        OpenNrRrOffered(&reason))
+    if (rr && OpenNrRrOffered(&reason))
         options.push_back(Upscaler::OpenNrRr);
 
     RenderUpscalerCombo(API::DX12, upscaler, options);
@@ -4423,7 +4438,11 @@ void MenuCommon::RenderUpscalerPicker(RenderMenuContext& ctx)
     ImGui::PushItemWidth(150.0f * menuResScale);
 
     const bool usesDlssd = currentFeature->GetUpscalerType() == Upscaler::DLSSD;
-    const bool usesRr = usesDlssd || currentFeature->GetUpscalerType() == Upscaler::FSR_RR ||
+    const bool rayReconstruction = state.rrHandles.contains(currentFeature->Handle()->Id);
+    // Fell back to FSR 2.1.2 where nothing in Ray Reconstruction's own combo can take it
+    const bool rrFellBack = rayReconstruction && !Nvngx_RR::DlssdAvailable() &&
+                            !config->RRAllowRegularUpscalers.value_or_default();
+    const bool usesRr = usesDlssd || rrFellBack || currentFeature->GetUpscalerType() == Upscaler::FSR_RR ||
                         currentFeature->GetUpscalerType() == Upscaler::OpenNrRr;
     // Vulkan keeps the game's Ray Reconstruction request in vkFeatureIsRr, also while FSR or XeSS runs it
     const bool vkRr = state.api == Vulkan && state.vkFeatureIsRr;
@@ -4435,7 +4454,6 @@ void MenuCommon::RenderUpscalerPicker(RenderMenuContext& ctx)
     // FSR-RR or OpenRR on DX12 can take over from DLSSD on a non-Nvidia GPU
     const bool canSwitchRrOnDx12 = state.api == DX12 && primaryGpu.vendorId != VendorId::Nvidia &&
                                    (FfxApiProxy::IsDenoiserApiImplementedDx12() || openNrRrOffered);
-    const bool rayReconstruction = state.rrHandles.contains(currentFeature->Handle()->Id);
     // Off NVIDIA the upscaler list below offers FSR-RR, OpenRR and "no denoiser"; elsewhere ray reconstruction
     // picks its DLSSD (or a custom one) in its own combo
     const bool rrCombo = rayReconstruction && (state.api == DX12 || state.api == Vulkan) && !rrOnAmd;
@@ -4460,7 +4478,7 @@ void MenuCommon::RenderUpscalerPicker(RenderMenuContext& ctx)
             break;
 
         case DX12:
-            AddDx12Backends(currentBackend);
+            AddDx12Backends(currentBackend, rayReconstruction);
             break;
 
         default:
@@ -4531,7 +4549,7 @@ void MenuCommon::RenderUpscalerPicker(RenderMenuContext& ctx)
                                             UpscalerDisplayName(state.newBackend, state.api).c_str() });
             }
 
-            MARK_ALL_BACKENDS_CHANGED();
+            MARK_SHOWN_BACKENDS_CHANGED();
         }
         else
         {
@@ -4658,8 +4676,7 @@ void MenuCommon::RenderOpenSrPresetCombo(RenderMenuContext& ctx)
     {
         ctx.config->OpenSrPreset = presets[preset];
         // only this feature: another one (a Ray Reconstruction on OpenRR) would leave its provider
-        ctx.state.newBackend = Upscaler::OpenSr;
-        ctx.state.changeBackend[ctx.currentFeature->Handle()->Id] = true;
+        ctx.state.RequestBackend(ctx.currentFeature->Handle()->Id, Upscaler::OpenSr);
     }
     ImGui::PopItemWidth();
     ShowTooltip("K: the lightest network. L and M: the newer ones, heavier on the GPU (L the heaviest).\n"
@@ -4794,8 +4811,7 @@ void MenuCommon::RenderActiveUpscalerSettings(RenderMenuContext& ctx)
                     if (bool hist = config->OpenSrHistoryFilter.value_or_default(); ImGui::Checkbox("History filter", &hist))
                     {
                         config->OpenSrHistoryFilter = hist;
-                        state.newBackend = Upscaler::OpenSr;
-                        state.changeBackend[currentFeature->Handle()->Id] = true;
+                        state.RequestBackend(currentFeature->Handle()->Id, Upscaler::OpenSr);
                     }
                     ShowTooltip("L and M: a more precise filter for the previous frames, about 0.4 ms slower\n"
                                 "at 1080p Quality on an RX 9070 XT. Off: the earlier, faster filter.\n"
@@ -4804,8 +4820,7 @@ void MenuCommon::RenderActiveUpscalerSettings(RenderMenuContext& ctx)
                     if (bool fast = config->OpenSrFast.value_or_default(); ImGui::Checkbox("Fast mode", &fast))
                     {
                         config->OpenSrFast = fast;
-                        state.newBackend = Upscaler::OpenSr;
-                        state.changeBackend[currentFeature->Handle()->Id] = true;
+                        state.RequestBackend(currentFeature->Handle()->Id, Upscaler::OpenSr);
                     }
                     ShowTooltip("L and M: simpler maths inside the network, about 0.25 ms faster with the same\n"
                                 "look. Off: the standard maths. Rebuilds OpenSR as the preset does.");
@@ -4885,7 +4900,7 @@ void MenuCommon::RenderActiveUpscalerSettings(RenderMenuContext& ctx)
                     config->OpenNrRrBackend = backend == 1 ? "d3d12" : backend == 2 ? "vulkan" : "auto";
                     // the runtime picks its backend at creation
                     state.newBackend = currentBackend;
-                    MARK_ALL_BACKENDS_CHANGED();
+                    MARK_SHOWN_BACKENDS_CHANGED();
                 }
                 ImGui::PopItemWidth();
                 ShowTooltip("D3D12: the network runs on the game's own device, recorded into its command list\n"
@@ -5211,7 +5226,7 @@ void MenuCommon::RenderActiveUpscalerSettings(RenderMenuContext& ctx)
                 if (config->ResetFfxDenoiserSettings())
                 {
                     state.newBackend = currentBackend;
-                    MARK_ALL_BACKENDS_CHANGED();
+                    MARK_SHOWN_BACKENDS_CHANGED();
                 }
             }
 
@@ -5305,7 +5320,7 @@ void MenuCommon::RenderActiveUpscalerSettings(RenderMenuContext& ctx)
 
                         state.newBackend = currentBackend;
 
-                        MARK_ALL_BACKENDS_CHANGED();
+                        MARK_SHOWN_BACKENDS_CHANGED();
                     }
 
                     if (ImGui::IsItemHovered())
@@ -5356,7 +5371,7 @@ void MenuCommon::RenderActiveUpscalerSettings(RenderMenuContext& ctx)
 
                         state.newBackend = currentBackend;
 
-                        MARK_ALL_BACKENDS_CHANGED();
+                        MARK_SHOWN_BACKENDS_CHANGED();
                     }
 
                     if (ImGui::IsItemHovered())
@@ -5435,7 +5450,7 @@ void MenuCommon::RenderActiveUpscalerSettings(RenderMenuContext& ctx)
 
                         state.newBackend = currentBackend;
 
-                        MARK_ALL_BACKENDS_CHANGED();
+                        MARK_SHOWN_BACKENDS_CHANGED();
                     }
 
                     if (ImGui::IsItemHovered())
@@ -5480,7 +5495,7 @@ void MenuCommon::RenderActiveUpscalerSettings(RenderMenuContext& ctx)
 
                         state.newBackend = currentBackend;
 
-                        MARK_ALL_BACKENDS_CHANGED();
+                        MARK_SHOWN_BACKENDS_CHANGED();
                     }
 
                     if (ImGui::IsItemHovered())
