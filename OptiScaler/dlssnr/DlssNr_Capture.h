@@ -195,6 +195,8 @@ class FrameCapture
     {
         D3D12_RESOURCE_DESC typed = desc;
         typed.Format = TypedForCopy(desc.Format);
+        // A game texture with USE_TIGHT_ALIGNMENT reports a 64 KB alignment that is no valid input for it
+        typed.Alignment = 0;
 
         unsigned long long total = 0;
         device->GetCopyableFootprints(&typed, 0, 1, 0, &shot.layout, nullptr, nullptr, &total);

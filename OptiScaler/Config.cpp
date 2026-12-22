@@ -301,8 +301,6 @@ bool Config::Reload(std::filesystem::path iniPath)
             FGUseShards.set_from_config(readBool("OptiFG", "UseShards"));
             FGAlwaysTrackHeaps.set_from_config(readBool("OptiFG", "AlwaysTrackHeaps"));
             FGResourceBlocking.set_from_config(readBool("OptiFG", "ResourceBlocking"));
-            FGMakeDepthCopy.set_from_config(readBool("OptiFG", "MakeDepthCopy"));
-            FGMakeMVCopy.set_from_config(readBool("OptiFG", "MakeMVCopy"));
             FGHudfixDisableRTV.set_from_config(readBool("OptiFG", "HudfixDisableRTV"));
             FGHudfixDisableSRV.set_from_config(readBool("OptiFG", "HudfixDisableSRV"));
             FGHudfixDisableUAV.set_from_config(readBool("OptiFG", "HudfixDisableUAV"));
@@ -633,6 +631,7 @@ bool Config::Reload(std::filesystem::path iniPath)
             // so an ini that carries both keys keeps its explicit WhitePointSource.
             if (!DlssNrWhitePointSource.has_value() && DlssNrWhitePointFromExposure.has_value())
                 DlssNrWhitePointSource = DlssNrWhitePointFromExposure.value() ? 1u : 0u;
+            DlssNrWhitePointFromExposure.reset();
             DlssNrScanMeter.set_from_config(readBool("DlssNr", "ScanMeter"));
             DlssNrScanTrim.set_from_config(readFloat("DlssNr", "ScanTrim"));
             DlssNrPasses.set_from_config(readUInt("DlssNr", "Passes"));
@@ -658,7 +657,7 @@ bool Config::Reload(std::filesystem::path iniPath)
             AmdNeuralLightingStrength.set_from_config(readFloat("DlssNr", "AmdNeuralLightingStrength"));
             // An INI from before 0.4.8 has AmdColourGrade and no AmdStyle. Its AmdEncoding=2 is the sRGB its package
             // wrote as the default, read as 0.4.8's Linear, and its colour grade became the network's Style. Saving
-            // writes AmdStyle, so this happens until the settings are first saved.
+            // deletes AmdColourGrade, so this happens until the settings are first saved.
             const auto oldGrade = readInt("DlssNr", "AmdColourGrade");
             const bool before048 = oldGrade.has_value() && !readInt("DlssNr", "AmdStyle").has_value();
             const auto encoding = readInt("DlssNr", "AmdEncoding");
@@ -2147,8 +2146,6 @@ bool Config::SaveIni()
                      GetBoolValue(Instance()->FGAlwaysTrackHeaps.value_for_config()).c_str());
         ini.SetValue("OptiFG", "ResourceBlocking",
                      GetBoolValue(Instance()->FGResourceBlocking.value_for_config()).c_str());
-        ini.SetValue("OptiFG", "MakeDepthCopy", GetBoolValue(Instance()->FGMakeDepthCopy.value_for_config()).c_str());
-        ini.SetValue("OptiFG", "MakeMVCopy", GetBoolValue(Instance()->FGMakeMVCopy.value_for_config()).c_str());
 
         ini.SetValue("OptiFG", "HudfixDisableRTV",
                      GetBoolValue(Instance()->FGHudfixDisableRTV.value_for_config()).c_str());
@@ -2321,6 +2318,10 @@ bool Config::SaveIni()
             ini.SetValue(
                 "FSR-RR", "SpecularSignalType",
                 GetIntValue(Instance()->FfxDenoiserSpecularSignalType.value_for_config_ignore_default()).c_str());
+            ini.SetValue("FSR-RR", "DenoiseDiffuse",
+                         GetBoolValue(Instance()->FfxDenoiserDenoiseDiffuse.value_for_config()).c_str());
+            ini.SetValue("FSR-RR", "DenoiseSpecular",
+                         GetBoolValue(Instance()->FfxDenoiserDenoiseSpecular.value_for_config()).c_str());
             ini.SetValue("FSR-RR", "TaggedNormalRoughness",
                          GetBoolValue(Instance()->FfxDenoiserTaggedNormalRoughness.value_for_config()).c_str());
             ini.SetValue("FSR-RR", "TaggedAmbientOcclusion",
@@ -3224,6 +3225,10 @@ bool Config::SaveIni()
         ini.Delete("FSR", "Fsr4ForceEnableInt8");
         ini.Delete("FSR", "Fsr4ForceModel");
         ini.Delete("Nukems", "MakeDepthCopy", true);
+        ini.Delete("FSR-RR", "ZeroRoughHandover");
+        ini.Delete("DlssNr", "AmdColourGrade");
+        ini.Delete("OptiFG", "MakeDepthCopy");
+        ini.Delete("OptiFG", "MakeMVCopy");
     }
 
     return WriteIni();

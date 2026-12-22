@@ -520,6 +520,7 @@ bool IFGFeature_Dx12::CreateBufferResourceWithSize(ID3D12Device* device, ID3D12R
         return false;
 
     auto inDesc = source->GetDesc();
+    inDesc.Alignment = 0; // what GetDesc() reports is refused beside USE_TIGHT_ALIGNMENT
 
     if (UAV)
         inDesc.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
@@ -632,6 +633,7 @@ bool IFGFeature_Dx12::CreateBufferResource(ID3D12Device* device, ID3D12Resource*
         return false;
 
     auto inDesc = source->GetDesc();
+    inDesc.Alignment = 0; // what GetDesc() reports is refused beside USE_TIGHT_ALIGNMENT
 
     if (UAV)
         inDesc.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;

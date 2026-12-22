@@ -1102,7 +1102,7 @@ class Config
     CustomOptional<float> FpsOverlayShadowStrength { 0.4f };
     CustomOptional<uint32_t> FpsOverlayShadowColor { 0x000000 };
     CustomOptional<float> FpsOverlayRounding { 2.0f };
-    CustomOptional<float> MenuRounding { 2.0f };
+    CustomOptional<float> MenuRounding { 10.0f };
     CustomOptional<bool> UseHQFont { true };
     CustomOptional<bool> DisableSplash { false };
     CustomOptional<float> FontSize { 14.0f };
@@ -1622,8 +1622,6 @@ class Config
     // vkCreateSwapchainKHR, fed by Vulkan optical-flow guides; wins over OpenFGVulkanFinalImage
     CustomOptional<bool> OpenFGVulkanNative { false };
     CustomOptional<bool> FGUseMutexForSwapchain { true };
-    CustomOptional<bool> FGMakeMVCopy { true };
-    CustomOptional<bool> FGMakeDepthCopy { true };
     CustomOptional<bool> FGResourceFlip { false };
     CustomOptional<bool> FGResourceFlipOffset { false };
     CustomOptional<bool> FGHudlessFlip { false };

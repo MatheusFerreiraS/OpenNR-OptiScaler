@@ -2347,8 +2347,7 @@ void MenuCommon::ApplyThemeStyle()
     auto conf = Config::Instance();
     bool lightTheme = conf->LightTheme.value_or_default();
 
-    // Our rounder look unless [Menu] Rounding is set
-    style.WindowRounding = conf->MenuRounding.has_value() ? conf->MenuRounding.value() : 10.0f;
+    style.WindowRounding = conf->MenuRounding.value_or_default();
     style.ChildRounding = 6.0f;
     style.FrameRounding = 4.0f;
     style.PopupRounding = 6.0f;
@@ -10042,18 +10041,6 @@ void MenuCommon::RenderFrameGenerationRuntimeSettings(RenderMenuContext& ctx)
                 ImGui::Spacing();
                 if (ImGui::TreeNode("Resource Settings"))
                 {
-                    bool makeMVCopies = config->FGMakeMVCopy.value_or_default();
-                    if (ImGui::Checkbox("FG Make MV Copies", &makeMVCopies))
-                        config->FGMakeMVCopy = makeMVCopies;
-                    ShowTooltip("Make a copy of motion vectors to use with OptiFG\n"
-                                "For preventing corruptions that might happen");
-
-                    bool makeDepthCopies = config->FGMakeDepthCopy.value_or_default();
-                    if (ImGui::Checkbox("FG Make Depth Copies", &makeDepthCopies))
-                        config->FGMakeDepthCopy = makeDepthCopies;
-                    ShowTooltip("Make a copy of depth to use with OptiFG\n"
-                                "For preventing corruptions that might happen");
-
                     ImGui::PushItemWidth(115.0f * menuResScale);
                     float depthScaleMax = config->FGDepthScaleMax.value_or_default();
                     if (ImGui::InputFloat("FG Scale Depth Max", &depthScaleMax, 10.0f, 100.0f, "%.1f"))
@@ -11060,8 +11047,8 @@ void MenuCommon::RenderActiveImageSettings(RenderMenuContext& ctx)
                     if (ImGui::Combo("Model", &optiModel, optiModels, IM_ARRAYSIZE(optiModels)))
                         config->OptiSharpenModel = optiModel;
 
-                    ShowTooltip("Natural D10 (default): Natural sharpening.\n"
-                                "Crisp D10 p50: Stronger.\n"
+                    ShowTooltip("Natural D10: Natural sharpening.\n"
+                                "Crisp D10 p50 (default, fp16 packed): Stronger.\n"
                                 "(fp16 packed): The same networks in half precision, written for packed math.\n"
                                 "Faster on Dx12 / Vulkan, Dx11 runs them in fp32.\n"
                                 "All use a 25 tap (5x5) window and overshoot the local range by up to 15%.\n"
@@ -13315,6 +13302,8 @@ static const char* NvngxFgName(const State& state)
         return "Enabler";
     case FGNvngxReplacement::FFX:
         return "FFX";
+    case FGNvngxReplacement::OpenFG:
+        return "OpenFG";
     case FGNvngxReplacement::Custom:
         return state.activeFgNvngxCustom.c_str();
     default:
