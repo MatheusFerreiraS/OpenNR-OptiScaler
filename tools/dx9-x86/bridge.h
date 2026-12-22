@@ -480,7 +480,11 @@ HRESULT STDMETHODCALLTYPE HeldDeviceData(IDirectInputDevice8W* device, DWORD str
 template <int Kind> void HookDirectInput(REFIID api)
 {
     using Create = HRESULT(WINAPI*)(HINSTANCE, DWORD, REFIID, LPVOID*, LPUNKNOWN);
-    const HMODULE dinput = GetModuleHandleW(L"dinput8.dll");
+    // The system's, once something loaded it: a mod's proxy of the name can wait in DirectInput8Create for the game's
+    // window or frames, which wait here.
+    wchar_t path[MAX_PATH] {};
+    GetSystemDirectoryW(path, MAX_PATH);
+    const HMODULE dinput = GetModuleHandleW((std::wstring(path) + L"\\dinput8.dll").c_str());
     const auto create = dinput ? reinterpret_cast<Create>(GetProcAddress(dinput, "DirectInput8Create")) : nullptr;
     ComPtr<IDirectInput8W> input;
     ComPtr<IDirectInputDevice8W> device;
