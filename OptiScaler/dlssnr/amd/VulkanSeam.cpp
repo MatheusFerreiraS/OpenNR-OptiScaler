@@ -540,6 +540,7 @@ const char* Init(VkPhysicalDevice physical, VkDevice device)
         if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory))) ||
             FAILED(factory->EnumAdapterByLuid(luid, IID_PPV_ARGS(&adapter))))
             return "the D3D12 adapter of the game's GPU was not found";
+        IdentifyGpu::updateD3d12Capabilities();
         const HRESULT created =
             D3d12Proxy::Module() != nullptr
                 ? D3d12Proxy::D3D12CreateDevice_()(adapter.Get(), D3D_FEATURE_LEVEL_12_0, IID_PPV_ARGS(&seam.d12))

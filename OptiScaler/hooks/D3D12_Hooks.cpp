@@ -102,7 +102,7 @@ static PVOID _d3d12DeviceReleaseTargets[4] {};
 static PFN_Release o_D3D12DeviceRelease[4] {};
 static std::mutex _d3d12DeviceReleaseMutex;
 
-static bool _creatingD3D12Device = false;
+static thread_local bool _creatingD3D12Device = false;
 static bool _d3d12Captured = false;
 static LUID _lastAdapterLuid = {};
 
@@ -2095,6 +2095,7 @@ static HRESULT hkD3D12CreateDevice(IUnknown* pAdapter, D3D_FEATURE_LEVEL Minimum
     if (GLHooks::CalledFromDriver())
     {
         LOG_INFO("The OpenGL driver creates a D3D12 device of its own to present; left unhooked");
+        IdentifyGpu::waitD3d12Probe();
         return o_D3D12CreateDevice(pAdapter, MinimumFeatureLevel, riid, ppDevice);
     }
 
@@ -2169,19 +2170,15 @@ static HRESULT hkD3D12CreateDevice(IUnknown* pAdapter, D3D_FEATURE_LEVEL Minimum
 
     HRESULT result;
     _creatingD3D12Device = true;
+    if (desc.VendorId == VendorId::Intel)
     {
-        std::scoped_lock probeLock(IdentifyGpu::probeDeviceMutex);
-
-        if (desc.VendorId == VendorId::Intel)
-        {
-            ScopedSkipSpoofingThread skipSpoofingThread {};
-            result = o_D3D12CreateDevice(pAdapter, minLevel, riid, ppDevice);
-        }
-        else
-        {
-            ScopedCreatingD3DDevice skipCreatingD3DDevice {};
-            result = o_D3D12CreateDevice(pAdapter, minLevel, riid, ppDevice);
-        }
+        ScopedSkipSpoofingThread skipSpoofingThread {};
+        result = o_D3D12CreateDevice(pAdapter, minLevel, riid, ppDevice);
+    }
+    else
+    {
+        ScopedCreatingD3DDevice skipCreatingD3DDevice {};
+        result = o_D3D12CreateDevice(pAdapter, minLevel, riid, ppDevice);
     }
     _creatingD3D12Device = false;
 
@@ -2338,21 +2335,19 @@ static HRESULT hkCreateDevice(ID3D12DeviceFactory* pFactory, IUnknown* pAdapter,
         return o_CreateDevice(pFactory, pAdapter, minLevel, riid, ppDevice);
     }
 
-    HRESULT result;
-    {
-        std::scoped_lock probeLock(IdentifyGpu::probeDeviceMutex);
+    IdentifyGpu::waitD3d12Probe();
 
-        if (desc.VendorId == VendorId::Intel)
-        {
-            ScopedSkipSpoofingThread skipSpoofingThread {};
-            ScopedCreatingD3DDevice skipCreatingD3DDevice {};
-            result = o_CreateDevice(pFactory, pAdapter, minLevel, riid, ppDevice);
-        }
-        else
-        {
-            ScopedCreatingD3DDevice skipCreatingD3DDevice {};
-            result = o_CreateDevice(pFactory, pAdapter, minLevel, riid, ppDevice);
-        }
+    HRESULT result;
+    if (desc.VendorId == VendorId::Intel)
+    {
+        ScopedSkipSpoofingThread skipSpoofingThread {};
+        ScopedCreatingD3DDevice skipCreatingD3DDevice {};
+        result = o_CreateDevice(pFactory, pAdapter, minLevel, riid, ppDevice);
+    }
+    else
+    {
+        ScopedCreatingD3DDevice skipCreatingD3DDevice {};
+        result = o_CreateDevice(pFactory, pAdapter, minLevel, riid, ppDevice);
     }
 
     LOG_DEBUG("o_D3D12CreateDevice result: {:X}", (UINT) result);
