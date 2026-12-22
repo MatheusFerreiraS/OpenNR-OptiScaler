@@ -65,6 +65,12 @@ void ReserveForUpscaler(ID3D12Device*, UINT renderWidth, UINT renderHeight, UINT
 // NR without upscaling is about to build its mochizuki network: the one the upscaler path kept after its upscaler went
 // is released first. Skipped while an upscaler frame is being recorded.
 void ReleaseForPresent();
+// The game evaluates a Super Resolution or Ray Reconstruction feature: called at the NGX entry points, before anything
+// can keep the frame from NR (the upscaler being made again, a colour NR does not take, a busy bridge).
+void GameFrame(unsigned int feature, NVSDK_NGX_Parameter*);
+// NR runs on the evaluate this thread announced: true when the feature asked for a reset, or had a frame NR did not run
+// on, since the last one it ran on. The history then belongs to a frame before that.
+bool TakeRestart();
 // The feature is the upscaler of this evaluate; the output size is read from it.
 bool Before(ID3D12GraphicsCommandList*, NVSDK_NGX_Parameter*, IFeature*, ID3D12CommandQueue*);
 // Post-upscale placement: runs the model over the frame the upscaler (or Ray Reconstruction) has

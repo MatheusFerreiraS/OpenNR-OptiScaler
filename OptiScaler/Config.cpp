@@ -726,6 +726,7 @@ bool Config::Reload(std::filesystem::path iniPath)
             MochizukiHistoryStrength.set_from_config(readFloat("DlssNr", "MochizukiHistoryStrength"));
             MochizukiStabilizerStrength.set_from_config(readFloat("DlssNr", "MochizukiStabilizerStrength"));
             MochizukiStabilizerThreshold.set_from_config(readFloat("DlssNr", "MochizukiStabilizerThreshold"));
+            NrSceneCutReset.set_from_config(readBool("DlssNr", "SceneCutReset"));
             NrFoveation.set_from_config(readInt("DlssNr", "Foveation"));
             if (Util::IsWine()) // pulses without the NR effect under Proton (Batman: Arkham City, 2026-12)
                 NrFoveation.set_volatile_value(0);
@@ -2570,6 +2571,7 @@ bool Config::SaveIni()
                      GetFloatValue(Instance()->MochizukiStabilizerStrength.value_for_config()).c_str());
         ini.SetValue("DlssNr", "MochizukiStabilizerThreshold",
                      GetFloatValue(Instance()->MochizukiStabilizerThreshold.value_for_config()).c_str());
+        ini.SetValue("DlssNr", "SceneCutReset", GetBoolValue(Instance()->NrSceneCutReset.value_for_config()).c_str());
         ini.SetValue("DlssNr", "Foveation", GetIntValue(Instance()->NrFoveation.value_for_config()).c_str());
         ini.SetValue("DlssNr", "FoveationCentreWidth",
                      GetFloatValue(Instance()->NrFoveationCentreWidth.value_for_config()).c_str());

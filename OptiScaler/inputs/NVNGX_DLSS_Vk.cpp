@@ -1,5 +1,6 @@
 #include "pch.h"
 #include <dlssnr/DlssNrFeature_Vk.h>
+#include <dlssnr/amd/AmdBridge.h>
 #include <dlssnr/amd/VulkanSeam.h>
 #include "Util.h"
 #include "Config.h"
@@ -1224,6 +1225,8 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_VULKAN_EvaluateFeature(VkCommandBuffer 
     {
         return Nvngx_FG::VULKAN_EvaluateFeature(InCmdList, InFeatureHandle, InParameters, InCallback);
     }
+
+    DlssNr::AmdBridge::GameFrame(handleId, InParameters);
 
     evalCounter++;
     if (Config::Instance()->SkipFirstFrames.has_value() && evalCounter < Config::Instance()->SkipFirstFrames.value())

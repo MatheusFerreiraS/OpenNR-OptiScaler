@@ -1484,6 +1484,9 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_EvaluateFeature(ID3D12GraphicsCom
         }
     }
 
+    if (feature == NVSDK_NGX_Feature_SuperSampling || feature == NVSDK_NGX_Feature_RayReconstruction)
+        DlssNr::AmdBridge::GameFrame(handleId, InParameters);
+
     // Neural Rendering ahead of the upscaler rather than after it.
     //
     // The model runs on the game's colour buffer at render resolution and writes a surface of ours,

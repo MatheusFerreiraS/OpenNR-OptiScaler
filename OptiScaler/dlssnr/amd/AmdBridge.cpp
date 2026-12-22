@@ -7,6 +7,7 @@
 #include "StallWatch.h"
 #include "RenoComposition.h"
 #include "Foveation.h"
+#include "SceneCut.h"
 #include "ResidualStabilizer.h"
 #include "DynamicScale.h"
 #include "PresentExperimental.h"
@@ -31,6 +32,7 @@
 #include <filesystem>
 #include <fstream>
 #include <mutex>
+#include <unordered_map>
 #include <unordered_set>
 
 namespace DlssNr::AmdBridge
@@ -82,6 +84,16 @@ std::mutex frameMutex;
 FrameIdentity lastFrame {};
 UINT stableFrames = 0;
 uint64_t runSerial = 0;
+// The game's upscaler features (GameFrame): a frame NR has not run on yet, and a restart the next one it runs on owes.
+struct GameFeature
+{
+    bool open = false, restart = false;
+};
+std::mutex gameFeaturesMutex;
+std::unordered_map<unsigned int, GameFeature> gameFeatures;
+thread_local unsigned int gameFeature = 0;
+// The feature whose frame NR last ran on, so whose history it holds. Used under frameMutex.
+unsigned int historyFeature = 0;
 
 // Dynamic NR resolution. The controller is stepped under frameMutex; the menu reads the atomics,
 // which stay zero while it is off.
@@ -106,6 +118,13 @@ std::unique_ptr<AmdPreSr::ResidualStabilizer> stabilizer;
 uint64_t lastStabilizedSerial = 0;
 ULONGLONG lastStabilizedTick = 0;
 bool stabilizerFailed = false;
+// Scene cuts the game reports no reset for (NrSceneCutReset), made with the backend; the last Run it saw and when,
+// and its last frame that restarted the history. Used under frameMutex.
+std::unique_ptr<AmdPreSr::SceneCut> sceneCut;
+uint64_t lastCutSerial = 0;
+ULONGLONG lastCutTick = 0;
+UINT lastCutRestart = 0;
+bool sceneCutFailed = false;
 // RenoDX's composition after the runtime and the stabilizer (pre-SR, danielblnc and lmxxf; mochizuki runs inside
 // upstream's RenoDX stage in its runtime), made with the backend; the last Run it composed and when, for its
 // divisor's rate limits. Used under frameMutex.
@@ -746,6 +765,7 @@ bool EnsureNgxHost(ID3D12Device* device, ID3D12CommandQueue* q, bool wanted)
         backendAdapter = adapter;
         stabilizer = std::make_unique<AmdPreSr::ResidualStabilizer>(device);
         composition = std::make_unique<AmdPreSr::RenoComposition>(device);
+        sceneCut = std::make_unique<AmdPreSr::SceneCut>(device);
         person = std::make_unique<DlssNr::Person::Partition>(device);
         foveation = std::make_unique<AmdPreSr::Foveation::Passes>(device);
         backend.store(b);
@@ -835,6 +855,7 @@ static DlssNr::Backend::Host* StartBackend(ID3D12Device* device, ID3D12CommandQu
     // Before the backend is published: InvalidateHistory reaches the stabilizer through it.
     stabilizer = std::make_unique<AmdPreSr::ResidualStabilizer>(device);
     composition = std::make_unique<AmdPreSr::RenoComposition>(device);
+    sceneCut = std::make_unique<AmdPreSr::SceneCut>(device);
     person = std::make_unique<DlssNr::Person::Partition>(device);
     foveation = std::make_unique<AmdPreSr::Foveation::Passes>(device);
     backend.store(b);
@@ -914,6 +935,26 @@ void ReleaseForPresent()
         LOG_INFO("AMD neural: NR without upscaling takes NR over; the upscaler path's mochizuki network was released "
                  "({} ms)",
                  GetTickCount64() - start);
+}
+
+void GameFrame(unsigned int feature, NVSDK_NGX_Parameter* params)
+{
+    unsigned int reset = 0;
+    if (params)
+        params->Get(NVSDK_NGX_Parameter_Reset, &reset);
+    gameFeature = feature;
+    std::lock_guard lock(gameFeaturesMutex);
+    auto& g = gameFeatures[feature];
+    g.restart |= g.open || reset != 0;
+    g.open = true;
+}
+
+bool TakeRestart()
+{
+    std::lock_guard lock(gameFeaturesMutex);
+    auto& g = gameFeatures[gameFeature];
+    g.open = false;
+    return std::exchange(g.restart, false);
 }
 
 static bool Run(ID3D12GraphicsCommandList* cmd, NVSDK_NGX_Parameter* params, IFeature* feature, ID3D12CommandQueue* q,
@@ -1316,7 +1357,8 @@ static bool Run(ID3D12GraphicsCommandList* cmd, NVSDK_NGX_Parameter* params, IFe
     subrectHeight = f.height;
     f.depthInverted = (flags & NVSDK_NGX_DLSS_Feature_Flags_DepthInverted) != 0;
     params->Get(NVSDK_NGX_Parameter_Reset, &reset);
-    f.reset = reset != 0;
+    f.reset = TakeRestart() || reset != 0;
+    f.otherView = gameFeature != historyFeature;
     params->Get(NVSDK_NGX_Parameter_MV_Scale_X, &f.motionScaleX);
     params->Get(NVSDK_NGX_Parameter_MV_Scale_Y, &f.motionScaleY);
     const auto& cfg = *Config::Instance();
@@ -1419,6 +1461,31 @@ static bool Run(ID3D12GraphicsCommandList* cmd, NVSDK_NGX_Parameter* params, IFe
     }
     if (neuralTimer)
         neuralTimer->Start(cmd);
+    if (cfg.NrSceneCutReset.value_or_default() && f.motion && !sceneCutFailed)
+    {
+        try
+        {
+            AmdPreSr::SceneCut::Votes votes;
+            for (UINT of = 0; sceneCut->Read(votes, of);)
+                if (votes.Cut() && of > lastCutRestart && !f.reset)
+                {
+                    f.reset = true;
+                    LOG_INFO("AMD neural: scene cut without a reset, history restarted ({} tiles changed, {} the same)",
+                             votes.changed, votes.same);
+                }
+            const bool continuous = lastCutSerial == runSerial - 1 && now - lastCutTick < 250 && !f.otherView;
+            const UINT seen = sceneCut->Record(cmd, f, continuous);
+            lastCutSerial = runSerial;
+            lastCutTick = now;
+            if (f.reset || f.otherView)
+                lastCutRestart = seen;
+        }
+        catch (const std::exception& e)
+        {
+            sceneCutFailed = true;
+            LOG_ERROR("AMD neural: scene cut detection off for this session: {}", e.what());
+        }
+    }
     // The warp reads the game's colour and vectors; mochizuki reads no depth before SR.
     AmdPreSr::Frame in = f, source = f;
     source.depth = nullptr;
@@ -1431,7 +1498,7 @@ static bool Run(ID3D12GraphicsCommandList* cmd, NVSDK_NGX_Parameter* params, IFe
         const bool fold = cfg.MochizukiJitterHistory.value_or_default() && f.motion;
         if (fold)
         {
-            if (foveationJitter && !f.reset)
+            if (foveationJitter && !f.reset && !f.otherView)
             {
                 o.jitterStepX = foveationJitterX - f.jitterX;
                 o.jitterStepY = foveationJitterY - f.jitterY;
@@ -1456,6 +1523,9 @@ static bool Run(ID3D12GraphicsCommandList* cmd, NVSDK_NGX_Parameter* params, IFe
     else
         foveation->Idle();
     auto replacement = b->Record(cmd, in, s);
+    if (replacement)
+        historyFeature = gameFeature;
+    f.reset |= f.otherView;
     if (replacement && in.colour != f.colour)
     {
         try

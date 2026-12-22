@@ -11,6 +11,7 @@
 #include "NVNGX_Parameter.h"
 #include "proxies/Nvngx_Proxy.h"
 
+#include <dlssnr/amd/AmdBridge.h>
 #include <with_dx12/with_dx12.h>
 #include "FG/Upscaler_Inputs_Dx11wDx12.h"
 #include <hudfix/Hudfix_Dx11.h>
@@ -750,6 +751,8 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D11_EvaluateFeature(ID3D11DeviceConte
             return NVSDK_NGX_Result_FAIL_FeatureNotFound;
         }
     }
+
+    DlssNr::AmdBridge::GameFrame(handleId, InParameters);
 
     evalCounter++;
     if (Config::Instance()->SkipFirstFrames.has_value() && evalCounter < Config::Instance()->SkipFirstFrames.value())
