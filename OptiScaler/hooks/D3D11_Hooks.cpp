@@ -129,6 +129,9 @@ static void HookToDeviceLocal(ID3D11Device* InDevice)
 
     HookD3D11DeviceRelease(InDevice);
 
+    static std::mutex hookMutex;
+    std::scoped_lock lock(hookMutex);
+
     if (o_CreateSamplerState != nullptr)
         return;
 
