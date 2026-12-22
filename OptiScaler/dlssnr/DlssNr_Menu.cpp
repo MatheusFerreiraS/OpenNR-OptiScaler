@@ -42,7 +42,8 @@ static std::string OpenRrNrStatus()
     if (feature == nullptr || feature->GetUpscalerType() != Upscaler::OpenNrRr)
         return {};
     const auto status = OpenNrRr::DenoisedNrStatus();
-    return "OpenRR's denoised image: " + (status.empty() ? std::string("NrOnDenoised is off") : status);
+    return MenuLocale::Text("OpenRR's denoised image: ") +
+           (status.empty() ? std::string(MenuLocale::Text("NrOnDenoised is off")) : status);
 }
 
 static std::string BridgeStatus()
