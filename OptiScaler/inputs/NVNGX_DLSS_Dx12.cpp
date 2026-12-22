@@ -1581,8 +1581,12 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_EvaluateFeature(ID3D12GraphicsCom
 
     // FSR-RR runs the before-SR pass itself, between its denoise and its upscale (FSRDFeatureDx12::EvaluateInternal).
     // OpenRR needs the list's one split for itself, so the before-SR pass does not run on its frames.
-    const auto ctxIt = Dx12Contexts.find(InFeatureHandle->Id);
-    const auto upscaler = [&] { return ctxIt != Dx12Contexts.end() ? ctxIt->second.feature.get() : nullptr; };
+    // Looked up at each use: another feature's create or release moves the map's entries.
+    const auto upscaler = [id = InFeatureHandle->Id]() -> IFeature_Dx12*
+    {
+        const auto it = Dx12Contexts.find(id);
+        return it != Dx12Contexts.end() ? it->second.feature.get() : nullptr;
+    };
     const Upscaler featureType = upscaler() != nullptr ? upscaler()->GetUpscalerType() : Upscaler::Reset;
     const bool nrInsideFeature = featureType == Upscaler::FSR_RR || featureType == Upscaler::OpenNrRr;
 
