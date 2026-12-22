@@ -87,6 +87,11 @@ uint32_t UiRecompose()
     return v.has_value() ? (v.value() ? 1u : 0u) : 3u;
 }
 bool s_slotReady[OFG_SLOTS] {};
+// The runtime starts over whenever the HUD-less comes or goes, as the DLSS-FG does, and holds the real frame that time.
+// HUDFix finds it only on some frames in some games: left out until it was there HudlessSteady frames in a row.
+constexpr uint32_t HudlessSteady = 30;
+uint32_t s_hudlessWait = 0;
+bool s_hudlessUsed = false;
 
 // A/B timing: means of the runtime's GPU timestamps over ~300 real frames
 uint32_t s_timedFrames = 0;
@@ -581,7 +586,22 @@ bool RecordInputs(ID3D12Device* device, ID3D12GraphicsCommandList* list, uint32_
     fi.size = sizeof(fi);
     fi.depth = { in.depth, (uint32_t) in.depthState };
     fi.motion_vectors = { in.motionVectors, (uint32_t) in.motionVectorsState };
-    fi.hudless = { in.hudless, (uint32_t) in.hudlessState };
+
+    if (in.hudless == nullptr)
+    {
+        if (s_hudlessUsed || s_hudlessWait > 0)
+            s_hudlessWait = HudlessSteady;
+    }
+    else if (s_hudlessWait > 0)
+    {
+        --s_hudlessWait;
+    }
+
+    s_hudlessUsed = in.hudless != nullptr && s_hudlessWait == 0;
+
+    if (s_hudlessUsed)
+        fi.hudless = { in.hudless, (uint32_t) in.hudlessState };
+
     fi.ui = { in.ui, (uint32_t) in.uiState };
     fi.render_width = in.renderWidth;
     fi.render_height = in.renderHeight;
