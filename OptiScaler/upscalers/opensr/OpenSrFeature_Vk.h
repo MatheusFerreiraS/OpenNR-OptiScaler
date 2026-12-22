@@ -8,6 +8,8 @@
 // (Vulkan host, OsrApi2). The device has to be made for it at vkCreateDevice.
 namespace OpenSr
 {
+// [OpenSR] Enabled, or the menu's pick saved as VulkanUpscaler=opensr
+bool VkWanted();
 // At the game's vkCreateDevice (Vulkan_Hooks): out = the create info plus what the kernels need. False when the
 // runtime does not offer it here (the reason is kept for VkUsable).
 bool PrepareVkDevice(VkPhysicalDevice physicalDevice, uint32_t instanceApiVersion, const VkDeviceCreateInfo* in,

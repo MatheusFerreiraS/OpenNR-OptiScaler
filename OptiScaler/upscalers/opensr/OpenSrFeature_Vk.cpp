@@ -167,6 +167,7 @@ VkPhysicalDevice s_vkPhysical = VK_NULL_HANDLE;
 // empty while no device was made: the answer then rests on the runtime alone
 std::string s_vkReason;
 bool s_vkSeen = false;
+constexpr const char* VkOff = "set Enabled=true under [OpenSR] and restart the game";
 
 bool Luid(VkPhysicalDevice physicalDevice, LUID& luid)
 {
@@ -193,10 +194,24 @@ void Refused(const std::string& why)
 
 namespace OpenSr
 {
+bool VkWanted()
+{
+    const auto& cfg = *Config::Instance();
+    return cfg.OpenSrEnabled.value_or_default() ||
+           (cfg.VulkanUpscaler.has_value() && cfg.VulkanUpscaler.value() == Upscaler::OpenSr);
+}
+
 bool PrepareVkDevice(VkPhysicalDevice physicalDevice, uint32_t instanceApiVersion, const VkDeviceCreateInfo* in,
                      VkDeviceCreateInfo* out, void** setup)
 {
     *setup = nullptr;
+
+    if (!VkWanted())
+    {
+        Refused(VkOff);
+        return false;
+    }
+
     std::string why;
     LUID luid {};
     const OsrApi2* api = nullptr;
@@ -273,6 +288,9 @@ bool VkUsable(VkDevice device, VkPhysicalDevice physicalDevice, std::string* why
     }
     if (reason.empty() && physicalDevice == VK_NULL_HANDLE)
         reason = "no Vulkan device yet";
+    // turning it on does not help without the runtime
+    if (reason == VkOff && Api2() == nullptr && !Reason().empty())
+        reason = Reason();
     if (reason.empty() && Api2() == nullptr)
         reason = "OpenSrRuntime.dll has no Vulkan host (ABI 2)";
 
