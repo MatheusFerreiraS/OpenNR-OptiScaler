@@ -457,9 +457,17 @@ bool FeatureProvider_Dx12::ChangeFeature(Upscaler upscaler, ID3D12Device* device
                     contextData->featureKey = backend;
                 }
             }
+            else if (backend == Upscaler::FSR_RR)
+            {
+                // As at creation: OpenRR when it can run (not one that stopped this session), else FSR 2.1.2
+                backend = OpenNrRr::SplitReady() && OpenNrRr::Usable(device->GetAdapterLuid()) ? Upscaler::OpenNrRr
+                                                                                               : Upscaler::FSR21;
+                contextData->featureKey = backend;
+                ImGui::InsertNotification({ ImGuiToastType::Warning, 10000, "FSR-RR did not start, see the log" });
+            }
             else if (rayReconstruction)
             {
-                // FSR-RR or a regular upscaler failed for ray reconstruction, it isn't retried
+                // A regular upscaler failed for ray reconstruction, it isn't retried
                 state.changeBackend[handleId] = false;
                 return false;
             }
