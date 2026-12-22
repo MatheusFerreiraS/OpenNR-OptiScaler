@@ -193,7 +193,7 @@ class MenuCommon
     static void RenderUpscalerCombo(const API api, Upscaler currentUpscaler, const std::vector<Upscaler>& options,
                                     bool rrFeature = false);
     static void AddDx11Backends(Upscaler upscaler);
-    static void AddDx12Backends(Upscaler upscaler);
+    static void AddDx12Backends(Upscaler upscaler, bool rr);
     static void AddVulkanBackends(Upscaler upscaler);
     template <HasDefaultValue B> static void AddResourceBarrier(std::string name, CustomOptional<int32_t, B>* value);
     template <typename TOption>

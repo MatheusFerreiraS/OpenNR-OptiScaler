@@ -1542,20 +1542,18 @@ static bool OpenSrOffered(std::string* reason)
 // Vulkan: whether OpenSR runs on the game's device (made for it at vkCreateDevice); reason says why not
 static bool OpenSrOfferedVk(std::string* reason) { return OpenSr::VkUsable(VK_NULL_HANDLE, VK_NULL_HANDLE, reason); }
 
-void MenuCommon::AddDx12Backends(Upscaler upscaler)
+void MenuCommon::AddDx12Backends(Upscaler upscaler, bool rr)
 {
     std::vector<Upscaler> options { Upscaler::XeSS, Upscaler::FSR21, Upscaler::FSR22, Upscaler::FFX, Upscaler::DLSS };
     std::string reason;
 
     // Super Resolution is running: OpenSR is one more upscaler for it
     if (upscaler == Upscaler::OpenSr ||
-        (upscaler != Upscaler::FSR_RR && upscaler != Upscaler::DLSSD && upscaler != Upscaler::OpenNrRr &&
-         IdentifyGpu::getPrimaryGpu().vendorId != VendorId::Nvidia && OpenSrOffered(&reason)))
+        (!rr && IdentifyGpu::getPrimaryGpu().vendorId != VendorId::Nvidia && OpenSrOffered(&reason)))
         options.push_back(Upscaler::OpenSr);
 
     // Ray Reconstruction is running: OpenRR is one more provider for it
-    if ((upscaler == Upscaler::FSR_RR || upscaler == Upscaler::DLSSD || upscaler == Upscaler::OpenNrRr) &&
-        OpenNrRrOffered(&reason))
+    if (rr && OpenNrRrOffered(&reason))
         options.push_back(Upscaler::OpenNrRr);
 
     RenderUpscalerCombo(API::DX12, upscaler, options);
@@ -4428,15 +4426,17 @@ void MenuCommon::RenderUpscalerPicker(RenderMenuContext& ctx)
                         currentFeature->GetUpscalerType() == Upscaler::OpenNrRr;
     // Vulkan keeps the game's Ray Reconstruction request in vkFeatureIsRr, also while FSR or XeSS runs it
     const bool vkRr = state.api == Vulkan && state.vkFeatureIsRr;
+    const bool rayReconstruction = state.rrHandles.contains(currentFeature->Handle()->Id);
+    // Fell back to FSR 2.1.2 where no DLSSD can take it: its own combo would be empty
+    const bool rrFellBack = rayReconstruction && !Nvngx_RR::DlssdAvailable() && !Nvngx_RR::Regular().has_value();
     const bool rrOnAmd =
-        primaryGpu.vendorId != VendorId::Nvidia && ((state.api == DX12 && usesRr) || vkRr);
+        primaryGpu.vendorId != VendorId::Nvidia && ((state.api == DX12 && (usesRr || rrFellBack)) || vkRr);
     std::string openNrRrReason;
     const bool openNrRrOffered =
         rrOnAmd && (state.api == DX12 ? OpenNrRrOffered(&openNrRrReason) : OpenNrRrOfferedVk(&openNrRrReason));
     // FSR-RR or OpenRR on DX12 can take over from DLSSD on a non-Nvidia GPU
     const bool canSwitchRrOnDx12 = state.api == DX12 && primaryGpu.vendorId != VendorId::Nvidia &&
                                    (FfxApiProxy::IsDenoiserApiImplementedDx12() || openNrRrOffered);
-    const bool rayReconstruction = state.rrHandles.contains(currentFeature->Handle()->Id);
     // Off NVIDIA the upscaler list below offers FSR-RR, OpenRR and "no denoiser"; elsewhere ray reconstruction
     // picks its DLSSD (or a custom one) in its own combo
     const bool rrCombo = rayReconstruction && (state.api == DX12 || state.api == Vulkan) && !rrOnAmd;
@@ -4461,7 +4461,7 @@ void MenuCommon::RenderUpscalerPicker(RenderMenuContext& ctx)
             break;
 
         case DX12:
-            AddDx12Backends(currentBackend);
+            AddDx12Backends(currentBackend, rayReconstruction);
             break;
 
         default:
