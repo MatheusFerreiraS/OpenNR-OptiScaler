@@ -19,7 +19,8 @@ cl /nologo /std:c++20 /EHsc /O2 /W3 /utf-8 /Iexternal\nvngx_dlss_sdk tests\nr_re
 cl /nologo /std:c++20 /EHsc /O2 /W3 /utf-8 /LD tests\nr_reset_runtime.cpp /Fe"%OUT%\MochizukiNrRuntime.dll" /Fo"%OUT%\nr_reset_runtime.obj" || exit /b 1
 copy /y "%DLL%" "%OUT%\dxgi.dll" >nul || exit /b 1
 set "FAILED=0"
-for %%P in (auto after) do for %%A in (d3d12 d3d11) do call :run %%A %%P
+for %%P in (auto after) do for %%A in (d3d12 d3d11) do call :run %%A %%P false
+for %%P in (auto after) do for %%A in (d3d12 d3d11) do call :run %%A %%P true cut
 if "%FAILED%"=="0" (echo ALL PASSED) else (echo SOME FAILED)
 exit /b %FAILED%
 :run
@@ -32,15 +33,16 @@ exit /b %FAILED%
   echo NrBackend=mochizuki
   echo MochizukiPlacement=%2
   echo PresentWithoutUpscaler=false
+  echo SceneCutReset=%3
   echo [Log]
   echo LogToFile=true
   echo LogLevel=1
 ) > "%OUT%\OptiScaler.ini"
 del /q "%OUT%\OptiScaler.log" 2>nul
-echo === %1, MochizukiPlacement=%2
+echo === %1, MochizukiPlacement=%2 %4
 pushd "%OUT%"
-nr_reset_smoke.exe %1
+nr_reset_smoke.exe %1 %4
 if errorlevel 1 set "FAILED=1"
 popd
-copy /y "%OUT%\OptiScaler.log" "%OUT%\%1-%2.log" >nul 2>nul
+copy /y "%OUT%\OptiScaler.log" "%OUT%\%1-%2%4.log" >nul 2>nul
 exit /b 0

@@ -2,7 +2,9 @@
 // drives OptiScaler's NGX exports, with a stand-in for the mochizuki runtime (tests\nr_reset_runtime.cpp) that says on
 // which frame's history each frame ran. OptiScaler.dll is dxgi.dll beside the test (tools\test-nr-reset.cmd).
 //
-//   nr_reset_smoke.exe <d3d12|d3d11>
+//   nr_reset_smoke.exe <d3d12|d3d11> [cut]
+//
+// cut: [DlssNr] SceneCutReset=true; another picture without a reset has to restart the history within four frames.
 //
 // Three rules: no frame runs on a history from before the last reset, none on the history of another view, and none
 // on one that is not the frame right before it. Exit code: the number of failed checks.
@@ -17,6 +19,7 @@
 #include <nvsdk_ngx_defs.h>
 
 #include <cstdio>
+#include <cstring>
 #include <functional>
 #include <memory>
 #include <stdexcept>
@@ -69,6 +72,24 @@ struct Game
     NVSDK_NGX_Handle* views[2] {};
     virtual ~Game() = default;
     virtual void Frame(const Shot& shot) = 0;
+    virtual void Paint(int scene) = 0; // the first view's colour
+
+    // Blocks of random brightness, half floats.
+    static std::vector<uint16_t> Picture(int scene)
+    {
+        std::vector<uint16_t> p(size_t(kRenderW) * kRenderH * 4);
+        for (UINT y = 0; y < kRenderH; ++y)
+            for (UINT x = 0; x < kRenderW; ++x)
+            {
+                UINT h = (x / 24 * 73856093u) ^ (y / 24 * 19349663u) ^ (UINT(scene) * 83492791u);
+                h = (h ^ (h >> 13)) * 1274126177u;
+                h ^= h >> 16;
+                uint16_t* c = &p[(size_t(y) * kRenderW + x) * 4];
+                c[0] = c[1] = c[2] = uint16_t(0x2400 + h % 0x1800); // about 0.016 to 1
+                c[3] = 0x3c00;
+            }
+        return p;
+    }
 
     template <class F> F Export(const char* name)
     {
@@ -219,6 +240,34 @@ struct Game12 : Game
             Submit();
         }
     }
+    void Paint(int scene) override
+    {
+        const auto picture = Picture(scene);
+        constexpr UINT pitch = kRenderW * 8;
+        static_assert(pitch % D3D12_TEXTURE_DATA_PITCH_ALIGNMENT == 0);
+        D3D12_HEAP_PROPERTIES hp { D3D12_HEAP_TYPE_UPLOAD };
+        D3D12_RESOURCE_DESC rd { D3D12_RESOURCE_DIMENSION_BUFFER, 0, UINT64(pitch) * kRenderH, 1, 1, 1,
+                                 DXGI_FORMAT_UNKNOWN, { 1, 0 }, D3D12_TEXTURE_LAYOUT_ROW_MAJOR };
+        ID3D12Resource* upload = nullptr;
+        Must(device->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &rd, D3D12_RESOURCE_STATE_GENERIC_READ, nullptr,
+                                             IID_PPV_ARGS(&upload)),
+             "upload");
+        void* m = nullptr;
+        Must(upload->Map(0, nullptr, &m), "Map");
+        memcpy(m, picture.data(), size_t(pitch) * kRenderH);
+        upload->Unmap(0, nullptr);
+        D3D12_RESOURCE_BARRIER b { D3D12_RESOURCE_BARRIER_TYPE_TRANSITION };
+        b.Transition = { colour[0], 0, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_DEST };
+        list->ResourceBarrier(1, &b);
+        D3D12_TEXTURE_COPY_LOCATION to { colour[0], D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX },
+            from { upload, D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT };
+        from.PlacedFootprint = { 0, { DXGI_FORMAT_R16G16B16A16_FLOAT, kRenderW, kRenderH, 1, pitch } };
+        list->CopyTextureRegion(&to, 0, 0, 0, &from, nullptr);
+        std::swap(b.Transition.StateBefore, b.Transition.StateAfter);
+        list->ResourceBarrier(1, &b);
+        Submit();
+        upload->Release();
+    }
     void Evaluate(const Shot& shot, int view, bool reset)
     {
         FrameParams(shot, view, reset);
@@ -286,6 +335,10 @@ struct Game11 : Game
                      context, NVSDK_NGX_Feature_SuperSampling, params, &v),
                  "CreateFeature");
         }
+    }
+    void Paint(int scene) override
+    {
+        context->UpdateSubresource(colour[0], 0, nullptr, Picture(scene).data(), kRenderW * 8, 0);
     }
     void Evaluate(const Shot& shot, int view, bool reset)
     {
@@ -384,6 +437,27 @@ int main(int argc, char** argv)
     {
         const auto game = api == "d3d11" ? std::unique_ptr<Game>(new Game11) : std::unique_ptr<Game>(new Game12);
         Game& g = *game;
+        if (argc > 2 && !strcmp(argv[2], "cut"))
+        {
+            for (int scene = 1; scene <= 4; ++scene)
+            {
+                Scenario(g, "another picture without a reset", [&] { g.Paint(scene); });
+                int restarts = 0, last = 0;
+                for (int n = int(played.size()) - 12; n < int(played.size()); ++n)
+                {
+                    int history = -1;
+                    if (stubFrame && stubFrame(n, &history) == 1)
+                        ++restarts, last = n - (int(played.size()) - 12);
+                }
+                const bool ok = restarts == 1 && last <= 4;
+                failures += !ok;
+                std::printf("%s %d restarts, the last %d frames after the picture changed\n", ok ? "PASS" : "FAIL",
+                            restarts, last);
+            }
+            std::printf("%s (%d failed)\n", failures ? "FAILED" : "PASSED", failures);
+            std::fflush(stdout);
+            TerminateProcess(GetCurrentProcess(), UINT(failures));
+        }
         Scenario(g, "a reset on a frame NR runs on", [&] { g.Frame({ .reset = true }); });
         Scenario(g, "a reset while the network is being built",
                  [&]
