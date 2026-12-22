@@ -1,10 +1,14 @@
 // OptiFG (FGInput=upscaler) in a D3D12 game with an upscaler and a HUD: OptiScaler is dxgi.dll beside the test, with its
 // PDB. Each frame: a panning scene with depth and motion vectors, the DLSS upscaler through NGX, a tonemap into an RGBA8
 // target (the frame without HUD, what HUDFix looks for), that target drawn on the backbuffer and a static HUD over it.
-//   dx12_optifg_hudfix_smoke.exe <phase,phase,...> [seconds 8] [cap N] [load N] [speed N] [dump]
-// Phases set the menu's options through the PDB: hudoff (FG on, HUDFix off), hudon (both on), hudrc (both on, OpenFG's
-// HUD recompose on), hudalt (HUDFix on, its limit reached only on every other frame), off (FG off). Each prints the real and presented rates and the spacing of the presents; dump
-// compares the HUD of a generated frame with the real frame's, from OpenFG's own dump (openfg-dump).
+//   dx12_optifg_hudfix_smoke.exe <phase,phase,...> [seconds 8] [cap N] [load N] [speed N] [x N] [dump]
+// Phases set the menu's options through the PDB: hudoff (FG on, HUDFix off), hudon (both on), hudalt (HUDFix finds the
+// frame on every other one only), hudgap (misses it on one in 8), hudrun (misses 4 in a row, finds the next 4), hudrc,
+// hudaltrc, hudgaprc, hudrunrc (the same with OpenFG's HUD recompose on), hudrace / offrace (every other frame presented
+// after the next one's upscaler was recorded, HUDFix on / off), off (FG off). Each prints the real and presented rates
+// and the spacing of the presents; dump compares generated frames with what they should show, from OpenFG's own dump
+// (openfg-dump): the still HUD with the real frame's, the scene (speed * 1.5 / x whole, x OpenFG's multiplier) with the
+// real frame's moved back to the last generated one.
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -108,7 +112,7 @@ static DWORD64 SymbolBase()
 }
 
 // A Config setting (CustomOptional<T> = optional<T>: the value, then its flag)
-template <class T> static void SetConfig(const wchar_t* setting, T value)
+template <class T> static T* SetConfig(const wchar_t* setting, T value)
 {
     const HANDLE process = GetCurrentProcess();
     const DWORD64 base = SymbolBase();
@@ -139,7 +143,7 @@ template <class T> static void SetConfig(const wchar_t* setting, T value)
         {
             *(T*) (config + offset) = value;
             config[offset + sizeof(T)] = 1;
-            return;
+            return (T*) (config + offset);
         }
     }
     throw std::runtime_error("setting not found in the PDB");
@@ -169,9 +173,12 @@ struct App
     decltype(&NVSDK_NGX_D3D12_EvaluateFeature) evaluate = nullptr;
     NVSDK_NGX_Parameter* p = nullptr;
     NVSDK_NGX_Handle* handle = nullptr;
-    UINT inc = 0, rinc = 0, loops = 0, extra = 0;
+    UINT inc = 0, rinc = 0, loops = 0, every = 0; // HUDFix finds nothing on one frame in "every" (1: on 4 of every 8, in a row)
+    bool* hudfix = nullptr;
+    bool race = false, late = false; // race: every other frame presented after the next one's upscaler was recorded
     uint32_t frame = 0;
     double cap = 0;
+    int multiplier = 2;
     float speed = 6;
     Clock::time_point next = Clock::now();
     int failures = 0;
@@ -363,6 +370,8 @@ struct App
                 if (Ms(next - Clock::now()) > 2)
                     Sleep(1);
         }
+        if (every)
+            *hudfix = every == 1 ? frame / 4 % 2 == 0 : frame % every != 0;
         const uint32_t i = frame % FRAMES;
         Wait(done[i]);
         check(ca[i]->Reset(), "alloc reset");
@@ -401,6 +410,9 @@ struct App
         p->Set(NVSDK_NGX_Parameter_Sharpness, 0.0f);
         if (NVSDK_NGX_FAILED(evaluate(cl, handle, p, nullptr)))
             ++failures;
+        if (late)
+            check(sc->Present(0, DXGI_PRESENT_ALLOW_TEARING), "Present");
+        late = false;
         cl->SetDescriptorHeaps(1, &srvs);
         const UINT b = sc->GetCurrentBackBufferIndex();
         const D3D12_RECT all { 0, 0, LONG(W), LONG(H) };
@@ -412,47 +424,63 @@ struct App
         Draw(copy, b, 4, all);
         Draw(hud, b, 4, { 100, 100, 500, 260 });
         Draw(thin, b, 4, { 1400, 800, 1800, 1000 });
-        for (UINT n = 0; n < extra && frame % 2 == 0; ++n)
-            Draw(copy, b, 4, { 0, 0, 1, 1 });
         Barrier(bb[b], RT, D3D12_RESOURCE_STATE_PRESENT);
         Barrier(ldr, PS, RT);
         check(cl->Close(), "close");
         ID3D12CommandList* l = cl;
         q->ExecuteCommandLists(1, &l);
         check(q->Signal(fence, done[i] = ++fv), "signal");
-        check(sc->Present(0, DXGI_PRESENT_ALLOW_TEARING), "Present");
+        late = race && frame % 2 == 0;
+        if (!late)
+            check(sc->Present(0, DXGI_PRESENT_ALLOW_TEARING), "Present");
         ++frame;
         MSG msg;
         while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE))
             DispatchMessageW(&msg);
     }
 
-    // Mean |difference| (0..255) of the HUD between a generated frame and its real one, OpenFG's own dump
+    // Mean |difference| (0..255) of the HUD and of the scene in the generated frames, and the same frame shown twice
     void Hud(const char* name, const std::filesystem::path& run)
     {
-        const auto g = ReadAll(run / "f4" / "out_raw.bin"), r = ReadAll(run / "f4" / "bb_raw.bin");
         const size_t pitch = size_t(W) * 4;
-        if (g.size() < pitch * H || r.size() < pitch * H)
-        {
-            printf("%-7s dump missing (%zu, %zu bytes)\n", name, g.size(), r.size());
-            return;
-        }
         const auto panel = [](LONG x, LONG y) { return ((x / 3) ^ (y / 5)) % 3 == 0; };
         const auto thin = [](LONG x, LONG y) { x %= 16, y %= 24; return y >= 4 && y < 18 && (x < 2 || (x < 9 && (y == 4 || y == 10))); };
-        for (int part = 0; part < 2; ++part)
+        const LONG back = LONG(speed * W / RW / multiplier);
+        for (int f = 1; f < 8; ++f)
         {
-            const RECT a = part ? RECT { 1400, 800, 1800, 1000 } : RECT { 100, 100, 500, 260 };
-            double sum = 0;
-            size_t n = 0, bad = 0;
-            for (LONG y = a.top; y < a.bottom; ++y)
-                for (LONG x = a.left; x < a.right; ++x)
+            const auto dir = run / ("f" + std::to_string(f));
+            const auto g = ReadAll(dir / "out_raw.bin"), r = ReadAll(dir / "bb_raw.bin");
+            if (g.size() < pitch * H || r.size() < pitch * H)
+            {
+                printf("%-8s f%d dump missing (%zu, %zu bytes)\n", name, f, g.size(), r.size());
+                continue;
+            }
+            // the HUD's ink, the text's ink, the scene 64 px around both, the scene far from them
+            double sum[4] {};
+            size_t n[4] {}, same = 0;
+            for (LONG y = 0; y < LONG(H); ++y)
+                for (LONG x = back; x < LONG(W); ++x)
                 {
-                    if (!(part ? thin(x, y) : panel(x, y))) // the ink only: the rest shows the scene through
+                    const auto in = [&](LONG l, LONG t, LONG rr, LONG b, LONG m) { return x >= l - m && x < rr + m + back && y >= t - m && y < b + m; };
+                    const bool a = x >= 100 && x < 500 && y >= 100 && y < 260, b = x >= 1400 && x < 1800 && y >= 800 && y < 1000;
+                    int k = 3, d = 0;
+                    if (a || b)
+                    {
+                        if (!(b ? thin(x, y) : panel(x, y))) // the ink only: the rest shows the scene through
+                            continue;
+                        k = b;
+                    }
+                    else if (in(100, 100, 500, 260, 0) || in(1400, 800, 1800, 1000, 0)) // its source is under the HUD
                         continue;
-                    const int d = abs(int(g[y * pitch + x * 4]) - int(r[y * pitch + x * 4]));
-                    sum += d, ++n, bad += d > 16;
+                    else if (in(100, 100, 500, 260, 64) || in(1400, 800, 1800, 1000, 64))
+                        k = 2;
+                    const size_t o = y * pitch + x * 4, from = k < 2 ? o : o - back * 4;
+                    for (int c = 0; c < 3; ++c)
+                        d += abs(int(g[o + c]) - int(r[from + c]));
+                    sum[k] += d / 3.0, ++n[k];
+                    same += k == 3 && !memcmp(&g[o], &r[o], 3);
                 }
-            printf("%-7s %s of the generated frame: mean error %.2f / 255, %.1f%% of its pixels off by more than 16\n", name, part ? "text" : "panel", sum / n, 100.0 * bad / n);
+            printf("%-8s f%d: panel %.2f, text %.2f, scene around the HUD %.2f, scene %.2f / 255%s\n", name, f, sum[0] / n[0], sum[1] / n[1], sum[2] / n[2], sum[3] / n[3], same > n[3] * 95 / 100 ? " (the real frame again)" : "");
         }
     }
 
@@ -460,10 +488,10 @@ struct App
     {
         SetConfig(L"FGEnabled", name != "off"); // IsFGEnabled for this input
         SetConfig(L"OpenFGEnabled", name != "off");
-        SetConfig(L"FGHUDFix", name == "hudon" || name == "hudrc" || name == "hudalt");
-        extra = name == "hudalt" ? 40 : 0;
-        SetConfig(L"FGHUDLimit", extra ? 30 : 1);
-        SetConfig(L"OpenFGUiRecompose", name == "hudrc");
+        hudfix = SetConfig(L"FGHUDFix", name != "hudoff" && name != "offrace" && name != "off");
+        every = name.starts_with("hudalt") ? 2 : name.starts_with("hudgap") ? 8 : name.starts_with("hudrun") ? 1 : 0;
+        race = name.ends_with("race");
+        SetConfig(L"OpenFGUiRecompose", name.ends_with("rc"));
         for (const auto t = Clock::now(); Ms(Clock::now() - t) < 3000;)
             Frame();
         std::atomic<bool> polling = true;
@@ -542,6 +570,8 @@ int main(int argc, char** argv)
             app.cap = atof(argv[++i]);
         else if (!strcmp(argv[i], "load") && i + 1 < argc)
             app.loops = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "x") && i + 1 < argc)
+            app.multiplier = atoi(argv[++i]);
         else if (!strcmp(argv[i], "speed") && i + 1 < argc)
             app.speed = float(atof(argv[++i]));
         else if (!strcmp(argv[i], "dump"))
