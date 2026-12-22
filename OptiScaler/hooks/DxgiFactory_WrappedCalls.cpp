@@ -7,6 +7,7 @@
 #include "D3D12_Hooks.h"
 
 #include <Config.h>
+#include <framegen/openfg/OpenFG_Pacer.h>
 #include <hooks/GL_Hooks.h>
 #include <spoofing/Dxgi_Spoofing.h>
 
@@ -737,9 +738,12 @@ HRESULT DxgiFactoryWrappedCalls::CreateSwapChainForHwnd(IDXGIFactory2* realFacto
                 State::Instance().skipHeapCapture = true;
         }
 
+        IUnknown* pacerQueue = DxgiFactoryHooks::PacerQueue(pDevice, _skipFGSwapChainCreation);
+        IUnknown* createDevice = pacerQueue != nullptr ? pacerQueue : pDevice;
+
         {
             ScopedSkipParentWrapping skipParentWrapping {};
-            result = realFactory->CreateSwapChainForHwnd(pDevice, hWnd, &localDesc,
+            result = realFactory->CreateSwapChainForHwnd(createDevice, hWnd, &localDesc,
                                                          pFullscreenDesc != nullptr ? &localFullscreenDesc : nullptr,
                                                          pRestrictToOutput, ppSwapChain);
 
@@ -755,8 +759,8 @@ HRESULT DxgiFactoryWrappedCalls::CreateSwapChainForHwnd(IDXGIFactory2* realFacto
                 if (pFullscreenDesc != nullptr)
                     localFullscreenDesc = *pFullscreenDesc;
 
-                result = realFactory->CreateSwapChainForHwnd(pDevice, hWnd, pDesc, pFullscreenDesc, pRestrictToOutput,
-                                                             ppSwapChain);
+                result = realFactory->CreateSwapChainForHwnd(createDevice, hWnd, pDesc, pFullscreenDesc,
+                                                             pRestrictToOutput, ppSwapChain);
 
                 if (SUCCEEDED(result) && !FGHooks::IsOtherWindowThanFG(hWnd))
                 {
@@ -810,8 +814,8 @@ HRESULT DxgiFactoryWrappedCalls::CreateSwapChainForHwnd(IDXGIFactory2* realFacto
             WrappedIDXGISwapChain4* wrapped;
             if ((*ppSwapChain)->QueryInterface(IID_PPV_ARGS(&wrapped)) != S_OK)
             {
-                *ppSwapChain =
-                    new WrappedIDXGISwapChain4(realSC, readDevice, hWnd, localDesc.Flags, false, *ppSwapChain);
+                *ppSwapChain = new WrappedIDXGISwapChain4(realSC, pacerQueue != nullptr ? pacerQueue : readDevice, hWnd,
+                                                          localDesc.Flags, false, *ppSwapChain);
 
                 LOG_DEBUG("Created new WrappedIDXGISwapChain4: {0:X}, pDevice: {1:X}", (uintptr_t) *ppSwapChain,
                           (uintptr_t) pDevice);
@@ -823,6 +827,9 @@ HRESULT DxgiFactoryWrappedCalls::CreateSwapChainForHwnd(IDXGIFactory2* realFacto
 
                     State::Instance().currentWrappedSwapchain = *ppSwapChain;
                 }
+
+                if (pacerQueue != nullptr)
+                    *ppSwapChain = OpenFG::WrapWithPacer(*ppSwapChain, readDevice, pacerQueue);
             }
             else
             {
@@ -833,6 +840,9 @@ HRESULT DxgiFactoryWrappedCalls::CreateSwapChainForHwnd(IDXGIFactory2* realFacto
         {
             LOG_ERROR("CreateSwapChainForHwnd failed: {:X}", (UINT) result);
         }
+
+        if (pacerQueue != nullptr)
+            pacerQueue->Release();
     }
 
     if (firstCall)
