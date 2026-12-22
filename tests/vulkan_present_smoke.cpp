@@ -106,6 +106,20 @@ template <typename Check> bool WaitFor(Check check, DWORD timeout)
     return check();
 }
 
+// The network ran, not only the bridge around it: the runtime's own log says it.
+bool NetworkRan(DWORD timeout)
+{
+    return WaitFor(
+        []
+        {
+            std::ifstream file("amd_presr.log", std::ios::binary);
+            const std::string runtime { std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>() };
+            return runtime.find("Completed AMD pre-SR") != std::string::npos ||
+                   Count("lmxxf status: mochizuki: running", 0) || Count("lmxxf status: lmxxf: running", 0);
+        },
+        timeout);
+}
+
 bool WaitLog(const char* needle, size_t from, DWORD timeout)
 {
     return WaitFor([&] { return Count(needle, from) > 0; }, timeout);
@@ -1051,6 +1065,7 @@ void FinalImageOn(std::thread& render)
 
     Step("NR through the shared D3D12 image", WaitLog("D3D12 shared GPU image active", 0, 60000) &&
                                                   WaitLog("first frame processed using shared D3D12 image", 0, 60000));
+    Step("the network ran", NetworkRan(60000));
     Step("XeFG presents generated frames (3x)", WaitPresented(0, 60000) && FgVisible());
     Step("XeFG window is not owned by the render thread",
          FgWindow() && GetWindowThreadProcessId(FgWindow(), nullptr) != GetThreadId(render.native_handle()));
@@ -1182,6 +1197,7 @@ void ScreenRun()
 {
     Step("NR through the shared D3D12 image", WaitLog("D3D12 shared GPU image active", 0, 60000) &&
                                                   WaitLog("first frame processed using shared D3D12 image", 0, 60000));
+    Step("the network ran", NetworkRan(60000));
     Step("XeFG presents generated frames (3x)", WaitPresented(0, 60000) && FgVisible());
     Sleep(1500);
     auto shown = [](const Measured& m)

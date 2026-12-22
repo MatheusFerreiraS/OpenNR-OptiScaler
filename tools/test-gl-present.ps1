@@ -52,7 +52,7 @@ FGOutput=$(if ($mode -eq "fg") { "xefg" } else { "auto" })
 [V-Sync]
 ForceVsync=false
 "@ | Set-Content -Encoding ascii "$out\OptiScaler.ini"
-Remove-Item -Force -ErrorAction SilentlyContinue "$out\OptiScaler.log"
+Remove-Item -Force -ErrorAction SilentlyContinue "$out\OptiScaler.log", "$out\amd_presr.log"
 
 # One GPU, shared by every worktree: a directory is the lock, stale after 20 minutes.
 $lock = [System.IO.Path]::GetFullPath("..\locks\gpu")
@@ -126,6 +126,9 @@ if ($mode -eq "fg") {
 if (-not (Get-Content "$out\stdout.txt" -Raw).Contains("swap interval after the presents: 0")) {
     Write-Host "MISSING: the game's swap interval of 1 was not forced to 0"; $failed = $true
 }
+# The bridge logs its first frame with or without the network's answer in it.
+$network = (Get-Content "$out\amd_presr.log" -Raw -ErrorAction SilentlyContinue) + ($log -split "`n" -match 'lmxxf status: \w+: running')
+if ($mode -ne "menu" -and $network -notmatch 'Completed AMD pre-SR|: running') { Write-Host "MISSING: the network ran"; $failed = $true }
 foreach ($line in $expected) {
     if ($log.Contains($line)) { Write-Host "ok: $line" } else { Write-Host "MISSING: $line"; $failed = $true }
 }

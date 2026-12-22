@@ -1838,7 +1838,22 @@ static int Parent(const Options& options, const std::wstring& lock, DWORD timeou
         generating = { "steady", "after-hitch", "later" };
     }
     else if (options.replay || (options.perf && !fg))
+    {
         std::printf("%s", result.c_str());
+        // Equal hashes prove nothing about a network that never ran
+        if (options.replay)
+        {
+            int replays = 0;
+            for (size_t at = 0; (at = result.find("replay frames=", at)) != std::string::npos; ++at)
+            {
+                double moved = 0;
+                std::sscanf(result.c_str() + at, "replay frames=%*u hash=%*s changed=%lf", &moved);
+                ++replays;
+                expect(moved > 0.3, "NR changed the replayed frame");
+            }
+            expect(replays == 7, "every length replayed");
+        }
+    }
     else if (options.perf)
     {
         for (auto name : { "nr-fg", "nr-only", "none", "fg-only", "nr-fg-again" })

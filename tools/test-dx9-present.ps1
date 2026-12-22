@@ -265,6 +265,10 @@ foreach ($c in $cases) {
     if ($code -ne 0) { $problems += "exit code $code" }
     if ($stdout -notmatch "DONE 0 present failures") { $problems += "present failures" }
     foreach ($pattern in $c.Log) { if ($log -notmatch $pattern) { $problems += "log lacks: $pattern" } }
+    if ("$($c.Log)" -match "NR true" -and
+        (Get-Content (Join-Path $dir "amd_presr.log") -Raw -ErrorAction SilentlyContinue) -notmatch "Completed AMD pre-SR") {
+        $problems += "the network never ran (amd_presr.log)"
+    }
     foreach ($pattern in $c.NotLog) { if ($log -match $pattern) { $problems += "log has: $pattern" } }
     foreach ($pattern in $c.Out) { if ($stdout -notmatch $pattern) { $problems += "output lacks: $pattern" } }
     foreach ($line in ($stdout -split "`r?`n" | Where-Object { $_ -match "^motion (\S+): ([0-9.]+)" })) {

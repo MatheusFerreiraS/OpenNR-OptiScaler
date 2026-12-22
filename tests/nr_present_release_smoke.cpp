@@ -6,7 +6,8 @@
 //   upscaler  a SuperSampling feature evaluated every frame: the Present path's network is freed and the upscaler
 //             path builds its own at the render size;
 //   after     the feature released: the Present path builds again.
-// What each path did is in OptiScaler.log and mochizuki_nr.log; the test only drives the frames and samples the VRAM.
+// What each path did is in OptiScaler.log and mochizuki_nr.log; the test drives the frames, samples the VRAM and fails
+// when a phase that should build a network did not (a cold pipeline cache takes about half a minute: raise --seconds).
 //
 //   nr_present_release_smoke.exe [--size W H] [--render W H] [--seconds S] [--cycles N] [--created] [--r11]
 //
@@ -28,6 +29,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -46,7 +48,20 @@ static void check(HRESULT hr, const char* w)
     }
 }
 
-static int ngxFailures = 0;
+static int ngxFailures = 0, notBuilt = 0;
+
+// Networks mochizuki_nr.log says were built since the last call.
+static int Built()
+{
+    static size_t from = 0;
+    std::ifstream file("mochizuki_nr.log", std::ios::binary);
+    const std::string log { std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>() };
+    int n = 0;
+    for (; (from = log.find("network ready at", from)) != std::string::npos; ++from)
+        ++n;
+    from = log.size();
+    return n;
+}
 static void ngx(NVSDK_NGX_Result r, const char* w)
 {
     if (NVSDK_NGX_FAILED(r))
@@ -230,9 +245,15 @@ int main(int argc, char** argv)
             }
             vram((std::string(phase) + " end").c_str());
             printf("phase %s frames=%d\n", phase, frames);
+            if (!strcmp(phase, "created"))
+                return;
+            const int built = Built();
+            printf("%s: %d networks built by the end of phase %s\n", built ? "PASS" : "FAIL", built, phase);
+            notBuilt += !built;
         };
 
         vram("before OptiScaler work");
+        Built(); // skips the runs before this one, the runtime appends
         run("present", [](int) {});
         ngx(init(0x5e5e, L".", dev, NVSDK_NGX_Version_API), "NVSDK_NGX_D3D12_Init");
         NVSDK_NGX_Parameter* p = nullptr;
@@ -283,8 +304,8 @@ int main(int argc, char** argv)
         sc->Release();
         DestroyWindow(hwnd);
         printf("presents: %d, NGX failures: %d\n", presents, ngxFailures);
-        printf("%s\n", ngxFailures ? "FAIL" : "DONE");
-        return ngxFailures ? 1 : 0;
+        printf("%s\n", ngxFailures || notBuilt ? "FAIL" : "DONE");
+        return ngxFailures || notBuilt ? 1 : 0;
     }
     catch (const std::exception& e)
     {
