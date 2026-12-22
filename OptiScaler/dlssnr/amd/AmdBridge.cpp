@@ -91,6 +91,8 @@ struct GameFeature
 std::mutex gameFeaturesMutex;
 std::unordered_map<unsigned int, GameFeature> gameFeatures;
 thread_local unsigned int gameFeature = 0;
+// The feature whose frame NR last ran on, so whose history it holds. Used under frameMutex.
+unsigned int historyFeature = 0;
 
 // Dynamic NR resolution. The controller is stepped under frameMutex; the menu reads the atomics,
 // which stay zero while it is off.
@@ -1346,6 +1348,7 @@ static bool Run(ID3D12GraphicsCommandList* cmd, NVSDK_NGX_Parameter* params, ID3
     f.depthInverted = (flags & NVSDK_NGX_DLSS_Feature_Flags_DepthInverted) != 0;
     params->Get(NVSDK_NGX_Parameter_Reset, &reset);
     f.reset = TakeRestart() || reset != 0;
+    f.otherView = gameFeature != historyFeature;
     params->Get(NVSDK_NGX_Parameter_MV_Scale_X, &f.motionScaleX);
     params->Get(NVSDK_NGX_Parameter_MV_Scale_Y, &f.motionScaleY);
     const auto& cfg = *Config::Instance();
@@ -1460,7 +1463,7 @@ static bool Run(ID3D12GraphicsCommandList* cmd, NVSDK_NGX_Parameter* params, ID3
         const bool fold = cfg.MochizukiJitterHistory.value_or_default() && f.motion;
         if (fold)
         {
-            if (foveationJitter && !f.reset)
+            if (foveationJitter && !f.reset && !f.otherView)
             {
                 o.jitterStepX = foveationJitterX - f.jitterX;
                 o.jitterStepY = foveationJitterY - f.jitterY;
@@ -1485,6 +1488,9 @@ static bool Run(ID3D12GraphicsCommandList* cmd, NVSDK_NGX_Parameter* params, ID3
     else
         foveation->Idle();
     auto replacement = b->Record(cmd, in, s);
+    if (replacement)
+        historyFeature = gameFeature;
+    f.reset |= f.otherView;
     if (replacement && in.colour != f.colour)
     {
         try

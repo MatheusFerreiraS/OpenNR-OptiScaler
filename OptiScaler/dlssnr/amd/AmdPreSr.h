@@ -49,6 +49,8 @@ struct Frame
     UINT motionWidth = 0, motionHeight = 0;
     float preExposure = 1, exposureScale = 1;
     bool reset = false, depthInverted = false;
+    // The history is of another of the game's upscaler features: another view, or the same one made again.
+    bool otherView = false;
     // NGX Jitter_Offset in render pixels, zero when the motion vectors already carry the jitter.
     float jitterX = 0, jitterY = 0;
     // Post-upscale placement: colour is the frame the upscaler (or Ray Reconstruction) finished,
