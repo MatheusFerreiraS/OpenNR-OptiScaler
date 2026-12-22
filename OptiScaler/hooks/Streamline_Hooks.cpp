@@ -1784,6 +1784,9 @@ IDXGIFactory2* StreamlineHooks::upgradeFactory(IDXGIFactory* factory)
         std::scoped_lock lock(slUpgradeMutex);
         if (o_slUpgradeInterface == nullptr)
         {
+            const auto& version = State::Instance().streamlineVersion;
+            LOG_WARN("Nvngx FG: no slUpgradeInterface in Streamline {}.{}.{}, the swapchain stays out of it", version.major,
+                     version.minor, version.patch);
             factory->Release();
             return nullptr;
         }
