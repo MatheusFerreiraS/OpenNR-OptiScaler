@@ -694,7 +694,7 @@ static VkResult hkvkCreateWin32SurfaceKHR(VkInstance instance, const VkWin32Surf
 
 // A Vulkan instance or device created while both flags are set is OptiScaler's own, not the game's, and
 // reaches the original function unchanged -- no DLSS-NR extensions, no AntiLag probe and no State capture.
-// The flags are process-wide, so that is every create made inside both scopes:
+// The flags are per thread, so that is every create the same thread makes inside both scopes:
 //  - set together directly: mochizuki's NR runtime in PrepareSession (LmxxfBackend.cpp) and IdentifyGpu's
 //    probe device.
 //  - nested: with_dx12 and VkwDx12 set vulkanSkipHooks and then create a DXGI factory or D3D12 device
