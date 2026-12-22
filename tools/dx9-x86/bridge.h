@@ -541,6 +541,11 @@ void MenuChanged(bool open)
 void HookGame(HWND window, HWND focus)
 {
     static std::vector<DWORD> hooked;
+    // The hooks are never removed: the game's FreeLibrary must not take their code away.
+    static HMODULE pinned = nullptr;
+    if (!pinned)
+        GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_PIN | GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
+                           reinterpret_cast<LPCWSTR>(&MessageHook), &pinned);
     if (!surfaceRequest)
         surfaceRequest = RegisterWindowMessageW(SurfaceName);
     if (!restyleRequest)
@@ -549,10 +554,14 @@ void HookGame(HWND window, HWND focus)
     focusRoot = GetAncestor(focus, GA_ROOT);
     for (const HWND target : { window, focus })
     {
-        const DWORD thread = GetWindowThreadProcessId(target, nullptr);
+        DWORD owner = 0;
+        const DWORD thread = GetWindowThreadProcessId(target, &owner);
         if (!thread || std::find(hooked.begin(), hooked.end(), thread) != hooked.end())
             continue;
-        if (SetWindowsHookExW(WH_GETMESSAGE, MessageHook, self, thread))
+        // Windows keeps the path of every module a hook names after the process ends, with room for about thirty: a
+        // thread of this process takes none.
+        const HMODULE module = owner == GetCurrentProcessId() ? nullptr : self;
+        if (SetWindowsHookExW(WH_GETMESSAGE, MessageHook, module, thread))
         {
             hooked.push_back(thread);
             Log("messages of thread %lu hooked: the menu holds the game's input there", thread);
