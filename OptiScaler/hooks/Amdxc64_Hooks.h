@@ -2,6 +2,9 @@
 
 #include "AmdExtFlipMeter.h"
 
+#include <mutex>
+#include <wrl/client.h>
+
 // Forward declarations
 struct AmdExtFfxApi;
 struct AmdExtAntiLagApi;
@@ -124,7 +127,11 @@ class Amdxc64Hooks
 
     inline static AmdExtD3DDevice8* amdExtD3DDevice8 = nullptr;
     inline static AmdExtD3DShaderIntrinsics* amdExtD3DShaderIntrinsics = nullptr;
-    inline static AmdExtD3DShaderIntrinsics* o_amdExtD3DShaderIntrinsics = nullptr;
+    // The driver's, replaced on every query: set and copied under the mutex, called through a reference of the caller's
+    inline static std::mutex intrinsicsMutex;
+    inline static IAmdExtD3DShaderIntrinsics* o_amdExtD3DShaderIntrinsics = nullptr;
+    static void SetDriverIntrinsics(IAmdExtD3DShaderIntrinsics* intrinsics);
+    static Microsoft::WRL::ComPtr<IAmdExtD3DShaderIntrinsics> DriverIntrinsics();
     inline static AmdExtFfxApi* amdExtFfxApi = nullptr;
     inline static AmdExtAntiLagApi* amdExtAntiLagApi = nullptr;
 

@@ -72,6 +72,23 @@ HRESULT Amdxc64Hooks::CreateFlipMeter(ID3D12Device* device, IUnknown* swapChain,
     return result;
 }
 
+void Amdxc64Hooks::SetDriverIntrinsics(IAmdExtD3DShaderIntrinsics* intrinsics)
+{
+    {
+        std::scoped_lock lock(intrinsicsMutex);
+        std::swap(o_amdExtD3DShaderIntrinsics, intrinsics);
+    }
+
+    if (intrinsics != nullptr)
+        intrinsics->Release();
+}
+
+Microsoft::WRL::ComPtr<IAmdExtD3DShaderIntrinsics> Amdxc64Hooks::DriverIntrinsics()
+{
+    std::scoped_lock lock(intrinsicsMutex);
+    return o_amdExtD3DShaderIntrinsics;
+}
+
 struct AmdExtD3DFactory : public IAmdExtD3DFactory
 {
     IAmdExtD3DFactory* real = nullptr;
@@ -95,12 +112,7 @@ struct AmdExtD3DFactory : public IAmdExtD3DFactory
             IAmdExtD3DShaderIntrinsics* intrinsics = nullptr;
             if (real != nullptr && SUCCEEDED(real->CreateInterface(pOuter, riid, (void**) &intrinsics)) &&
                 intrinsics != nullptr)
-            {
-                auto last = (IAmdExtD3DShaderIntrinsics*) InterlockedExchangePointer(
-                    (PVOID*) &Amdxc64Hooks::o_amdExtD3DShaderIntrinsics, intrinsics);
-                if (last != nullptr)
-                    last->Release();
-            }
+                Amdxc64Hooks::SetDriverIntrinsics(intrinsics);
 
             LOG_INFO("Custom IAmdExtD3DShaderIntrinsics queried, returning custom AmdExtD3DShaderIntrinsics");
 
