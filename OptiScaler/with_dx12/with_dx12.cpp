@@ -13,6 +13,9 @@ HRESULT CreateD3D12DeviceOnAdapter(IDXGIAdapter* adapter, D3D_FEATURE_LEVEL feat
 
     *device = nullptr;
 
+    // This call can go past the D3D12CreateDevice hook, which does the same
+    IdentifyGpu::updateD3d12Capabilities();
+
     if (D3d12Proxy::Module() == nullptr)
         return D3D12CreateDevice(adapter, featureLevel, IID_PPV_ARGS(device));
 

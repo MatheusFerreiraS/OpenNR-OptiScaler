@@ -86,6 +86,7 @@ inline constexpr bool IsEqualLUID(LUID luid1, LUID luid2)
 class IdentifyGpu
 {
     inline static bool hasD3d12Capabilities = false;
+    inline static std::atomic<DWORD> d3d12ProbeThread { 0 }; // 0 once the capabilities are in the cache
     inline static std::mutex mutex {};
     inline static std::vector<GpuInformation> cache {};
     inline static thread_local bool isFetching = false;
@@ -115,6 +116,8 @@ class IdentifyGpu
     static bool gameUsesDxvk();
     static bool gameUsesVkd3dProton();
 
+    // Waits (2 s at most) for a probe running on another thread: it undoes the references the device gained meanwhile,
+    // so one made before it ends can be freed while in use
     static void updateD3d12Capabilities(D3d12Proxy::PFN_D3D12CreateDevice o_D3D12CreateDevice = nullptr);
     static void updateInt8Support(bool sdkSupportsInt8, bool driverSupportsInt8);
 

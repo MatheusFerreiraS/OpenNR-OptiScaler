@@ -486,7 +486,13 @@ bool IdentifyGpu::gameUsesVkd3dProton() { return State::Instance().api == DX12 &
 void IdentifyGpu::updateD3d12Capabilities(D3d12Proxy::PFN_D3D12CreateDevice o_D3D12CreateDevice)
 {
     if (hasD3d12Capabilities)
+    {
+        const auto limit = GetTickCount64() + 2000;
+        while (d3d12ProbeThread != 0 && d3d12ProbeThread != GetCurrentThreadId() && GetTickCount64() < limit)
+            Sleep(1);
+
         return;
+    }
 
     // Making sure the cache is filled
     getAllGpus();
@@ -498,9 +504,13 @@ void IdentifyGpu::updateD3d12Capabilities(D3d12Proxy::PFN_D3D12CreateDevice o_D3
     D3d12Proxy::Init(d3d12Module);
 
     {
-        std::scoped_lock lock(mutex);
+        std::unique_lock lock(mutex);
         if (hasD3d12Capabilities)
-            return;
+        {
+            lock.unlock();
+            return updateD3d12Capabilities(); // Another thread got here first, wait for it
+        }
+        d3d12ProbeThread = GetCurrentThreadId();
         hasD3d12Capabilities = true;
     }
 
@@ -780,6 +790,7 @@ void IdentifyGpu::updateD3d12Capabilities(D3d12Proxy::PFN_D3D12CreateDevice o_D3
             }
         }
     }
+    d3d12ProbeThread = 0;
 
     auto detectedGpus = IdentifyGpu::getAllGpus();
     std::string gpus = "Detected GPUs:\n";
