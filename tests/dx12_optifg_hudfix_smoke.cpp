@@ -5,11 +5,12 @@
 // Phases set the menu's options through the PDB: hudoff (FG on, HUDFix off), hudon (both on), hudalt (HUDFix finds the
 // frame on every other one only), hudgap (misses it on one in 8), hudrun (misses 4 in a row, finds the next 4), hudrc,
 // hudaltrc, hudgaprc, hudrunrc (the same with OpenFG's HUD recompose on), hudrace / offrace (every other frame presented
-// after the next one's upscaler was recorded, HUDFix on / off), hudahead / offahead (every frame), hudpan / offpan (none),
-// these with uneven motion; off (FG off). Each prints the real and presented rates
-// and the spacing of the presents; dump compares generated frames with what they should show, from OpenFG's own dump
-// (openfg-dump): the still HUD with the real frame's, the scene (speed * 1.5 / x whole, x OpenFG's multiplier) with the
-// real frame's moved back to the last generated one.
+// after the next one's upscaler was recorded, HUDFix on / off), hudahead / offahead (every frame), hudsent / offsent
+// (every frame, that upscaler already submitted), huddup / offdup (two upscaler calls on one list), hudpan / offpan
+// (none), these with uneven motion; off (FG off). Each prints the real and presented rates and the spacing of the
+// presents; dump compares generated frames with what they should show, from OpenFG's own dump (openfg-dump): the still
+// HUD with the real frame's, the scene (speed * 1.5 / x whole, x OpenFG's multiplier) with the real frame's moved back to
+// the last generated one.
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -165,7 +166,7 @@ struct App
     ID3D12DescriptorHeap *srvs = nullptr, *rtvs = nullptr;
     ID3D12RootSignature* root = nullptr;
     ID3D12PipelineState *scene = nullptr, *load = nullptr, *tonemap = nullptr, *copy = nullptr, *hud = nullptr, *thin = nullptr;
-    ID3D12CommandAllocator* ca[FRAMES] {};
+    ID3D12CommandAllocator *ca[FRAMES] {}, *ca2[FRAMES] {};
     ID3D12GraphicsCommandList* cl = nullptr;
     ID3D12Fence* fence = nullptr;
     HANDLE event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
@@ -177,6 +178,7 @@ struct App
     UINT inc = 0, rinc = 0, loops = 0, every = 0; // HUDFix finds nothing on one frame in "every" (1: on 4 of every 8, in a row)
     bool* hudfix = nullptr;
     bool race = false, ahead = false, late = false; // every other / every frame presented after the next one's upscaler was recorded
+    bool sent = false, dup = false; // ahead with that upscaler already on the queue / two upscaler calls on one list
     bool uneven = false; // the scene moves 1x and 3x speed on alternate frames, so another frame's motion shows
     uint32_t frame = 0;
     double cap = 0;
@@ -315,8 +317,9 @@ struct App
             dev->CreateRenderTargetView(bb[i], nullptr, rt), rt.ptr += rinc;
         }
         dev->CreateRenderTargetView(ldr, nullptr, rt);
-        for (auto& a : ca)
-            check(dev->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&a)), "alloc");
+        for (auto* set : { ca, ca2 })
+            for (UINT i = 0; i < FRAMES; ++i)
+                check(dev->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&set[i])), "alloc");
         check(dev->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, ca[0], nullptr, IID_PPV_ARGS(&cl)), "list");
         check(dev->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence)), "fence");
 
@@ -412,8 +415,23 @@ struct App
         p->Set(NVSDK_NGX_Parameter_DLSS_Pre_Exposure, 1.0f);
         p->Set(NVSDK_NGX_Parameter_DLSS_Exposure_Scale, 1.0f);
         p->Set(NVSDK_NGX_Parameter_Sharpness, 0.0f);
+        if (dup) // another view first, its motion the other way
+        {
+            p->Set(NVSDK_NGX_Parameter_MV_Scale_X, -1.0f);
+            if (NVSDK_NGX_FAILED(evaluate(cl, handle, p, nullptr)))
+                ++failures;
+            p->Set(NVSDK_NGX_Parameter_MV_Scale_X, 1.0f);
+        }
         if (NVSDK_NGX_FAILED(evaluate(cl, handle, p, nullptr)))
             ++failures;
+        if (sent)
+        {
+            check(cl->Close(), "close");
+            ID3D12CommandList* upscale = cl;
+            q->ExecuteCommandLists(1, &upscale);
+            check(ca2[i]->Reset(), "alloc reset");
+            check(cl->Reset(ca2[i], nullptr), "list reset");
+        }
         if (late)
             check(sc->Present(0, DXGI_PRESENT_ALLOW_TEARING), "Present");
         late = false;
@@ -512,7 +530,8 @@ struct App
         SetConfig(L"OpenFGEnabled", name != "off");
         hudfix = SetConfig(L"FGHUDFix", name != "hudoff" && !name.starts_with("off"));
         every = name.starts_with("hudalt") ? 2 : name.starts_with("hudgap") ? 8 : name.starts_with("hudrun") ? 1 : 0;
-        race = name.ends_with("race"), ahead = name.ends_with("ahead"), uneven = race || ahead || name.ends_with("pan");
+        race = name.ends_with("race"), sent = name.ends_with("sent"), dup = name.ends_with("dup");
+        ahead = name.ends_with("ahead") || sent, uneven = race || ahead || dup || name.ends_with("pan");
         SetConfig(L"OpenFGUiRecompose", name.ends_with("rc"));
         for (const auto t = Clock::now(); Ms(Clock::now() - t) < 3000;)
             Frame();
