@@ -100,7 +100,33 @@ class FfxApiProxy
     inline static FfxModule upscaling_vk_hooked;
     inline static FfxModule fg_vk_hooked;
 
+    // Read every frame by frame generation while another thread makes or destroys contexts (Util::DelayedDestroy).
+    // The lock is never held while calling a module.
+    inline static std::mutex contextToTypeMutex;
     inline static ankerl::unordered_dense::map<ffxContext, FFXStructType> contextToType;
+
+    static void SetContextType(ffxContext* context, FFXStructType type)
+    {
+        std::scoped_lock lock(contextToTypeMutex);
+        contextToType[*context] = type;
+    }
+
+    static std::optional<FFXStructType> ContextType(ffxContext* context)
+    {
+        if (context == nullptr)
+            return std::nullopt;
+
+        std::scoped_lock lock(contextToTypeMutex);
+        auto it = contextToType.find(*context);
+        return it != contextToType.end() ? std::optional(it->second) : std::nullopt;
+    }
+
+    static std::optional<FFXStructType> TakeContextType(ffxContext* context)
+    {
+        std::scoped_lock lock(contextToTypeMutex);
+        auto entry = contextToType.extract(*context);
+        return entry ? std::optional(entry->second) : std::nullopt;
+    }
 
     // Vulkan contexts made by the driver, later calls with them go to the same module
     inline static std::mutex vkDriverMutex;
@@ -1459,7 +1485,7 @@ class FfxApiProxy
         {
             LOG_DEBUG("Creating with fg_dx12");
             result = fg_dx12.CreateContext(context, desc, memCb);
-            contextToType[*context] = type;
+            SetContextType(context, type);
             LOG_DEBUG("Created with fg_dx12: {:X}", (size_t) *context);
             return result;
         }
@@ -1467,7 +1493,7 @@ class FfxApiProxy
         {
             LOG_DEBUG("Creating with upscaling_dx12");
             result = upscaling_dx12.CreateContext(context, desc, memCb);
-            contextToType[*context] = type;
+            SetContextType(context, type);
             LOG_DEBUG("Created with upscaling_dx12: {:X}", (size_t) *context);
             return result;
         }
@@ -1475,7 +1501,7 @@ class FfxApiProxy
         {
             LOG_DEBUG("Creating with denoiser_dx12");
             result = denoiser_dx12.CreateContext(context, desc, memCb);
-            contextToType[*context] = type;
+            SetContextType(context, type);
             LOG_DEBUG("Created with denoiser_dx12: {:X}", (size_t) *context);
             return result;
         }
@@ -1483,7 +1509,7 @@ class FfxApiProxy
         {
             LOG_DEBUG("Creating with radiance_dx12");
             result = radiance_dx12.CreateContext(context, desc, memCb);
-            contextToType[*context] = type;
+            SetContextType(context, type);
             LOG_DEBUG("Created with radiance_dx12: {:X}", (size_t) *context);
             return result;
         }
@@ -1528,11 +1554,10 @@ class FfxApiProxy
         ffxReturnCode_t result = FFX_API_RETURN_ERROR;
         auto type = FFXStructType::Unknown;
 
-        if (contextToType.contains(*context))
+        if (auto mapped = TakeContextType(context))
         {
-            type = contextToType[*context];
+            type = *mapped;
             LOG_DEBUG("Found context type mapping: {}", magic_enum::enum_name(type));
-            contextToType.erase(*context);
         }
         else
         {
@@ -1634,8 +1659,8 @@ class FfxApiProxy
 
         auto type = GetType(desc->type);
 
-        if (type == FFXStructType::General && contextToType.contains(*context))
-            type = contextToType[*context];
+        if (type == FFXStructType::General)
+            type = ContextType(context).value_or(type);
 
         auto isFg = type == FFXStructType::FG || type == FFXStructType::SwapchainDX12;
 
@@ -1845,8 +1870,7 @@ class FfxApiProxy
         auto type = GetIndirectType(desc);
 
         // A context only works with the module that made it, and queries like the provider version don't name a type
-        if (context != nullptr && contextToType.contains(*context))
-            type = contextToType[*context];
+        type = ContextType(context).value_or(type);
 
         auto isFg = type == FFXStructType::FG || type == FFXStructType::SwapchainDX12;
 
@@ -2093,7 +2117,7 @@ class FfxApiProxy
         {
             LOG_DEBUG("Creating with {}", VkModuleName(fg));
             result = CreateContextVk(fg, context, desc, memCb);
-            contextToType[*context] = type;
+            SetContextType(context, type);
             LOG_DEBUG("Created with {}: {:X}", VkModuleName(fg), (size_t) *context);
             return result;
         }
@@ -2102,7 +2126,7 @@ class FfxApiProxy
         {
             LOG_DEBUG("Creating with {}", VkModuleName(upscaling));
             result = CreateContextVk(upscaling, context, desc, memCb);
-            contextToType[*context] = type;
+            SetContextType(context, type);
             LOG_DEBUG("Created with {}: {:X}", VkModuleName(upscaling), (size_t) *context);
             return result;
         }
@@ -2147,11 +2171,10 @@ class FfxApiProxy
         ffxReturnCode_t result = FFX_API_RETURN_ERROR;
         auto type = FFXStructType::Unknown;
 
-        if (contextToType.contains(*context))
+        if (auto mapped = TakeContextType(context))
         {
-            type = contextToType[*context];
+            type = *mapped;
             LOG_DEBUG("Found context type mapping: {}", magic_enum::enum_name(type));
-            contextToType.erase(*context);
         }
 
         FfxModule* mapped = nullptr;
@@ -2229,8 +2252,8 @@ class FfxApiProxy
 
         auto type = GetType(desc->type);
 
-        if (type == FFXStructType::General && context != nullptr && contextToType.contains(*context))
-            type = contextToType[*context];
+        if (type == FFXStructType::General)
+            type = ContextType(context).value_or(type);
 
         auto isFg = type == FFXStructType::FG || type == FFXStructType::SwapchainVulkan;
 
@@ -2751,8 +2774,7 @@ class FfxApiProxy
         auto type = GetIndirectType(desc);
 
         // A context only works with the module that made it, and queries like the provider version don't name a type
-        if (context != nullptr && contextToType.contains(*context))
-            type = contextToType[*context];
+        type = ContextType(context).value_or(type);
 
         auto isFg = type == FFXStructType::FG || type == FFXStructType::SwapchainVulkan;
 
