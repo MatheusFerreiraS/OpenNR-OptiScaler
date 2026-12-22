@@ -263,19 +263,20 @@ HRESULT DxgiSpoofing::hkGetDesc(IDXGIAdapter* This, DXGI_ADAPTER_DESC* pDesc)
     return result;
 }
 
-// Games read the driver version here: AMD's number beside the NVIDIA name is an ancient driver to them (Crimson Desert)
+// Games read the driver version here: AMD's number beside the NVIDIA name is an ancient driver to them (Crimson Desert).
+// Only the game's exe gets the other number: our runtimes (whose ELF cache follows it) and AMD's need the real one.
 HRESULT DxgiSpoofing::hkCheckInterfaceSupport(IDXGIAdapter* This, REFGUID InterfaceName, LARGE_INTEGER* pUMDVersion)
 {
     auto result = o_CheckInterfaceSupport(This, InterfaceName, pUMDVersion);
 
-    if (result != S_OK || pUMDVersion == nullptr || o_GetDesc == nullptr)
+    if (result != S_OK || pUMDVersion == nullptr || o_GetDesc == nullptr ||
+        Util::GetCallerModule(_ReturnAddress()) != GetModuleHandleW(nullptr))
         return result;
 
     auto config = Config::Instance();
-    auto caller = Util::WhoIsTheCaller(_ReturnAddress());
 
-    if (!config->DxgiSpoofing.value_or_default() || SkipSpoofing() || IsUnspoofedCaller(caller) ||
-        toLower(caller).starts_with("amd") || config->SpoofedVendorId.value_or_default() != VendorId::Nvidia)
+    if (!config->DxgiSpoofing.value_or_default() || SkipSpoofing() ||
+        config->SpoofedVendorId.value_or_default() != VendorId::Nvidia)
         return result;
 
     DXGI_ADAPTER_DESC desc {};
@@ -291,7 +292,7 @@ HRESULT DxgiSpoofing::hkCheckInterfaceSupport(IDXGIAdapter* This, REFGUID Interf
 
     pUMDVersion->HighPart = MAKELONG(v[1], v[0]);
     pUMDVersion->LowPart = MAKELONG(v[3], v[2]);
-    LOG_INFO("Driver version for {}: {}.{}.{}.{}", caller, v[0], v[1], v[2], v[3]);
+    LOG_INFO("Driver version for the game: {}.{}.{}.{}", v[0], v[1], v[2], v[3]);
 
     return result;
 }
