@@ -13315,6 +13315,8 @@ static const char* NvngxFgName(const State& state)
         return "Enabler";
     case FGNvngxReplacement::FFX:
         return "FFX";
+    case FGNvngxReplacement::OpenFG:
+        return "OpenFG";
     case FGNvngxReplacement::Custom:
         return state.activeFgNvngxCustom.c_str();
     default:
