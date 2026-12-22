@@ -91,6 +91,7 @@ struct GameFeature
     // The last frame announced
     UINT64 present = 0;
     float jitterX = 0, jitterY = 0;
+    bool jitterMoved = false; // it was not the one of the evaluate before
 };
 std::mutex gameFeaturesMutex;
 std::unordered_map<unsigned int, GameFeature> gameFeatures;
@@ -959,7 +960,10 @@ void GameFrame(unsigned int feature, NVSDK_NGX_Parameter* params)
     std::lock_guard lock(gameFeaturesMutex);
     auto& g = gameFeatures[feature];
     // A second evaluate of one frame is not a frame NR missed, whichever of the two it runs on.
-    const bool sameFrame = present && present == g.present && jitterX == g.jitterX && jitterY == g.jitterY;
+    // The jitter tells while the game moves it: the present count is 0 on Vulkan, and a present can come between the two.
+    const bool sameJitter = jitterX == g.jitterX && jitterY == g.jitterY;
+    const bool sameFrame = sameJitter && (g.jitterMoved || (present && present == g.present));
+    g.jitterMoved = !sameJitter;
     g.restart |= (g.open && !sameFrame) || reset != 0;
     g.open |= !sameFrame;
     g.present = present;
