@@ -106,6 +106,7 @@ bool IFeature_Dx12::EnsureEnlarger(ID3D12GraphicsCommandList* InCommandList, NVS
     if (ok)
     {
         built->MarkEnlargementStage();
+        built->_outputMoved = true;
         ok = built->Init(Device, InCommandList, InParameters);
     }
 
@@ -871,7 +872,8 @@ bool IFeature_Dx12::Evaluate(ID3D12GraphicsCommandList* InCommandList, NVSDK_NGX
 
     // Game's real output, our pass buffers track their own state
     std::optional<int32_t> outputBarrier = Config::Instance()->OutputResourceBarrier;
-    if (paramOutput && outputBarrier.has_value() && upscaler != Upscaler::DLSS && upscaler != Upscaler::DLSSD)
+    if (paramOutput && outputBarrier.has_value() && !_outputMoved &&
+        (useUpscalerEnlarger || (upscaler != Upscaler::DLSS && upscaler != Upscaler::DLSSD)))
     {
         ForwardBarrier(InCommandList, paramOutput, (D3D12_RESOURCE_STATES) outputBarrier.value(),
                        D3D12_RESOURCE_STATE_UNORDERED_ACCESS);

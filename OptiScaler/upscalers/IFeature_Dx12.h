@@ -91,6 +91,7 @@ class IFeature_Dx12 : public virtual IFeature
     std::unique_ptr<IFeature_Dx12> Enlarger = nullptr;
     ID3D12Resource* EnlargerInput = nullptr;
     std::optional<Upscaler> EnlargerType;
+    bool _outputMoved = false; // An enlarger: the feature that owns it moves the game's output
 
     bool EnsureEnlarger(ID3D12GraphicsCommandList* InCommandList, NVSDK_NGX_Parameter* InParameters);
     // Created on the first view that doesn't start at (0, 0)
