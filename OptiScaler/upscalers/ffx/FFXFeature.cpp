@@ -134,6 +134,7 @@ void FFXFeature::EnsureVersionsDx12()
 
         IDXGIAdapter* hwAdapter = nullptr;
         IdentifyGpu::getHardwareAdapter(factory, &hwAdapter, D3D_FEATURE_LEVEL_12_0);
+        IdentifyGpu::updateD3d12Capabilities();
 
         if (D3d12Proxy::Module() == nullptr)
             result = D3D12CreateDevice(hwAdapter, D3D_FEATURE_LEVEL_12_0, IID_PPV_ARGS(&tempDevice));

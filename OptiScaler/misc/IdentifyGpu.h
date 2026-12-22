@@ -85,8 +85,11 @@ inline constexpr bool IsEqualLUID(LUID luid1, LUID luid2)
 
 class IdentifyGpu
 {
-    inline static bool hasD3d12Capabilities = false;
-    inline static std::atomic<DWORD> d3d12ProbeThread { 0 }; // 0 once the capabilities are in the cache
+    inline static std::atomic<bool> hasD3d12Capabilities { false }; // Or a thread is on it, d3d12ProbeThread
+    inline static std::atomic<DWORD> d3d12ProbeThread { 0 };        // 0 once they are in the cache
+    // Someone gave up waiting for the probe and may be using the device: it can't undo references anymore
+    inline static std::atomic<bool> d3d12DeviceInUse { false };
+    inline static std::mutex d3d12ReferencesMutex {};
     inline static std::mutex mutex {};
     inline static std::vector<GpuInformation> cache {};
     inline static thread_local bool isFetching = false;
@@ -96,10 +99,6 @@ class IdentifyGpu
     static void queryNvapi(GpuInformation& gpuInfo);
 
   public:
-    // D3D12 returns the same device for an adapter, probing counts its references to undo amdxc64's leak.
-    // Device creations wait on it so the probe never releases references taken by the game or other mods
-    inline static std::recursive_mutex probeDeviceMutex {};
-
     static void getHardwareAdapter(IDXGIFactory* InFactory, IDXGIAdapter** InAdapter,
                                    D3D_FEATURE_LEVEL requiredFeatureLevel);
 
@@ -116,9 +115,11 @@ class IdentifyGpu
     static bool gameUsesDxvk();
     static bool gameUsesVkd3dProton();
 
-    // Waits (2 s at most) for a probe running on another thread: it undoes the references the device gained meanwhile,
-    // so one made before it ends can be freed while in use
+    // Goes before every D3D12 device creation, waits for a probe running on another thread
     static void updateD3d12Capabilities(D3d12Proxy::PFN_D3D12CreateDevice o_D3D12CreateDevice = nullptr);
+    // D3D12 returns the same device for an adapter, and the probe counts its references to undo amdxc64's leak: a device
+    // made meanwhile would be freed in use. Waits 2 s at most, the caller can hold a lock the probe needs
+    static void waitD3d12Probe();
     static void updateInt8Support(bool sdkSupportsInt8, bool driverSupportsInt8);
 
     // D3DKMTQueryAdapterInfo on the adapter with that LUID, a failure status when it can't be opened
