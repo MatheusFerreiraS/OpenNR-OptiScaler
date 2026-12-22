@@ -365,6 +365,11 @@ bool CreateFeature(uint32_t renderW, uint32_t renderH)
     return vkWaitForFences(game.device, 1, &game.fence, VK_TRUE, 10'000'000'000ull) == VK_SUCCESS;
 }
 
+// Mode reset: the frame's number in the vectors' scale, as tests\nr_reset_runtime.cpp reads it, and a frame without its
+// motion vectors, which NR does not take.
+int frameNumber = 0;
+bool withVectors = true;
+
 // One frame: the evaluate on the game's command buffer, then the game's own copy of the upscaled frame.
 bool Frame(bool evaluate, bool reset, bool recordTwice = false)
 {
@@ -397,18 +402,18 @@ bool Frame(bool evaluate, bool reset, bool recordTwice = false)
             auto* p = game.params;
             p->Set(NVSDK_NGX_Parameter_Color, (void*) &game.colour.ngx);
             p->Set(NVSDK_NGX_Parameter_Depth, (void*) &game.depth.ngx);
-            p->Set(NVSDK_NGX_Parameter_MotionVectors, (void*) &game.motion.ngx);
+            p->Set(NVSDK_NGX_Parameter_MotionVectors, withVectors ? (void*) &game.motion.ngx : nullptr);
             p->Set(NVSDK_NGX_Parameter_Output, (void*) &game.output.ngx);
             p->Set(NVSDK_NGX_Parameter_Jitter_Offset_X, 0.f);
             p->Set(NVSDK_NGX_Parameter_Jitter_Offset_Y, 0.f);
-            p->Set(NVSDK_NGX_Parameter_MV_Scale_X, 1.f);
+            p->Set(NVSDK_NGX_Parameter_MV_Scale_X, 1.f + frameNumber / 1024.f);
             p->Set(NVSDK_NGX_Parameter_MV_Scale_Y, 1.f);
             p->Set(NVSDK_NGX_Parameter_Reset, reset ? 1 : 0);
             p->Set(NVSDK_NGX_Parameter_DLSS_Render_Subrect_Dimensions_Width, game.renderW);
             p->Set(NVSDK_NGX_Parameter_DLSS_Render_Subrect_Dimensions_Height, game.renderH);
             p->Set(NVSDK_NGX_Parameter_FrameTimeDeltaInMsec, 16.6f);
             const auto result = game.evaluate(game.cmd, game.feature, p, nullptr);
-            if (result != NVSDK_NGX_Result_Success)
+            if (result != NVSDK_NGX_Result_Success && withVectors)
             {
                 Print("EvaluateFeature returned %X", (unsigned) result);
                 return false;
@@ -700,6 +705,69 @@ int Run(const std::string& label)
     return failures;
 }
 
+// The game's reset reaches the network whatever the frame it comes in (tools\test-nr-reset.cmd, whose runtime is
+// tests\nr_reset_runtime.cpp).
+int Resets()
+{
+    if (!LoadLibraryW(L"vulkan-1.dll") || !LoadLibraryW(L"OptiScaler.dll"))
+        return 1;
+    Sleep(1000);
+    if (!Setup() || !CreateFeature(960, 540))
+    {
+        Print("FAIL setup: Vulkan device, NGX or feature");
+        return 1;
+    }
+    int (*ran)(int, int*) = nullptr;
+    const auto play = [&](bool reset, bool vectors)
+    {
+        ++frameNumber;
+        withVectors = vectors;
+        Frame(true, reset);
+        vkWaitForFences(game.device, 1, &game.fence, VK_TRUE, 10'000'000'000ull);
+    };
+    const auto settle = [&]
+    {
+        const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        for (int streak = 0, history = 0; streak < 8;)
+        {
+            if (std::chrono::steady_clock::now() > end)
+                return false;
+            play(false, true);
+            if (!ran)
+                if (HMODULE stub = GetModuleHandleW(L"MochizukiNrRuntime.dll"))
+                    ran = reinterpret_cast<decltype(ran)>(GetProcAddress(stub, "NrStubFrame"));
+            streak = ran && ran(frameNumber, &history) == 2 ? streak + 1 : 0;
+        }
+        return true;
+    };
+    for (const bool reset : { true, false })
+        for (const bool vectors : { true, false })
+        {
+            if (!settle())
+            {
+                Print("FAIL the NR does not run");
+                return ++failures;
+            }
+            play(reset, vectors);
+            const int cut = frameNumber;
+            for (int i = 0; i < 6; ++i)
+                play(false, true);
+            int stale = 0;
+            for (int n = cut; n <= frameNumber; ++n)
+            {
+                int history = 0;
+                if (ran(n, &history) == 2 && (reset ? history < cut : history != n - 1))
+                    ++stale;
+            }
+            Check(stale == 0, (std::string(reset ? "a reset" : "no reset") + " on a frame " +
+                               (vectors ? "NR runs on" : "without vectors") + ": " + std::to_string(stale) +
+                               " frames on a history that is not theirs")
+                                  .c_str());
+        }
+    Print("%s (%d failed)", failures ? "FAILED" : "PASSED", failures);
+    return failures;
+}
+
 std::vector<float> Load(const std::string& path)
 {
     std::ifstream file(path, std::ios::binary);
@@ -739,6 +807,12 @@ int main(int argc, char** argv)
     const std::string mode = argc > 1 ? argv[1] : "run";
     if (mode == "compare" && argc > 3)
         return Compare(argv[2], argv[3]);
+    if (mode == "reset")
+    {
+        const int failed = Resets();
+        std::fflush(stdout);
+        TerminateProcess(GetCurrentProcess(), UINT(failed));
+    }
     bridged = argc > 3 && std::string(argv[3]) == "bridged";
     return Run(argc > 2 ? argv[2] : "frames");
 }
