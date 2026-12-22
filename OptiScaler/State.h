@@ -458,7 +458,8 @@ class State
     inline static thread_local bool creatingD3DDevice = false;
     // Per thread, set while vkCreateInstance runs, layers load dlls from inside it
     inline static thread_local bool creatingVulkanInstance = false;
-    bool vulkanSkipHooks = false;
+    // Per thread as well: the devices the game makes on another thread meanwhile are still its own
+    inline static thread_local bool vulkanSkipHooks = false;
     // The AMD NR seam splits the game's command buffers at a native Vulkan upscaler's evaluate (dlssnr/amd/VulkanSeam),
     // so Vulkan_wDx12's state tracker follows them as it does for a w/Dx12 upscaler.
     bool vulkanSeamTracking = false;
