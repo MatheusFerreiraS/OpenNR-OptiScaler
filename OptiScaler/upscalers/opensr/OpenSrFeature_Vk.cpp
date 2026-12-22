@@ -12,6 +12,7 @@
 #include <detours/detours.h>
 #include <psapi.h>
 
+#include <algorithm>
 #include <cmath>
 #include <format>
 #include <mutex>
@@ -161,12 +162,10 @@ void LogGameFrame(VkPhysicalDevice physicalDevice, VkCommandBuffer cb)
              layers.empty() ? "none" : layers);
 }
 std::mutex s_vkMutex;
-// the device the runtime's setup went into at vkCreateDevice
-VkDevice s_vkDevice = VK_NULL_HANDLE;
-VkPhysicalDevice s_vkPhysical = VK_NULL_HANDLE;
-// empty while no device was made: the answer then rests on the runtime alone
+// the live devices the runtime's setup went into at vkCreateDevice, the last made at the end
+std::vector<std::pair<VkDevice, VkPhysicalDevice>> s_vkDevices;
+// why the last device did not get it; empty when it did, or before one was made: the answer then rests on the runtime alone
 std::string s_vkReason;
-bool s_vkSeen = false;
 constexpr const char* VkOff = "set Enabled=true under [OpenSR] and restart the game";
 
 bool Luid(VkPhysicalDevice physicalDevice, LUID& luid)
@@ -186,7 +185,6 @@ bool Luid(VkPhysicalDevice physicalDevice, LUID& luid)
 void Refused(const std::string& why)
 {
     std::lock_guard lock(s_vkMutex);
-    s_vkSeen = true;
     s_vkReason = why;
     LOG_INFO("OpenSR Vulkan: not offered: {}", why);
 }
@@ -201,12 +199,24 @@ bool VkWanted()
            (cfg.VulkanUpscaler.has_value() && cfg.VulkanUpscaler.value() == Upscaler::OpenSr);
 }
 
+bool VkSession()
+{
+    static const bool wanted = VkWanted();
+    return wanted;
+}
+
+void ForgetVkDevice(VkDevice device)
+{
+    std::lock_guard lock(s_vkMutex);
+    std::erase_if(s_vkDevices, [device](const auto& made) { return made.first == device; });
+}
+
 bool PrepareVkDevice(VkPhysicalDevice physicalDevice, uint32_t instanceApiVersion, const VkDeviceCreateInfo* in,
                      VkDeviceCreateInfo* out, void** setup)
 {
     *setup = nullptr;
 
-    if (!VkWanted())
+    if (!VkSession())
     {
         Refused(VkOff);
         return false;
@@ -259,7 +269,6 @@ void FinishVkDevice(void* setup, VkPhysicalDevice physicalDevice, VkDevice devic
 
     const int32_t rc = api->FinishVkDevice(setup, device);
     std::lock_guard lock(s_vkMutex);
-    s_vkSeen = true;
 
     if (rc != OSR_OK || device == VK_NULL_HANDLE)
     {
@@ -267,8 +276,7 @@ void FinishVkDevice(void* setup, VkPhysicalDevice physicalDevice, VkDevice devic
         return;
     }
 
-    s_vkDevice = device;
-    s_vkPhysical = physicalDevice;
+    s_vkDevices.emplace_back(device, physicalDevice);
     s_vkReason.clear();
     LOG_INFO("OpenSR Vulkan: device {:p} made for the runtime", (void*) device);
     FollowPools(device);
@@ -279,12 +287,15 @@ bool VkUsable(VkDevice device, VkPhysicalDevice physicalDevice, std::string* why
     std::string reason;
     {
         std::lock_guard lock(s_vkMutex);
-        if (s_vkDevice == VK_NULL_HANDLE && (s_vkSeen || device != VK_NULL_HANDLE))
-            reason = s_vkReason.empty() ? "the game's Vulkan device was not created through OptiScaler's hook" : s_vkReason;
-        else if (device != VK_NULL_HANDLE && device != s_vkDevice)
-            reason = "this is not the device made for OpenSR";
-        if (physicalDevice == VK_NULL_HANDLE)
-            physicalDevice = s_vkPhysical;
+        const auto made = std::ranges::find_if(s_vkDevices.rbegin(), s_vkDevices.rend(), [device](const auto& d)
+                                               { return device == VK_NULL_HANDLE || d.first == device; });
+
+        if (made != s_vkDevices.rend())
+            physicalDevice = made->second;
+        else if (!s_vkReason.empty())
+            reason = s_vkReason;
+        else if (device != VK_NULL_HANDLE)
+            reason = "this is not a device made for OpenSR";
     }
     if (reason.empty() && physicalDevice == VK_NULL_HANDLE)
         reason = "no Vulkan device yet";
