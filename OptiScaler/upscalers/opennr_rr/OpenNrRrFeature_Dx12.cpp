@@ -2038,7 +2038,7 @@ uint32_t OpenNrRrFeatureDx12::RecordDenoisedNr(const NVSDK_NGX_Parameter& params
     f.depthInverted = DepthInverted();
     f.jitterX = onOutput ? 0.f : frame.jitter_x;
     f.jitterY = onOutput ? 0.f : frame.jitter_y;
-    f.reset = (frame.flags & ONR_RR_FRAME_RESET) != 0;
+    f.reset = DlssNr::AmdBridge::TakeRestart() || (frame.flags & ONR_RR_FRAME_RESET) != 0;
 
     // NGX applies the exposure texture to HDR input only; the image keeps the game's input's encoding.
     if (IsHdr())

@@ -31,6 +31,7 @@
 #include <filesystem>
 #include <fstream>
 #include <mutex>
+#include <unordered_map>
 #include <unordered_set>
 
 namespace DlssNr::AmdBridge
@@ -82,6 +83,14 @@ std::mutex frameMutex;
 FrameIdentity lastFrame {};
 UINT stableFrames = 0;
 uint64_t runSerial = 0;
+// The game's upscaler features (GameFrame): a frame NR has not run on yet, and a restart the next one it runs on owes.
+struct GameFeature
+{
+    bool open = false, restart = false;
+};
+std::mutex gameFeaturesMutex;
+std::unordered_map<unsigned int, GameFeature> gameFeatures;
+thread_local unsigned int gameFeature = 0;
 
 // Dynamic NR resolution. The controller is stepped under frameMutex; the menu reads the atomics,
 // which stay zero while it is off.
@@ -916,6 +925,26 @@ void ReleaseForPresent()
                  GetTickCount64() - start);
 }
 
+void GameFrame(unsigned int feature, NVSDK_NGX_Parameter* params)
+{
+    unsigned int reset = 0;
+    if (params)
+        params->Get(NVSDK_NGX_Parameter_Reset, &reset);
+    gameFeature = feature;
+    std::lock_guard lock(gameFeaturesMutex);
+    auto& g = gameFeatures[feature];
+    g.restart |= g.open || reset != 0;
+    g.open = true;
+}
+
+bool TakeRestart()
+{
+    std::lock_guard lock(gameFeaturesMutex);
+    auto& g = gameFeatures[gameFeature];
+    g.open = false;
+    return std::exchange(g.restart, false);
+}
+
 static bool Run(ID3D12GraphicsCommandList* cmd, NVSDK_NGX_Parameter* params, ID3D12CommandQueue* q, bool afterUpscale,
                 ID3D12Resource** outResult)
 {
@@ -1316,7 +1345,7 @@ static bool Run(ID3D12GraphicsCommandList* cmd, NVSDK_NGX_Parameter* params, ID3
     subrectHeight = f.height;
     f.depthInverted = (flags & NVSDK_NGX_DLSS_Feature_Flags_DepthInverted) != 0;
     params->Get(NVSDK_NGX_Parameter_Reset, &reset);
-    f.reset = reset != 0;
+    f.reset = TakeRestart() || reset != 0;
     params->Get(NVSDK_NGX_Parameter_MV_Scale_X, &f.motionScaleX);
     params->Get(NVSDK_NGX_Parameter_MV_Scale_Y, &f.motionScaleY);
     const auto& cfg = *Config::Instance();

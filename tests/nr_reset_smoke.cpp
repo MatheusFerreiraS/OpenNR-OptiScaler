@@ -1,0 +1,430 @@
+// The game's history resets reach the NR's network, whatever the frame they come in: a small D3D12 or D3D11 game that
+// drives OptiScaler's NGX exports, with a stand-in for the mochizuki runtime (tests\nr_reset_runtime.cpp) that says on
+// which frame's history each frame ran. OptiScaler.dll is dxgi.dll beside the test (tools\test-nr-reset.cmd).
+//
+//   nr_reset_smoke.exe <d3d12|d3d11>
+//
+// Three rules: no frame runs on a history from before the last reset, none on the history of another view, and none
+// on one that is not the frame right before it. Exit code: the number of failed checks.
+#define NOMINMAX
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <d3d11.h>
+#include <d3d12.h>
+#include <dxgi1_6.h>
+
+#include <nvsdk_ngx.h>
+#include <nvsdk_ngx_defs.h>
+
+#include <cstdio>
+#include <functional>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+#pragma comment(lib, "d3d11.lib")
+#pragma comment(lib, "d3d12.lib")
+#pragma comment(lib, "dxgi.lib")
+#pragma comment(lib, "user32.lib")
+
+namespace
+{
+constexpr UINT kRenderW = 960, kRenderH = 540, kOutW = 1920, kOutH = 1080;
+int failures = 0;
+
+void Must(HRESULT hr, const char* what)
+{
+    if (FAILED(hr))
+        throw std::runtime_error(std::string(what) + " failed, HRESULT " + std::to_string(unsigned(hr)));
+}
+void Must(NVSDK_NGX_Result r, const char* what)
+{
+    if (NVSDK_NGX_FAILED(r))
+        throw std::runtime_error(std::string(what) + " failed, NGX " + std::to_string(unsigned(r)));
+}
+
+// What a frame does, by default an evaluate of the first view that is submitted.
+struct Shot
+{
+    bool reset = false;
+    int view = 0;
+    bool offset = false;   // the colour lies at an offset the NR does not take
+    bool discard = false;  // the list is thrown away before it is submitted (D3D12)
+    bool exposure = true;  // false: without its exposure texture, the upscaler is made again
+    int alsoView = -1;     // a second view's evaluate on the same list
+};
+struct Played
+{
+    int view;
+    bool reset;
+};
+std::vector<Played> played;
+
+struct Game
+{
+    HMODULE opti = nullptr;
+    IDXGISwapChain1* swapchain = nullptr;
+    NVSDK_NGX_Parameter* params = nullptr;
+    NVSDK_NGX_Handle* views[2] {};
+    virtual ~Game() = default;
+    virtual void Frame(const Shot& shot) = 0;
+
+    template <class F> F Export(const char* name)
+    {
+        auto f = reinterpret_cast<F>(GetProcAddress(opti, name));
+        if (!f)
+            throw std::runtime_error(std::string("OptiScaler lacks ") + name);
+        return f;
+    }
+    IDXGIAdapter1* Adapter(IDXGIFactory6* f)
+    {
+        IDXGIAdapter1* a = nullptr;
+        for (UINT i = 0;
+             f->EnumAdapterByGpuPreference(i, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE, IID_PPV_ARGS(&a)) == S_OK; ++i)
+        {
+            DXGI_ADAPTER_DESC1 d;
+            a->GetDesc1(&d);
+            if (d.VendorId == 0x1002)
+                return a;
+            a->Release();
+        }
+        throw std::runtime_error("no AMD adapter");
+    }
+    void Swapchain(IDXGIFactory6* f, IUnknown* presenter)
+    {
+        WNDCLASSW wc {};
+        wc.lpfnWndProc = DefWindowProcW;
+        wc.hInstance = GetModuleHandleW(nullptr);
+        wc.lpszClassName = L"nr_reset_smoke";
+        RegisterClassW(&wc);
+        HWND hwnd = CreateWindowExW(0, wc.lpszClassName, L"nr_reset_smoke", WS_OVERLAPPEDWINDOW, 0, 0, 640, 360, nullptr,
+                                    nullptr, wc.hInstance, nullptr);
+        DXGI_SWAP_CHAIN_DESC1 sd {};
+        sd.Width = 640, sd.Height = 360, sd.Format = DXGI_FORMAT_R8G8B8A8_UNORM, sd.SampleDesc = { 1, 0 };
+        sd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT, sd.BufferCount = 2;
+        sd.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
+        Must(f->CreateSwapChainForHwnd(presenter, hwnd, &sd, nullptr, nullptr, &swapchain), "CreateSwapChainForHwnd");
+    }
+    void Present()
+    {
+        swapchain->Present(0, 0);
+        MSG msg;
+        while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE))
+            DispatchMessageW(&msg);
+    }
+    void CreateParams()
+    {
+        params->Set(NVSDK_NGX_Parameter_Width, kRenderW);
+        params->Set(NVSDK_NGX_Parameter_Height, kRenderH);
+        params->Set(NVSDK_NGX_Parameter_OutWidth, kOutW);
+        params->Set(NVSDK_NGX_Parameter_OutHeight, kOutH);
+        params->Set(NVSDK_NGX_Parameter_PerfQualityValue, int(NVSDK_NGX_PerfQuality_Value_MaxPerf));
+        params->Set(NVSDK_NGX_Parameter_DLSS_Feature_Create_Flags,
+                    int(NVSDK_NGX_DLSS_Feature_Flags_IsHDR | NVSDK_NGX_DLSS_Feature_Flags_MVLowRes));
+    }
+    // The frame's own values; its number goes in the vectors' scale (nr_reset_runtime.cpp).
+    void FrameParams(const Shot& shot, int view, bool reset)
+    {
+        const int n = int(played.size());
+        played.push_back({ view, reset });
+        params->Set(NVSDK_NGX_Parameter_MV_Scale_X, 1.f + n / 1024.f);
+        params->Set(NVSDK_NGX_Parameter_MV_Scale_Y, 1.f);
+        params->Set(NVSDK_NGX_Parameter_Jitter_Offset_X, (n % 8) / 8.f - .4375f);
+        params->Set(NVSDK_NGX_Parameter_Jitter_Offset_Y, (n * 3 % 8) / 8.f - .4375f);
+        params->Set(NVSDK_NGX_Parameter_Reset, reset ? 1 : 0);
+        params->Set(NVSDK_NGX_Parameter_DLSS_Render_Subrect_Dimensions_Width, kRenderW);
+        params->Set(NVSDK_NGX_Parameter_DLSS_Render_Subrect_Dimensions_Height, kRenderH);
+        params->Set(NVSDK_NGX_Parameter_DLSS_Input_Color_Subrect_Base_X, shot.offset ? 8u : 0u);
+        params->Set(NVSDK_NGX_Parameter_DLSS_Input_Color_Subrect_Base_Y, 0u);
+        params->Set(NVSDK_NGX_Parameter_DLSS_Pre_Exposure, 1.f);
+        params->Set(NVSDK_NGX_Parameter_DLSS_Exposure_Scale, 1.f);
+        params->Set(NVSDK_NGX_Parameter_FrameTimeDeltaInMsec, 5.f);
+    }
+};
+
+struct Game12 : Game
+{
+    ID3D12Device* device = nullptr;
+    ID3D12CommandQueue* queue = nullptr;
+    ID3D12CommandAllocator* allocator = nullptr;
+    ID3D12GraphicsCommandList* list = nullptr;
+    ID3D12Fence* fence = nullptr;
+    UINT64 value = 0;
+    ID3D12Resource *colour[2] {}, *depth[2] {}, *motion[2] {}, *output[2] {}, *exposure = nullptr;
+    decltype(&NVSDK_NGX_D3D12_EvaluateFeature) evaluate = nullptr;
+
+    ID3D12Resource* Texture(UINT w, UINT h, DXGI_FORMAT format, D3D12_RESOURCE_STATES state)
+    {
+        D3D12_HEAP_PROPERTIES hp { D3D12_HEAP_TYPE_DEFAULT };
+        D3D12_RESOURCE_DESC rd { D3D12_RESOURCE_DIMENSION_TEXTURE2D, 0, w, h, 1, 1, format, { 1, 0 },
+                                 D3D12_TEXTURE_LAYOUT_UNKNOWN, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS };
+        ID3D12Resource* r = nullptr;
+        Must(device->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &rd, state, nullptr, IID_PPV_ARGS(&r)),
+             "texture");
+        return r;
+    }
+    void Submit(bool discard = false)
+    {
+        Must(list->Close(), "Close");
+        if (!discard)
+        {
+            ID3D12CommandList* l = list;
+            queue->ExecuteCommandLists(1, &l);
+            Must(queue->Signal(fence, ++value), "Signal");
+            HANDLE done = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+            fence->SetEventOnCompletion(value, done);
+            if (WaitForSingleObject(done, 20000) != WAIT_OBJECT_0)
+                throw std::runtime_error("GPU wait timed out");
+            CloseHandle(done);
+        }
+        Must(allocator->Reset(), "allocator Reset");
+        Must(list->Reset(allocator, nullptr), "list Reset");
+    }
+    Game12()
+    {
+        IDXGIFactory6* f = nullptr;
+        Must(CreateDXGIFactory2(0, IID_PPV_ARGS(&f)), "CreateDXGIFactory2");
+        opti = GetModuleHandleW(L"dxgi.dll");
+        Must(D3D12CreateDevice(Adapter(f), D3D_FEATURE_LEVEL_12_0, IID_PPV_ARGS(&device)), "D3D12CreateDevice");
+        D3D12_COMMAND_QUEUE_DESC qd { D3D12_COMMAND_LIST_TYPE_DIRECT };
+        Must(device->CreateCommandQueue(&qd, IID_PPV_ARGS(&queue)), "queue");
+        Swapchain(f, queue);
+        Must(device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&allocator)), "allocator");
+        Must(device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, allocator, nullptr, IID_PPV_ARGS(&list)),
+             "list");
+        Must(device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence)), "fence");
+        for (int i = 0; i < 3; ++i)
+            Present();
+        const auto srv = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+        for (int v = 0; v < 2; ++v)
+        {
+            colour[v] = Texture(kRenderW, kRenderH, DXGI_FORMAT_R16G16B16A16_FLOAT, srv);
+            depth[v] = Texture(kRenderW, kRenderH, DXGI_FORMAT_R32_FLOAT, srv);
+            motion[v] = Texture(kRenderW, kRenderH, DXGI_FORMAT_R16G16_FLOAT, srv);
+            output[v] = Texture(kOutW, kOutH, DXGI_FORMAT_R16G16B16A16_FLOAT, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        }
+        exposure = Texture(1, 1, DXGI_FORMAT_R32_FLOAT, srv);
+        using Init = NVSDK_NGX_Result (*)(unsigned long long, const wchar_t*, ID3D12Device*, NVSDK_NGX_Version);
+        Must(Export<Init>("NVSDK_NGX_D3D12_Init")(0x5e5e, L".", device, NVSDK_NGX_Version_API), "Init");
+        Must(Export<decltype(&NVSDK_NGX_D3D12_AllocateParameters)>("NVSDK_NGX_D3D12_AllocateParameters")(&params),
+             "AllocateParameters");
+        evaluate = Export<decltype(evaluate)>("NVSDK_NGX_D3D12_EvaluateFeature");
+        for (auto& v : views)
+        {
+            CreateParams();
+            Must(Export<decltype(&NVSDK_NGX_D3D12_CreateFeature)>("NVSDK_NGX_D3D12_CreateFeature")(
+                     list, NVSDK_NGX_Feature_SuperSampling, params, &v),
+                 "CreateFeature");
+            Submit();
+        }
+    }
+    void Evaluate(const Shot& shot, int view, bool reset)
+    {
+        FrameParams(shot, view, reset);
+        params->Set(NVSDK_NGX_Parameter_Color, colour[view]);
+        params->Set(NVSDK_NGX_Parameter_Depth, depth[view]);
+        params->Set(NVSDK_NGX_Parameter_MotionVectors, motion[view]);
+        params->Set(NVSDK_NGX_Parameter_Output, output[view]);
+        params->Set(NVSDK_NGX_Parameter_ExposureTexture, shot.exposure ? exposure : nullptr);
+        evaluate(list, views[view], params, nullptr);
+    }
+    void Frame(const Shot& shot) override
+    {
+        Evaluate(shot, shot.view, shot.reset);
+        if (shot.alsoView >= 0)
+            Evaluate(shot, shot.alsoView, false);
+        Submit(shot.discard);
+        Present();
+    }
+};
+
+struct Game11 : Game
+{
+    ID3D11Device* device = nullptr;
+    ID3D11DeviceContext* context = nullptr;
+    ID3D11Texture2D *colour[2] {}, *depth[2] {}, *motion[2] {}, *output[2] {}, *exposure = nullptr;
+    decltype(&NVSDK_NGX_D3D11_EvaluateFeature) evaluate = nullptr;
+
+    ID3D11Texture2D* Texture(UINT w, UINT h, DXGI_FORMAT format)
+    {
+        const D3D11_TEXTURE2D_DESC td { w, h, 1, 1, format, { 1, 0 }, D3D11_USAGE_DEFAULT,
+                                        D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS };
+        ID3D11Texture2D* t = nullptr;
+        Must(device->CreateTexture2D(&td, nullptr, &t), "texture");
+        return t;
+    }
+    Game11()
+    {
+        IDXGIFactory6* f = nullptr;
+        Must(CreateDXGIFactory2(0, IID_PPV_ARGS(&f)), "CreateDXGIFactory2");
+        opti = GetModuleHandleW(L"dxgi.dll");
+        const D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_1;
+        Must(D3D11CreateDevice(Adapter(f), D3D_DRIVER_TYPE_UNKNOWN, nullptr, 0, &level, 1, D3D11_SDK_VERSION, &device,
+                               nullptr, &context),
+             "D3D11CreateDevice");
+        Swapchain(f, device);
+        for (int i = 0; i < 3; ++i)
+            Present();
+        for (int v = 0; v < 2; ++v)
+        {
+            colour[v] = Texture(kRenderW, kRenderH, DXGI_FORMAT_R16G16B16A16_FLOAT);
+            depth[v] = Texture(kRenderW, kRenderH, DXGI_FORMAT_R32_FLOAT);
+            motion[v] = Texture(kRenderW, kRenderH, DXGI_FORMAT_R16G16_FLOAT);
+            output[v] = Texture(kOutW, kOutH, DXGI_FORMAT_R16G16B16A16_FLOAT);
+        }
+        exposure = Texture(1, 1, DXGI_FORMAT_R32_FLOAT);
+        using Init = NVSDK_NGX_Result (*)(unsigned long long, const wchar_t*, ID3D11Device*, NVSDK_NGX_Version);
+        Must(Export<Init>("NVSDK_NGX_D3D11_Init")(0x5e5e, L".", device, NVSDK_NGX_Version_API), "Init");
+        Must(Export<decltype(&NVSDK_NGX_D3D11_AllocateParameters)>("NVSDK_NGX_D3D11_AllocateParameters")(&params),
+             "AllocateParameters");
+        evaluate = Export<decltype(evaluate)>("NVSDK_NGX_D3D11_EvaluateFeature");
+        for (auto& v : views)
+        {
+            CreateParams();
+            Must(Export<decltype(&NVSDK_NGX_D3D11_CreateFeature)>("NVSDK_NGX_D3D11_CreateFeature")(
+                     context, NVSDK_NGX_Feature_SuperSampling, params, &v),
+                 "CreateFeature");
+        }
+    }
+    void Evaluate(const Shot& shot, int view, bool reset)
+    {
+        FrameParams(shot, view, reset);
+        params->Set(NVSDK_NGX_Parameter_Color, static_cast<ID3D11Resource*>(colour[view]));
+        params->Set(NVSDK_NGX_Parameter_Depth, static_cast<ID3D11Resource*>(depth[view]));
+        params->Set(NVSDK_NGX_Parameter_MotionVectors, static_cast<ID3D11Resource*>(motion[view]));
+        params->Set(NVSDK_NGX_Parameter_Output, static_cast<ID3D11Resource*>(output[view]));
+        params->Set(NVSDK_NGX_Parameter_ExposureTexture,
+                    static_cast<ID3D11Resource*>(shot.exposure ? exposure : nullptr));
+        evaluate(context, views[view], params, nullptr);
+    }
+    void Frame(const Shot& shot) override
+    {
+        Evaluate(shot, shot.view, shot.reset);
+        if (shot.alsoView >= 0)
+            Evaluate(shot, shot.alsoView, false);
+        Present();
+    }
+};
+
+int (*stubFrame)(int, int*) = nullptr;
+void (*stubRefuse)(int, int) = nullptr;
+
+// Plays the scenario between frames that ran with the history of the frame before, and holds its frames to the rules.
+void Scenario(Game& game, const char* name, const std::function<void()>& play)
+{
+    const auto settle = [&]
+    {
+        const ULONGLONG until = GetTickCount64() + 8000;
+        for (int streak = 0; streak < 8 && GetTickCount64() < until;)
+        {
+            game.Frame({});
+            int history = -1;
+            streak = stubFrame && stubFrame(int(played.size()) - 1, &history) == 2 ? streak + 1 : 0;
+            if (!stubFrame)
+                if (HMODULE stub = GetModuleHandleW(L"MochizukiNrRuntime.dll"))
+                {
+                    stubFrame = reinterpret_cast<decltype(stubFrame)>(GetProcAddress(stub, "NrStubFrame"));
+                    stubRefuse = reinterpret_cast<decltype(stubRefuse)>(GetProcAddress(stub, "NrStubRefuse"));
+                }
+            if (streak == 8)
+                return true;
+        }
+        return false;
+    };
+    if (!settle())
+    {
+        std::printf("FAIL %s: the NR does not run on the frames before it\n", name);
+        ++failures;
+        return;
+    }
+    const int from = int(played.size());
+    play();
+    const int end = int(played.size());
+    for (int i = 0; i < 12; ++i)
+        game.Frame({});
+    int stale = 0, other = 0, skipped = 0, ran = 0;
+    std::string first;
+    for (int n = from; n < int(played.size()); ++n)
+    {
+        int history = -1;
+        const int state = stubFrame(n, &history);
+        ran += state != 0;
+        if (state != 2)
+            continue;
+        int cut = -1, before = -1;
+        for (int k = n; k >= 0 && cut < 0; --k)
+            if (played[k].view == played[n].view && played[k].reset)
+                cut = k;
+        for (int k = n - 1; k >= 0 && before < 0; --k)
+            if (played[k].view == played[n].view)
+                before = k;
+        const char* why = history < cut                                ? (++stale, "from before the reset")
+                          : played[history].view != played[n].view     ? (++other, "of the other view")
+                          : history != before                          ? (++skipped, "from before frames without NR")
+                                                                       : nullptr;
+        if (why && first.empty())
+            first = "; frame +" + std::to_string(n - from) + " ran on the history of frame " +
+                    std::to_string(history - from) + ", " + why;
+    }
+    const bool ok = !stale && !other && !skipped;
+    failures += !ok;
+    std::printf("%s %s: %d frames of play, %d ran in all; on a history from before a reset %d, of another view %d, "
+                "from before skipped frames %d%s\n",
+                ok ? "PASS" : "FAIL", name, end - from, ran, stale, other, skipped, first.c_str());
+    std::fflush(stdout);
+}
+} // namespace
+
+int main(int argc, char** argv)
+{
+    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX);
+    const std::string api = argc > 1 ? argv[1] : "";
+    try
+    {
+        const auto game = api == "d3d11" ? std::unique_ptr<Game>(new Game11) : std::unique_ptr<Game>(new Game12);
+        Game& g = *game;
+        Scenario(g, "a reset on a frame NR runs on", [&] { g.Frame({ .reset = true }); });
+        Scenario(g, "a reset while the network is being built",
+                 [&]
+                 {
+                     const int n = int(played.size());
+                     stubRefuse(n, n + 3);
+                     g.Frame({});
+                     g.Frame({ .reset = true });
+                     g.Frame({});
+                 });
+        Scenario(g, "a reset on a frame with an offset colour", [&] { g.Frame({ .reset = true, .offset = true }); });
+        Scenario(g, "a frame with an offset colour, no reset", [&] { g.Frame({ .offset = true }); });
+        if (api == "d3d12")
+            Scenario(g, "a reset on a list thrown away", [&] { g.Frame({ .reset = true, .discard = true }); });
+        Scenario(g, "two views in turn",
+                 [&]
+                 {
+                     for (int i = 0; i < 12; ++i)
+                         g.Frame({ .view = i & 1 });
+                 });
+        Scenario(g, "two views on one list, a reset on the second frame",
+                 [&]
+                 {
+                     for (int i = 0; i < 12; ++i)
+                         g.Frame({ .reset = i == 1, .alsoView = 1 });
+                 });
+        Scenario(g, "a reset while the upscaler is made again",
+                 [&]
+                 {
+                     g.Frame({ .exposure = false });
+                     g.Frame({ .reset = true, .exposure = false });
+                     g.Frame({ .exposure = false });
+                     g.Frame({ .exposure = false });
+                 });
+    }
+    catch (const std::exception& e)
+    {
+        std::printf("FAIL %s\n", e.what());
+        ++failures;
+    }
+    std::printf("%s (%d failed)\n", failures ? "FAILED" : "PASSED", failures);
+    std::fflush(stdout);
+    TerminateProcess(GetCurrentProcess(), UINT(failures));
+}
