@@ -493,7 +493,7 @@ bool FeatureProvider_Dx12::ChangeFeature(Upscaler upscaler, ID3D12Device* device
             }
             else
             {
-                // The last fallback, it isn't retried
+                // The last fallback, the evaluate says when to try again
                 state.changeBackend[handleId] = false;
                 return false;
             }
@@ -508,6 +508,7 @@ bool FeatureProvider_Dx12::ChangeFeature(Upscaler upscaler, ID3D12Device* device
 
             backend = Upscaler::Reset;
             state.changeBackend[handleId] = state.backendRequests[handleId].has_value(); // Asked meanwhile
+            contextData->givenUp = 0;
         }
 
         // Delete only the temporary table this provider created. The game's own table is

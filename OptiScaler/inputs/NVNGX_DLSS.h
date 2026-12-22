@@ -83,5 +83,5 @@ template <typename FeatureType> struct ContextData
     int changeBackendCounter = 0;
     Upscaler newBackend = Upscaler::Reset; // D3D12: what this feature is changing to
     UINT64 lastEvalFrame = 0;
-    bool givenUp = false; // No backend started, said once
+    unsigned int givenUp = 0; // Evaluates since no backend started
 };

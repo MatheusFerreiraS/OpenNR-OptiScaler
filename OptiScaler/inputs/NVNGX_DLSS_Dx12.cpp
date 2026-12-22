@@ -1339,15 +1339,24 @@ static NVSDK_NGX_Result TryEvaluateOptiFeature(ID3D12GraphicsCommandList* InCmdL
 
     if (!feature->IsInited())
     {
-        // The last fallback isn't retried: the game's image goes to the output, unscaled
+        // The last fallback isn't retried at once: the game's image goes to the output, unscaled
         if (rayReconstruction ? configuredBackend != Upscaler::FSR21 && !Nvngx_RR::InitFailed(feature)
                               : feature->GetUpscalerType() == Upscaler::FSR21)
         {
-            if (!std::exchange(ctxData.givenUp, true))
+            if (ctxData.givenUp++ == 0)
             {
                 LOG_ERROR("Feature '{}' failed to initialize, nothing left to try", feature->Name());
                 ImGui::InsertNotification({ ImGuiToastType::Error, 10000, "Upscaler failed to run!" });
             }
+            else if (ctxData.givenUp > 600)
+            {
+                // Whatever stopped it may have passed
+                ctxData.givenUp = 1;
+                state.changeBackend[handleId] = true;
+            }
+
+            // The menu offers another upscaler
+            state.currentFeature = feature;
 
             ShowInput(InCmdList, InParameters, feature->RenderWidth(), feature->RenderHeight());
 
