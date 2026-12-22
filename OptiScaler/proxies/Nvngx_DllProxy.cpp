@@ -125,6 +125,7 @@ static bool CreateBufferResource(ID3D12Device* device, ID3D12Resource* source, D
         return false;
 
     auto inDesc = source->GetDesc();
+    inDesc.Alignment = 0; // what GetDesc() reports is refused beside USE_TIGHT_ALIGNMENT
 
     if (*target != nullptr)
     {
