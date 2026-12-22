@@ -213,10 +213,10 @@ bool FeatureProvider_Dx12::ChangeFeature(Upscaler upscaler, ID3D12Device* device
                                   CustomProviders::Selected(API::DX12, backend).empty() &&
                                   !(rayReconstruction && !Nvngx_RR::SelectedName(API::DX12).empty());
     const bool recreate = backend == Upscaler::Reset;
-    // A recreated OpenRR stays OpenRR; the config only names Super Resolution upscalers
+    // A recreated Ray Reconstruction stays on its provider; the config only names Super Resolution upscalers
     if (recreate && contextData->featureID == NVSDK_NGX_Feature_RayReconstruction &&
-        contextData->featureKey == Upscaler::OpenNrRr)
-        backend = Upscaler::OpenNrRr;
+        (contextData->featureKey == Upscaler::OpenNrRr || contextData->featureKey == Upscaler::FSR_RR))
+        backend = contextData->featureKey;
     else if (recreate || dlssOnNonCapable)
         backend = cfg.Dx12Upscaler.value_or_default();
 
@@ -232,7 +232,9 @@ bool FeatureProvider_Dx12::ChangeFeature(Upscaler upscaler, ID3D12Device* device
         const bool openNrRrCapable =
             backend == Upscaler::OpenNrRr && device != nullptr && OpenNrRr::Usable(device->GetAdapterLuid());
 
-        if ((backend == Upscaler::DLSS || backend == Upscaler::DLSSD) && dlssdCapable)
+        if ((backend == Upscaler::DLSS || backend == Upscaler::DLSSD ||
+             (recreate && contextData->featureKey == Upscaler::DLSSD)) &&
+            dlssdCapable)
         {
             backend = Upscaler::DLSSD;
             contextData->featureKey = Upscaler::DLSSD;

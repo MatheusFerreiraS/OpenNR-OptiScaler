@@ -214,10 +214,10 @@ bool FeatureProvider_Vk::ChangeFeature(Upscaler upscaler, VkInstance instance, V
                                   (backend == Upscaler::DLSS || backend == Upscaler::DLSS_on12) &&
                                   CustomProviders::Selected(API::Vulkan, backend).empty();
 
-    // A recreated OpenRR stays OpenRR; the config only names Super Resolution upscalers
-    if (backend == Upscaler::Reset && rrFeature && contextData->feature != nullptr &&
-        contextData->feature->GetUpscalerType() == Upscaler::OpenNrRr)
-        backend = Upscaler::OpenNrRr;
+    // A recreated Ray Reconstruction stays on what it runs; the config only names Super Resolution upscalers
+    if (auto* running = contextData->feature.get(); backend == Upscaler::Reset && rrFeature && running != nullptr &&
+        running->IsInited() && IdentifyGpu::getPrimaryGpu().vendorId != VendorId::Nvidia)
+        backend = running->IsWithDx12() ? Upscaler::DLSS_on12 : running->GetUpscalerType();
 
     if (backend == Upscaler::Reset || dlssOnNonCapable)
         backend = cfg.VulkanUpscaler.value_or_default();

@@ -92,9 +92,8 @@ enum class UiTargetMode
     HLG
 };
 
-#define MARK_ALL_BACKENDS_CHANGED()                                                                                    \
-    for (auto& singleChangeBackend : State::Instance().changeBackend)                                                  \
-        State::Instance().RequestBackend(singleChangeBackend.first, State::Instance().newBackend);
+#define MARK_ALL_BACKENDS_CHANGED() MenuCommon::RequestBackends(false)
+#define MARK_SHOWN_BACKENDS_CHANGED() MenuCommon::RequestBackends(true)
 
 static float fontSize = 14.0f; // just changing this doesn't make other elements scale ideally
 static ImVec2 overlaySize(0.0f, 0.0f);
@@ -985,6 +984,24 @@ void MenuCommon::ShowResetButton(CustomOptional<bool, NoDefault>* initFlag, std:
     }
 
     ImGui::EndDisabled();
+}
+
+void MenuCommon::RequestBackends(bool shownOnly)
+{
+    auto& state = State::Instance();
+    const auto picked = state.newBackend;
+    const auto* shown = state.currentFeature;
+    const bool shownIsRr = shown != nullptr && state.rrHandles.contains(shown->Handle()->Id);
+
+    for (auto& [handleId, change] : state.changeBackend)
+    {
+        if (shown == nullptr || state.rrHandles.contains(handleId) == shownIsRr)
+            state.RequestBackend(handleId, picked);
+        else if (!shownOnly)
+            state.RequestBackend(handleId, Upscaler::Reset);
+    }
+
+    state.newBackend = picked;
 }
 
 inline void MenuCommon::ReInitUpscaler()
@@ -4533,7 +4550,7 @@ void MenuCommon::RenderUpscalerPicker(RenderMenuContext& ctx)
                                             UpscalerDisplayName(state.newBackend, state.api).c_str() });
             }
 
-            MARK_ALL_BACKENDS_CHANGED();
+            MARK_SHOWN_BACKENDS_CHANGED();
         }
         else
         {
@@ -4884,7 +4901,7 @@ void MenuCommon::RenderActiveUpscalerSettings(RenderMenuContext& ctx)
                     config->OpenNrRrBackend = backend == 1 ? "d3d12" : backend == 2 ? "vulkan" : "auto";
                     // the runtime picks its backend at creation
                     state.newBackend = currentBackend;
-                    MARK_ALL_BACKENDS_CHANGED();
+                    MARK_SHOWN_BACKENDS_CHANGED();
                 }
                 ImGui::PopItemWidth();
                 ShowTooltip("D3D12: the network runs on the game's own device, recorded into its command list\n"
@@ -5210,7 +5227,7 @@ void MenuCommon::RenderActiveUpscalerSettings(RenderMenuContext& ctx)
                 if (config->ResetFfxDenoiserSettings())
                 {
                     state.newBackend = currentBackend;
-                    MARK_ALL_BACKENDS_CHANGED();
+                    MARK_SHOWN_BACKENDS_CHANGED();
                 }
             }
 
@@ -5304,7 +5321,7 @@ void MenuCommon::RenderActiveUpscalerSettings(RenderMenuContext& ctx)
 
                         state.newBackend = currentBackend;
 
-                        MARK_ALL_BACKENDS_CHANGED();
+                        MARK_SHOWN_BACKENDS_CHANGED();
                     }
 
                     if (ImGui::IsItemHovered())
@@ -5355,7 +5372,7 @@ void MenuCommon::RenderActiveUpscalerSettings(RenderMenuContext& ctx)
 
                         state.newBackend = currentBackend;
 
-                        MARK_ALL_BACKENDS_CHANGED();
+                        MARK_SHOWN_BACKENDS_CHANGED();
                     }
 
                     if (ImGui::IsItemHovered())
@@ -5434,7 +5451,7 @@ void MenuCommon::RenderActiveUpscalerSettings(RenderMenuContext& ctx)
 
                         state.newBackend = currentBackend;
 
-                        MARK_ALL_BACKENDS_CHANGED();
+                        MARK_SHOWN_BACKENDS_CHANGED();
                     }
 
                     if (ImGui::IsItemHovered())
@@ -5479,7 +5496,7 @@ void MenuCommon::RenderActiveUpscalerSettings(RenderMenuContext& ctx)
 
                         state.newBackend = currentBackend;
 
-                        MARK_ALL_BACKENDS_CHANGED();
+                        MARK_SHOWN_BACKENDS_CHANGED();
                     }
 
                     if (ImGui::IsItemHovered())
