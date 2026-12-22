@@ -606,13 +606,16 @@ HRESULT DxgiFactoryHooks::CreateSwapChain(IDXGIFactory* realFactory, IUnknown* p
     if (!throughStreamline && StreamlineHooks::nvngxUpgrade() && IsD3D12CommandQueue(pDevice))
     {
         const auto stackCaller = InspectSwapchainCaller();
-        if (stackCaller == SwapchainStackCaller::XeFG)
-            return DXGI_ERROR_UNSUPPORTED;
-
-        if (stackCaller == SwapchainStackCaller::Other)
+        if (stackCaller != SwapchainStackCaller::Streamline)
         {
             if (auto* slFactory = StreamlineHooks::upgradeFactory(realFactory))
             {
+                if (stackCaller == SwapchainStackCaller::XeFG)
+                {
+                    slFactory->Release();
+                    return DXGI_ERROR_UNSUPPORTED;
+                }
+
                 HRESULT result;
                 {
                     ScopedBool guard(throughStreamline);
@@ -1068,18 +1071,19 @@ HRESULT DxgiFactoryHooks::CreateSwapChainForHwnd(IDXGIFactory2* realFactory, IUn
     if (!throughStreamline && StreamlineHooks::nvngxUpgrade() && IsD3D12CommandQueue(pDevice))
     {
         const auto stackCaller = InspectSwapchainCaller();
-        if (stackCaller == SwapchainStackCaller::XeFG)
-        {
-            if (firstCall)
-                _skipFGSwapChainCreation = false;
-
-            return DXGI_ERROR_UNSUPPORTED;
-        }
-
-        if (stackCaller == SwapchainStackCaller::Other)
+        if (stackCaller != SwapchainStackCaller::Streamline)
         {
             if (auto* slFactory = StreamlineHooks::upgradeFactory(realFactory))
             {
+                if (stackCaller == SwapchainStackCaller::XeFG)
+                {
+                    slFactory->Release();
+                    if (firstCall)
+                        _skipFGSwapChainCreation = false;
+
+                    return DXGI_ERROR_UNSUPPORTED;
+                }
+
                 HRESULT result;
                 {
                     ScopedBool guard(throughStreamline);
