@@ -439,6 +439,7 @@ int main(int argc, char** argv)
         Game& g = *game;
         if (argc > 2 && !strcmp(argv[2], "cut"))
         {
+            g.Paint(0);
             for (int scene = 1; scene <= 4; ++scene)
             {
                 Scenario(g, "another picture without a reset", [&] { g.Paint(scene); });

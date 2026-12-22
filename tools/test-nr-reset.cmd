@@ -46,8 +46,8 @@ exit /b %FAILED%
 del /q "%OUT%\OptiScaler.log" 2>nul
 echo === %1, MochizukiPlacement=%2 %4
 pushd "%OUT%"
-nr_reset_smoke.exe %1 %4
-if errorlevel 1 set "FAILED=1"
+.\nr_reset_smoke.exe %1 %4
+if not "%errorlevel%"=="0" set "FAILED=1"
 popd
 copy /y "%OUT%\OptiScaler.log" "%OUT%\%1-%2%4.log" >nul 2>nul
 exit /b 0
@@ -65,7 +65,7 @@ exit /b 0
 del /q "%OUT%\vk\OptiScaler.log" 2>nul
 echo === vulkan
 pushd "%OUT%\vk"
-vulkan_seam_smoke.exe reset
-if errorlevel 1 set "FAILED=1"
+.\vulkan_seam_smoke.exe reset
+if not "%errorlevel%"=="0" set "FAILED=1"
 popd
 exit /b 0
