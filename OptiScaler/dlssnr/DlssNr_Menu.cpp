@@ -380,8 +380,10 @@ static bool RenoChoice(std::string_view key, const char* label, int* v, int lo, 
 static void MochizukiRenoGroup(Config* config, int wanted, std::string_view only = {}, std::string_view skip = {})
 {
     const bool unlock = config->MochizukiRenoUnlockPasses.value_or_default();
-    // The fast mode's own settings go in a folder under Passes mode, drawn after the group.
-    const auto fast = [](std::string_view key) { return key.starts_with("MochizukiRenoFast"); };
+    // The fast mode's own settings go in a folder under Passes mode, drawn after the group; the anti-halo filter's are
+    // drawn by the page itself.
+    const auto fast = [](std::string_view key)
+    { return key.starts_with("MochizukiRenoFast") || key.starts_with("MochizukiRenoHalo"); };
     const auto shown = [&](std::string_view key, int group)
     { return only.empty() ? group == wanted && key != skip && !fast(key) : key == only; };
     const auto rebuilds = [](std::string_view key)
@@ -1408,6 +1410,19 @@ void RenderMenu(Config* config, float menuResScale)
             {
                 ScopedIndent indent {};
                 MochizukiRenoGroup(config, 2);
+                ImGui::BeginDisabled(renoPasses < 2 || config->MochizukiRenoPassesMode.value_or_default() != 0);
+                bool haloFilter = config->MochizukiRenoHaloFilter.value_or_default();
+                if (ImGui::Checkbox("Anti-halo filter", &haloFilter))
+                    config->MochizukiRenoHaloFilter = haloFilter;
+                HelpMarker("With 2 or more passes, objects against a brighter or darker background can get a light"
+                           "\nor dark outline: the network adds it, a little more with every pass. This takes back"
+                           "\nwhat the passes after the first added there. The rest of the picture is not touched."
+                           "\nNo effect with one pass or in Fast mode. No rebuild.");
+                ImGui::BeginDisabled(!haloFilter);
+                liveSlider("Anti-halo strength", config->MochizukiRenoHaloFilterStrength, 0.0f, 1.0f);
+                HelpMarker("How much of the outline is taken back.");
+                ImGui::EndDisabled();
+                ImGui::EndDisabled();
                 if (renoPasses >= 2)
                     MochizukiRenoTree(config, "Pass 2", 3);
                 if (renoPasses >= 3)

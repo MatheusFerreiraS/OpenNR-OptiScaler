@@ -22,6 +22,11 @@ MZR_B(MochizukiRenoUnlockPasses, false, 0, 1, 2, "Unlock passes", reno_unlock_pa
       "Raises the pass limit from 4 to 30. Passes 5 and later take pass 4's controls.")
 MZR_B(MochizukiRenoChainedHistory, true, 0, 1, 2, "Chained history", reno_chained_history,
       "Passes 2 and later keep a history of their own. Off, they start again every frame.")
+MZR_B(MochizukiRenoHaloFilter, false, 0, 1, 2, "Anti-halo filter", reno_halo_filter,
+      "With 2 or more passes: takes back the light or dark outline the later passes add around objects. Away from"
+      "\nstrong edges the picture is unchanged, and pass 1's result is kept. One pass and Fast mode are not touched.")
+MZR_F(MochizukiRenoHaloFilterStrength, 0.7f, 0.0f, 1.0f, 2, "Anti-halo strength", reno_halo_filter_strength,
+      "How much of that outline is taken back.")
 MZR_F(MochizukiRenoPass2Transfer, 1.0f, 0.0f, 1.0f, 3, "Transfer strength", reno_pass_transfer_0,
       "How much of this pass's brightness change is kept.")
 MZR_F(MochizukiRenoPass2Color, 1.0f, 0.0f, 1.0f, 3, "Colour strength", reno_pass_color_0,

@@ -219,6 +219,10 @@ extern "C"
         uint32_t reno_fast_interleaved_passes;
         uint32_t reno_fast_interleaved_preset;
         uint32_t reno_fast_interleaved_depth;
+        /* The halo the passes after the first add beside strong edges, taken back (ours): 0 (default) off; the share
+         * of it, 0..1. */
+        uint32_t reno_halo_filter;
+        float reno_halo_filter_strength;
     } MochizukiNrControls;
 
     /* What the session is doing, for a menu. Safe to ask from any thread, at any rate. */
