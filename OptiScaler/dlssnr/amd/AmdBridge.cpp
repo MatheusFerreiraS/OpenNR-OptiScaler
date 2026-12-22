@@ -88,6 +88,9 @@ uint64_t runSerial = 0;
 struct GameFeature
 {
     bool open = false, restart = false;
+    // The last frame announced
+    UINT64 present = 0;
+    float jitterX = 0, jitterY = 0;
 };
 std::mutex gameFeaturesMutex;
 std::unordered_map<unsigned int, GameFeature> gameFeatures;
@@ -944,13 +947,24 @@ void ReleaseForPresent()
 void GameFrame(unsigned int feature, NVSDK_NGX_Parameter* params)
 {
     unsigned int reset = 0;
+    float jitterX = 0, jitterY = 0;
     if (params)
+    {
         params->Get(NVSDK_NGX_Parameter_Reset, &reset);
+        params->Get(NVSDK_NGX_Parameter_Jitter_Offset_X, &jitterX);
+        params->Get(NVSDK_NGX_Parameter_Jitter_Offset_Y, &jitterY);
+    }
+    const auto present = State::Instance().frameCount;
     gameFeature = feature;
     std::lock_guard lock(gameFeaturesMutex);
     auto& g = gameFeatures[feature];
-    g.restart |= g.open || reset != 0;
-    g.open = true;
+    // A second evaluate of one frame is not a frame NR missed, whichever of the two it runs on.
+    const bool sameFrame = present && present == g.present && jitterX == g.jitterX && jitterY == g.jitterY;
+    g.restart |= (g.open && !sameFrame) || reset != 0;
+    g.open |= !sameFrame;
+    g.present = present;
+    g.jitterX = jitterX;
+    g.jitterY = jitterY;
 }
 
 bool TakeRestart()
