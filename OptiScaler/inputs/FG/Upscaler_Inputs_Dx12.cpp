@@ -6,9 +6,74 @@
 #include "shaders/depth_scale/DS_Dx12.h"
 #include "MathUtils.h"
 #include <hooks/Streamline_Hooks.h>
+#include <Util.h>
+#include <detours/detours.h>
 
 using namespace OptiMath;
 static DS_Dx12* DepthScale = nullptr;
+
+// Games with a frame in flight can record the next frame's upscaler before they present this one. That list isn't
+// submitted yet, so the last submitted one tells which frame the present shows.
+using PFN_QueueExecute = void(STDMETHODCALLTYPE*)(ID3D12CommandQueue*, UINT, ID3D12CommandList* const*);
+static PFN_QueueExecute o_QueueExecute = nullptr;
+static std::atomic<IUnknown*> _frameList[BUFFER_COUNT] {};
+static std::atomic<UINT64> _listFrame[BUFFER_COUNT] {};
+static std::atomic<UINT64> _submittedFrame = 0;
+
+static void STDMETHODCALLTYPE hkQueueExecute(ID3D12CommandQueue* This, UINT count, ID3D12CommandList* const* lists)
+{
+    for (int i = 0; i < BUFFER_COUNT; i++)
+    {
+        IUnknown* list = _frameList[i].load(std::memory_order_acquire);
+
+        for (UINT j = 0; list != nullptr && j < count; j++)
+        {
+            if (lists[j] != list)
+                continue;
+
+            const UINT64 frame = _listFrame[i].load(std::memory_order_relaxed);
+
+            if (_frameList[i].compare_exchange_strong(list, nullptr))
+                _submittedFrame.store(frame, std::memory_order_release);
+
+            break;
+        }
+    }
+
+    o_QueueExecute(This, count, lists);
+}
+
+static void TrackSubmission(ID3D12GraphicsCommandList* list, IFGFeature_Dx12* fg)
+{
+    if (o_QueueExecute == nullptr)
+    {
+        ID3D12CommandQueue* queue = fg->GetCommandQueue();
+        if (queue == nullptr)
+            return;
+
+        IUnknown* realQueue = nullptr;
+        if (!Util::CheckForRealObject(__FUNCTION__, queue, &realQueue))
+            realQueue = queue;
+
+        o_QueueExecute = (PFN_QueueExecute) (*(void***) realQueue)[10];
+
+        DetourTransactionBegin();
+        DetourUpdateThread(GetCurrentThread());
+        DetourAttach(&(PVOID&) o_QueueExecute, hkQueueExecute);
+        LOG_INFO("Hooked ExecuteCommandLists for the FG frame of each present: {}", DetourTransactionCommit());
+    }
+
+    IUnknown* real = nullptr;
+    if (!Util::CheckForRealObject(__FUNCTION__, list, &real))
+        real = list;
+
+    const int index = fg->GetIndex();
+    _frameList[index].store(nullptr);
+    _listFrame[index].store(fg->FrameCount(), std::memory_order_relaxed);
+    _frameList[index].store(real, std::memory_order_release);
+}
+
+UINT64 UpscalerInputsDx12::SubmittedFrame() { return _submittedFrame.load(std::memory_order_acquire); }
 
 // The game's camera when it also feeds Streamline; the upscaler call carries none
 static bool GetStreamlineCamera(sl::Constants& out)
@@ -231,6 +296,8 @@ void UpscalerInputsDx12::UpscaleStart(ID3D12GraphicsCommandList* InCmdList, NVSD
 
         ID3D12GraphicsCommandList* commandList = nullptr;
         commandList = InCmdList;
+
+        TrackSubmission(InCmdList, fg);
 
         LOG_DEBUG("(FG) copy buffers for fgUpscaledImage[{}], frame: {}", frameIndex, fg->FrameCount());
 

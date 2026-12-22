@@ -15,4 +15,7 @@ class UpscalerInputsDx12
                              IFeature_Dx12* feature);
     static void UpscaleEnd(ID3D12GraphicsCommandList* InCmdList, NVSDK_NGX_Parameter* InParameters,
                            IFeature_Dx12* feature);
+
+    // FG frame of the last upscaler call whose command list reached a queue, 0 = unknown
+    static UINT64 SubmittedFrame();
 };

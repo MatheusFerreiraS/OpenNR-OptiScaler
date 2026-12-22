@@ -11,6 +11,7 @@
 
 #include <inputs/FG/FSR3_Dx12_FG.h>
 #include <inputs/FG/FfxApi_Dx12_FG.h>
+#include <inputs/FG/Upscaler_Inputs_Dx12.h>
 
 #include <hudfix/Hudfix_Dx12.h>
 #include <resource_tracking/ResTrack_Dx12.h>
@@ -1826,6 +1827,8 @@ HRESULT FGHooks::FGPresent(IDXGISwapChain* This, UINT SyncInterval, UINT Flags,
             ffxPresentCallback();
         else if (state.activeFgInput == FGInput::FSRFG30)
             FSR3FG::ffxPresentCallback();
+        else if (state.activeFgInput == FGInput::Upscaler && state.swapchainInteropApi == SwapchainInteropApi::None)
+            fg->SetPresentFrame(UpscalerInputsDx12::SubmittedFrame());
 
         fg->Present();
     }
