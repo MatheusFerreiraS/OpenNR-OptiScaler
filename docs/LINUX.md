@@ -25,7 +25,9 @@ Discord: <https://discord.gg/2Tvt9KNWTt>
 - **DLSS files**: as on Windows, the modules read their networks from the DLSS files of your own game.
 - **For the installer**: a desktop session (X11 or XWayland) with libX11, libICE, libSM and fontconfig. Any desktop
   distribution already has them; started without one of them, the installer says which. It does not need the system's
-  ICU library.
+  ICU library. It does need **OpenSSL 3** (`libssl.so.3`): on a system with only OpenSSL 4, such as Fedora 45, it closes at
+  start with "No usable version of libssl was found". Install OpenSSL 3 beside it (Fedora: `sudo dnf install
+  openssl3-libs`); nothing else changes. Thanks to the Baron for finding it.
 
 Check your driver with:
 
