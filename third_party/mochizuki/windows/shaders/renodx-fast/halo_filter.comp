@@ -1,0 +1,132 @@
+#version 460
+// Anti-halo filter (Settings::halo_filter), before the last pass of a stack is resolved. Every pass after the first
+// strengthens the one before, and beside a strong edge that part leaves the rest of the surface: the outline. Here
+// d = log2(N / A), what the passes after the first added, is compared beside each edge with the same surface farther
+// from it (a cross-bilateral mean guided by the frame's log luminance), and Strength of the difference is taken back.
+// Only the local mean of d is touched, so texture stays; away from edges and in the first pass's answer nothing changes.
+//   mode 0  Keep = the first pass's answer A, the frame's log2 luminance in alpha (after pass 1)
+//   mode 1  Keep.rgb = d
+//   mode 2  1/4: Cell = mean d and I; EdgeA = contrast of the 12 x 12 around, one-surface weight
+//   mode 3  1/4: EdgeB = the contrast smoothed (3 x 3)
+//   mode 4  1/4: the contrast dilated along x with a round fall-off, mode 5 along y: EdgeB.x = how near an edge is,
+//           .z = the cell's weight as reference
+//   mode 6  1/4: Far = d of the same surface away from edges, its confidence in alpha
+//   mode 7  N = N * 2^(-Strength * (local mean of d - Far))
+// The confidences are x / (x + k), not a clamp: the cells sit on the screen, and what a hard one lets in or out changes
+// as the picture moves across them (the correction shimmered beside edges).
+#extension GL_EXT_samplerless_texture_functions : require
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 0) uniform texture2D P;
+layout(set = 0, binding = 1, rgba16f) uniform image2D N;
+layout(set = 0, binding = 2, rgba16f) uniform image2D Keep;
+layout(set = 0, binding = 3, rgba16f) uniform image2D Cell;
+layout(set = 0, binding = 4, rgba16f) uniform image2D EdgeA;
+layout(set = 0, binding = 5, rgba16f) uniform image2D EdgeB;
+layout(set = 0, binding = 6, rgba16f) uniform image2D Far;
+layout(push_constant) uniform Push { uvec2 size; uint mode, radius; float strength; } pc;
+const float kFloor = 1.0 / 1024.0;
+const float kSigma = 0.5;    // stops of luminance that still count as the same surface
+vec3 decode(vec3 c) {
+    c = clamp(c, 0.0, 1.0);
+    return mix(pow((c + 0.055) / 1.055, vec3(2.4)), c / 12.92, lessThanEqual(c, vec3(0.04045)));
+}
+vec3 encode(vec3 c) {
+    c = clamp(c, 0.0, 1.0);
+    return mix(1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, c * 12.92, lessThanEqual(c, vec3(0.0031308)));
+}
+vec3 stops(vec3 x) { return log2(max(x, kFloor)); }
+float sq(float x) { return x * x; }
+void main() {
+    const ivec2 px = ivec2(gl_GlobalInvocationID.xy), size = ivec2(pc.size), low = (size + 3) / 4;
+    const bool full = pc.mode <= 1u || pc.mode == 7u;
+    if (any(greaterThanEqual(px, full ? size : low))) return;
+    const int R = int(pc.radius);
+    if (pc.mode == 0u) {
+        const float y = dot(decode(texelFetch(P, px, 0).rgb), vec3(0.2126, 0.7152, 0.0722));
+        imageStore(Keep, px, vec4(imageLoad(N, px).rgb, log2(max(y, kFloor))));
+    } else if (pc.mode == 1u) {
+        const vec4 a = imageLoad(Keep, px);
+        imageStore(Keep, px, vec4(stops(decode(imageLoad(N, px).rgb)) - stops(decode(a.rgb)), a.a));
+    } else if (pc.mode == 2u) {
+        vec4 sum = vec4(0.0);
+        float lo = 1e9, hi = -1e9, near_lo = 1e9, near_hi = -1e9;
+        for (int y = -4; y < 8; ++y)
+            for (int x = -4; x < 8; ++x) {
+                const bool own = x >= 0 && y >= 0 && x < 4 && y < 4;
+                if (!own && ((x ^ y) & 1) != 0) continue;
+                const vec4 v = imageLoad(Keep, clamp(px * 4 + ivec2(x, y), ivec2(0), size - 1));
+                near_lo = min(near_lo, v.a); near_hi = max(near_hi, v.a);
+                if (own) { sum += v; lo = min(lo, v.a); hi = max(hi, v.a); }
+            }
+        imageStore(Cell, px, sum / 16.0);
+        imageStore(EdgeA, px, vec4(near_hi - near_lo, exp(-sq((hi - lo) / 1.5)), 0.0, 0.0));
+    } else if (pc.mode == 3u) {
+        float c = 0.0;
+        for (int y = -1; y <= 1; ++y)
+            for (int x = -1; x <= 1; ++x)
+                c += imageLoad(EdgeA, clamp(px + ivec2(x, y), ivec2(0), low - 1)).x * float((2 - abs(x)) * (2 - abs(y))) / 16.0;
+        const float one = imageLoad(EdgeA, px).y;
+        imageStore(EdgeB, px, vec4(c, one, one * (1.0 - smoothstep(0.8, 2.0, c)), 0.0));
+    } else if (pc.mode <= 5u) {
+        const bool h = pc.mode == 4u;
+        const vec4 c = h ? imageLoad(EdgeB, px) : imageLoad(EdgeA, px);
+        float g = c.x;
+        for (int i = -2 * R; i <= 2 * R; ++i) {
+            const ivec2 q = clamp(px + (h ? ivec2(i, 0) : ivec2(0, i)), ivec2(0), low - 1);
+            g = max(g, (h ? imageLoad(EdgeB, q).x : imageLoad(EdgeA, q).x) - 2.0 * sq(float(i) / float(R)));
+        }
+        if (h) { imageStore(EdgeA, px, vec4(g, c.yzw)); return; }
+        g = smoothstep(0.8, 2.0, g);
+        imageStore(EdgeB, px, vec4(g, c.y, c.z * (1.0 - 0.8 * g) + 1e-4 * c.y, 0.0));
+    } else if (pc.mode == 6u) {
+        const vec2 e = imageLoad(EdgeB, px).xy;
+        vec4 far = vec4(0.0);
+        if (e.x > 0.0 && e.y > 0.02) {
+            const float I = imageLoad(Cell, px).a;
+            const int step_ = R > 6 ? 2 : 1, W = (R + R / 2) / step_;   // (the same number of cells at 1440p and 4K)
+            for (int y = -W; y <= W; ++y)
+                for (int x = -W; x <= W; ++x) {
+                    const float r2 = float(x * x + y * y) / sq(float(W) + 0.5);
+                    const ivec2 q = px + ivec2(x, y) * step_;
+                    if (((x ^ y) & 1) != 0 || r2 > 1.0 || any(lessThan(q, ivec2(0))) || any(greaterThanEqual(q, low))) continue;
+                    const vec4 v = imageLoad(Cell, q);
+                    far += vec4(v.rgb, 1.0) * imageLoad(EdgeB, q).z * exp(-sq((v.a - I) / kSigma) * 0.5) * (1.0 - 0.75 * r2);
+                }
+            far = vec4(far.rgb / max(far.a, 1e-8), far.a / (far.a + 1.0) * e.y);
+        }
+        imageStore(Far, px, far);
+    } else {
+        const vec2 at = (vec2(px) + 0.5) * 0.25 - 0.5;
+        const ivec2 b = ivec2(floor(at));
+        const vec2 f = at - vec2(b);
+        float gate = 0.0;
+        for (int i = 0; i < 4; ++i) {
+            const ivec2 o = ivec2(i & 1, i >> 1);
+            const vec2 k = mix(1.0 - f, f, vec2(o));
+            gate += k.x * k.y * imageLoad(EdgeB, clamp(b + o, ivec2(0), low - 1)).x;
+        }
+        if (gate <= 0.0) return;
+        const float I = imageLoad(Keep, px).a;
+        vec4 far = vec4(0.0), here = vec4(0.0);
+        for (int j = -1; j < 3; ++j)
+            for (int i = -1; i < 3; ++i) {
+                const ivec2 q = clamp(b + ivec2(i, j), ivec2(0), low - 1);
+                const vec4 v = imageLoad(Far, q);
+                if (v.a <= 0.0) continue;
+                const vec2 k = 1.0 - abs(f - vec2(i, j)) * 0.5;
+                const float dI = abs(imageLoad(Cell, q).a - I);
+                // the exp(-dI) tail: a pixel of the edge itself is like neither side and takes the nearer one's
+                far += vec4(v.rgb, 1.0) * v.a * k.x * k.y * (exp(-sq(dI / kSigma) * 0.5) + 0.03 * exp(-dI));
+            }
+        if (far.a <= 0.0) return;
+        for (int y = -2; y <= 2; ++y)
+            for (int x = -2; x <= 2; ++x) {
+                if (((x ^ y) & 1) != 0) continue;
+                const vec4 v = imageLoad(Keep, clamp(px + ivec2(x, y), ivec2(0), size - 1));
+                here += vec4(v.rgb, 1.0) * exp(-sq((v.a - I) / kSigma) * 0.5);
+            }
+        const vec3 halo = (here.rgb / here.a - far.rgb / far.a) * gate * far.a / (far.a + 0.03);
+        const vec4 n = imageLoad(N, px);
+        imageStore(N, px, vec4(encode(decode(n.rgb) * exp2(-pc.strength * halo)), n.a));
+    }
+}
