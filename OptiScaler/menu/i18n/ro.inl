@@ -732,7 +732,7 @@
 { "Fake frames, get your fake frames...", "Cadre false, luați cadre false..." },
 { "Fake it til you bake it", "Fake it til you bake it" },
 { "Fake pixels and even faker frames...", "Pixeli falși și cadre și mai false..." },
-{ "Fallback", "Fallback" },
+{ "Fallback", "De rezervă" },
 { "Falling back to FSR 2.1.2", "Se trece pe FSR 2.1.2" },
 { "Falling back to FSR 2.2", "Se trece pe FSR 2.2" },
 { "Falling back to XeSS", "Se trece pe XeSS" },

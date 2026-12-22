@@ -732,7 +732,7 @@
 { "Fake frames, get your fake frames...", "Lažni okviri, svježi lažni okviri..." },
 { "Fake it til you bake it", "Fake it til you bake it" },
 { "Fake pixels and even faker frames...", "Lažni pikseli i još lažniji okviri..." },
-{ "Fallback", "Fallback" },
+{ "Fallback", "Rezervni" },
 { "Falling back to FSR 2.1.2", "Fallback na FSR 2.1.2" },
 { "Falling back to FSR 2.2", "Fallback na FSR 2.2" },
 { "Falling back to XeSS", "Fallback na XeSS" },

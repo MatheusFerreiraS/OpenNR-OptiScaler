@@ -732,7 +732,7 @@
 { "Fake frames, get your fake frames...", "Fake Frames, holt euch eure Fake Frames..." },
 { "Fake it til you bake it", "Fake it til you bake it" },
 { "Fake pixels and even faker frames...", "Fake-Pixel und noch fakere Frames..." },
-{ "Fallback", "Fallback" },
+{ "Fallback", "Ersatzmethode" },
 { "Falling back to FSR 2.1.2", "Fallback auf FSR 2.1.2" },
 { "Falling back to FSR 2.2", "Fallback auf FSR 2.2" },
 { "Falling back to XeSS", "Fallback auf XeSS" },

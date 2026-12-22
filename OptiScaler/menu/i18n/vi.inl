@@ -732,7 +732,7 @@
 { "Fake frames, get your fake frames...", "Khung hình giả đây, mua khung hình giả đi..." },
 { "Fake it til you bake it", "Fake it til you bake it" },
 { "Fake pixels and even faker frames...", "Pixel giả và khung hình còn giả hơn..." },
-{ "Fallback", "Fallback" },
+{ "Fallback", "Dự phòng" },
 { "Falling back to FSR 2.1.2", "Đang fallback về FSR 2.1.2" },
 { "Falling back to FSR 2.2", "Đang fallback về FSR 2.2" },
 { "Falling back to XeSS", "Đang fallback về XeSS" },

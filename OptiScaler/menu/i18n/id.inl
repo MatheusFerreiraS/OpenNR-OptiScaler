@@ -732,7 +732,7 @@
 { "Fake frames, get your fake frames...", "Fake frame, ayo dibeli fake frame-nya..." },
 { "Fake it til you bake it", "Fake it til you bake it" },
 { "Fake pixels and even faker frames...", "Piksel palsu dan frame yang lebih palsu lagi..." },
-{ "Fallback", "Fallback" },
+{ "Fallback", "Cadangan" },
 { "Falling back to FSR 2.1.2", "Fallback ke FSR 2.1.2" },
 { "Falling back to FSR 2.2", "Fallback ke FSR 2.2" },
 { "Falling back to XeSS", "Fallback ke XeSS" },
