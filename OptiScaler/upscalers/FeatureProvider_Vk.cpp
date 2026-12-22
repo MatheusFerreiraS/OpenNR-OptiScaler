@@ -390,10 +390,16 @@ bool FeatureProvider_Vk::ChangeFeature(Upscaler upscaler, VkInstance instance, V
                 backend = Upscaler::XeSS;
                 ImGui::InsertNotification({ ImGuiToastType::Warning, 10000, "Falling back to XeSS" });
             }
-            else
+            else if (backend != Upscaler::FSR21)
             {
                 backend = Upscaler::FSR21;
                 ImGui::InsertNotification({ ImGuiToastType::Warning, 10000, "Falling back to FSR 2.1.2" });
+            }
+            else
+            {
+                // The last fallback, the evaluate says when to try again
+                state.changeBackend[handleId] = false;
+                return false;
             }
 
             state.changeBackend[handleId] = true;
@@ -406,6 +412,7 @@ bool FeatureProvider_Vk::ChangeFeature(Upscaler upscaler, VkInstance instance, V
 
             backend = Upscaler::Reset;
             state.changeBackend[handleId] = state.backendRequests[handleId].has_value(); // Asked meanwhile
+            contextData->givenUp = 0;
         }
 
         // Delete only the temporary table this provider created. The game's own table is
