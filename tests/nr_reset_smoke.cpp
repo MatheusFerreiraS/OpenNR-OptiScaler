@@ -60,6 +60,7 @@ struct Shot
     bool exposure = true;  // false: without its exposure texture, the upscaler is made again
     int alsoView = -1;     // a second view's evaluate on the same list
     int again = 0;         // the view evaluated twice, the NR refusing the first (1) or the second (2)
+    bool between = false;  // with a present between the two, as from another thread
 };
 struct Played
 {
@@ -308,6 +309,8 @@ struct Game12 : Game
     void Frame(const Shot& shot) override
     {
         Evaluate(shot, shot.view, shot.reset);
+        if (shot.between)
+            Present();
         if (shot.again)
             Evaluate(shot, shot.view, shot.reset, true);
         if (shot.alsoView >= 0)
@@ -383,6 +386,8 @@ struct Game11 : Game
     void Frame(const Shot& shot) override
     {
         Evaluate(shot, shot.view, shot.reset);
+        if (shot.between)
+            Present();
         if (shot.again)
             Evaluate(shot, shot.view, shot.reset, true);
         if (shot.alsoView >= 0)
@@ -547,15 +552,19 @@ int main(int argc, char** argv)
                      for (int i = 0; i < 12; ++i)
                          g.Frame({ .reset = i == 1, .alsoView = 1 });
                  });
-        for (int refused = 1; refused <= 2; ++refused)
-            Scenario(
-                g, refused == 1 ? "a frame evaluated twice, NR on the second" : "a frame evaluated twice, NR on the first",
-                [&]
-                {
-                    for (int i = 0; i < 12; ++i)
-                        g.Frame({ .again = refused });
-                },
-                true);
+        for (const bool between : { false, true })
+            for (int refused = 1; refused <= 2; ++refused)
+                Scenario(
+                    g,
+                    (std::string("a frame evaluated twice") + (between ? ", a present between them" : "") +
+                     (refused == 1 ? ", NR on the second" : ", NR on the first"))
+                        .c_str(),
+                    [&]
+                    {
+                        for (int i = 0; i < 12; ++i)
+                            g.Frame({ .again = refused, .between = between });
+                    },
+                    true);
         Scenario(g, "a reset while the upscaler is made again",
                  [&]
                  {

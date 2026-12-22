@@ -369,6 +369,7 @@ bool CreateFeature(uint32_t renderW, uint32_t renderH)
 // motion vectors, which NR does not take.
 int frameNumber = 0;
 bool withVectors = true;
+bool evaluateTwice = false; // the frame again, on the same command buffer, with the vectors if they were missing
 
 // One frame: the evaluate on the game's command buffer, then the game's own copy of the upscaled frame.
 bool Frame(bool evaluate, bool reset, bool recordTwice = false)
@@ -404,8 +405,8 @@ bool Frame(bool evaluate, bool reset, bool recordTwice = false)
             p->Set(NVSDK_NGX_Parameter_Depth, (void*) &game.depth.ngx);
             p->Set(NVSDK_NGX_Parameter_MotionVectors, withVectors ? (void*) &game.motion.ngx : nullptr);
             p->Set(NVSDK_NGX_Parameter_Output, (void*) &game.output.ngx);
-            p->Set(NVSDK_NGX_Parameter_Jitter_Offset_X, 0.f);
-            p->Set(NVSDK_NGX_Parameter_Jitter_Offset_Y, 0.f);
+            p->Set(NVSDK_NGX_Parameter_Jitter_Offset_X, (frameNumber % 8) / 16.f);
+            p->Set(NVSDK_NGX_Parameter_Jitter_Offset_Y, (frameNumber * 3 % 8) / 16.f);
             p->Set(NVSDK_NGX_Parameter_MV_Scale_X, 1.f + frameNumber / 1024.f);
             p->Set(NVSDK_NGX_Parameter_MV_Scale_Y, 1.f);
             p->Set(NVSDK_NGX_Parameter_Reset, reset ? 1 : 0);
@@ -417,6 +418,11 @@ bool Frame(bool evaluate, bool reset, bool recordTwice = false)
             {
                 Print("EvaluateFeature returned %X", (unsigned) result);
                 return false;
+            }
+            if (evaluateTwice)
+            {
+                p->Set(NVSDK_NGX_Parameter_MotionVectors, withVectors ? nullptr : (void*) &game.motion.ngx);
+                game.evaluate(game.cmd, game.feature, p, nullptr);
             }
         }
         if (pass == 0)
@@ -764,6 +770,25 @@ int Resets()
                                " frames on a history that is not theirs")
                                   .c_str());
         }
+    for (const bool first : { false, true })
+    {
+        if (!settle())
+        {
+            Print("FAIL the NR does not run");
+            return ++failures;
+        }
+        evaluateTwice = true;
+        const int from = frameNumber + 1;
+        for (int i = 0; i < 12; ++i)
+            play(false, first);
+        evaluateTwice = false;
+        int restarts = 0;
+        for (int n = from, history = 0; n <= frameNumber; ++n)
+            restarts += ran(n, &history) != 2;
+        Check(restarts == 0, ("a frame evaluated twice, NR on the " + std::string(first ? "first: " : "second: ") +
+                              std::to_string(restarts) + " of 12 frames without a history")
+                                 .c_str());
+    }
     Print("%s (%d failed)", failures ? "FAILED" : "PASSED", failures);
     return failures;
 }
