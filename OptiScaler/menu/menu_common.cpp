@@ -94,7 +94,7 @@ enum class UiTargetMode
 
 #define MARK_ALL_BACKENDS_CHANGED()                                                                                    \
     for (auto& singleChangeBackend : State::Instance().changeBackend)                                                  \
-        singleChangeBackend.second = true;
+        State::Instance().RequestBackend(singleChangeBackend.first, State::Instance().newBackend);
 
 static float fontSize = 14.0f; // just changing this doesn't make other elements scale ideally
 static ImVec2 overlaySize(0.0f, 0.0f);
@@ -4659,8 +4659,7 @@ void MenuCommon::RenderOpenSrPresetCombo(RenderMenuContext& ctx)
     {
         ctx.config->OpenSrPreset = presets[preset];
         // only this feature: another one (a Ray Reconstruction on OpenRR) would leave its provider
-        ctx.state.newBackend = Upscaler::OpenSr;
-        ctx.state.changeBackend[ctx.currentFeature->Handle()->Id] = true;
+        ctx.state.RequestBackend(ctx.currentFeature->Handle()->Id, Upscaler::OpenSr);
     }
     ImGui::PopItemWidth();
     ShowTooltip("K: the lightest network. L and M: the newer ones, heavier on the GPU (L the heaviest).\n"
@@ -4795,8 +4794,7 @@ void MenuCommon::RenderActiveUpscalerSettings(RenderMenuContext& ctx)
                     if (bool hist = config->OpenSrHistoryFilter.value_or_default(); ImGui::Checkbox("History filter", &hist))
                     {
                         config->OpenSrHistoryFilter = hist;
-                        state.newBackend = Upscaler::OpenSr;
-                        state.changeBackend[currentFeature->Handle()->Id] = true;
+                        state.RequestBackend(currentFeature->Handle()->Id, Upscaler::OpenSr);
                     }
                     ShowTooltip("L and M: a more precise filter for the previous frames, about 0.4 ms slower\n"
                                 "at 1080p Quality on an RX 9070 XT. Off: the earlier, faster filter.\n"
@@ -4805,8 +4803,7 @@ void MenuCommon::RenderActiveUpscalerSettings(RenderMenuContext& ctx)
                     if (bool fast = config->OpenSrFast.value_or_default(); ImGui::Checkbox("Fast mode", &fast))
                     {
                         config->OpenSrFast = fast;
-                        state.newBackend = Upscaler::OpenSr;
-                        state.changeBackend[currentFeature->Handle()->Id] = true;
+                        state.RequestBackend(currentFeature->Handle()->Id, Upscaler::OpenSr);
                     }
                     ShowTooltip("L and M: simpler maths inside the network, about 0.25 ms faster with the same\n"
                                 "look. Off: the standard maths. Rebuilds OpenSR as the preset does.");

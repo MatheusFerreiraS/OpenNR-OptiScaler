@@ -838,27 +838,28 @@ static NVSDK_NGX_Result TryCreateOptiFeature(ID3D12GraphicsCommandList* InCmdLis
     else
     {
         LOG_ERROR("Feature '{}' initialization failed", UpscalerDisplayName(upscalerBackend));
+        Upscaler& newBackend = Dx12Contexts[handleId].newBackend;
 
         if (!rayReconstruction)
-            state.newBackend = Upscaler::FSR21;
+            newBackend = Upscaler::FSR21;
 
         Dx12Contexts[handleId].featureID = InFeatureID;
 
         if (upscalerBackend == Upscaler::OpenSr)
         {
-            state.newBackend = Upscaler::FFX;
+            newBackend = Upscaler::FFX;
             ImGui::InsertNotification(
                 { ImGuiToastType::Warning, 10000, "OpenSR did not start, FSR instead (see the log)" });
-            Dx12Contexts[handleId].featureKey = state.newBackend;
+            Dx12Contexts[handleId].featureKey = newBackend;
             state.changeBackend[handleId] = true;
         }
         // OpenRR falls back to the provider Ray Reconstruction would have had without it
         else if (upscalerBackend == Upscaler::OpenNrRr)
         {
             OpenNrRr::Block("it did not initialise");
-            state.newBackend = FfxApiProxy::IsDenoiserApiImplementedDx12() ? Upscaler::FSR_RR : Upscaler::FSR21;
+            newBackend = FfxApiProxy::IsDenoiserApiImplementedDx12() ? Upscaler::FSR_RR : Upscaler::FSR21;
             ImGui::InsertNotification({ ImGuiToastType::Warning, 10000, "OpenRR did not start, see the log" });
-            Dx12Contexts[handleId].featureKey = state.newBackend;
+            Dx12Contexts[handleId].featureKey = newBackend;
             state.changeBackend[handleId] = true;
         }
         // FSR-RR that does not start hands Ray Reconstruction to OpenRR when the runtime takes this GPU, even
@@ -869,19 +870,19 @@ static NVSDK_NGX_Result TryCreateOptiFeature(ID3D12GraphicsCommandList* InCmdLis
                 OpenNrRr::Usable(D3D12Device->GetAdapterLuid()))
             {
                 LOG_INFO("FSR-RR did not initialise, trying OpenRR");
-                state.newBackend = Upscaler::OpenNrRr;
+                newBackend = Upscaler::OpenNrRr;
             }
             else
             {
-                state.newBackend = Upscaler::FSR21;
+                newBackend = Upscaler::FSR21;
             }
 
-            Dx12Contexts[handleId].featureKey = state.newBackend;
+            Dx12Contexts[handleId].featureKey = newBackend;
             state.changeBackend[handleId] = true;
         }
         else
         {
-            Dx12Contexts[handleId].featureKey = rayReconstruction ? upscalerBackend : state.newBackend;
+            Dx12Contexts[handleId].featureKey = rayReconstruction ? upscalerBackend : newBackend;
 
             // The FSR fallback isn't retried
             state.changeBackend[handleId] = !rayReconstruction || Nvngx_RR::InitFailed(feature);
@@ -1304,8 +1305,8 @@ static NVSDK_NGX_Result TryEvaluateOptiFeature(ID3D12GraphicsCommandList* InCmdL
     {
         UpscalerInputsDx12::Reset();
 
-        auto successfulPhase = FeatureProvider_Dx12::ChangeFeature(state.newBackend, D3D12Device, InCmdList, handleId,
-                                                                   InParameters, &ctxData);
+        auto successfulPhase = FeatureProvider_Dx12::ChangeFeature(ctxData.newBackend, D3D12Device, InCmdList,
+                                                                   handleId, InParameters, &ctxData);
         feature = ctxData.feature.get();
 
         evalCounter = 0;
@@ -1362,7 +1363,7 @@ static NVSDK_NGX_Result TryEvaluateOptiFeature(ID3D12GraphicsCommandList* InCmdL
         if (!rayReconstruction)
         {
             ImGui::InsertNotification({ ImGuiToastType::Warning, 10000, "Falling back to FSR 2.1.2" });
-            state.newBackend = Upscaler::FSR21;
+            ctxData.newBackend = Upscaler::FSR21;
         }
 
         state.changeBackend[handleId] = true;
