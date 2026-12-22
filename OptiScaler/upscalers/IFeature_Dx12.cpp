@@ -106,7 +106,7 @@ bool IFeature_Dx12::EnsureEnlarger(ID3D12GraphicsCommandList* InCommandList, NVS
     if (ok)
     {
         built->MarkEnlargementStage();
-        built->_outputMoved = true;
+        built->_owner = this;
         ok = built->Init(Device, InCommandList, InParameters);
     }
 
@@ -135,6 +135,12 @@ void IFeature_Dx12::ForwardBarrier(ID3D12GraphicsCommandList* InCommandList, ID3
 {
     // Backends get our padded copies in place of the game's inputs, they track their own state
     if (IsPadBuffer(InResource))
+        return;
+
+    // An enlarger reads its owner's buffer, and what the owner already moved
+    if (_owner != nullptr && (InResource == _owner->EnlargerInput ||
+                              std::ranges::any_of(_owner->_barrierTransitions, [InResource](const auto& transition)
+                                                  { return std::get<0>(transition) == InResource; })))
         return;
 
     ResourceBarrier(InCommandList, InResource, InBeforeState, InAfterState);
@@ -627,7 +633,13 @@ bool IFeature_Dx12::Evaluate(ID3D12GraphicsCommandList* InCommandList, NVSDK_NGX
                   InParameters->Set(NVSDK_NGX_Parameter_Color, input);
                   InParameters->Set(NVSDK_NGX_Parameter_Output, output);
 
+                  ResourceBarrier(InCommandList, input, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                                  D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+
                   const bool ok = Enlarger->Evaluate(InCommandList, InParameters);
+
+                  ResourceBarrier(InCommandList, input, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+                                  D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
 
                   InParameters->Set(NVSDK_NGX_Parameter_Color, gameColor);
 
@@ -872,7 +884,7 @@ bool IFeature_Dx12::Evaluate(ID3D12GraphicsCommandList* InCommandList, NVSDK_NGX
 
     // Game's real output, our pass buffers track their own state
     std::optional<int32_t> outputBarrier = Config::Instance()->OutputResourceBarrier;
-    if (paramOutput && outputBarrier.has_value() && !_outputMoved &&
+    if (paramOutput && outputBarrier.has_value() && _owner == nullptr &&
         (useUpscalerEnlarger || (upscaler != Upscaler::DLSS && upscaler != Upscaler::DLSSD)))
     {
         ForwardBarrier(InCommandList, paramOutput, (D3D12_RESOURCE_STATES) outputBarrier.value(),
