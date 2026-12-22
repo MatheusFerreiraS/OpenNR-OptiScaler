@@ -18,6 +18,7 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parents[2] / "OptiScaler"
 I18N = ROOT / "menu/i18n"
 KEYS_FILE = I18N / "keys.inl"
+STATUS_FILE = I18N / "status.inl"
 MENU_SOURCES = ["menu/menu_common.cpp", "menu/menu_common.h", "dlssnr/DlssNr_Menu.cpp", "include/imgui/ImGuiNotify.hpp"]
 # Elsewhere only toasts show text, so only the literals of a toast count.
 TOAST_GLOBS = ["dllmain.cpp", "framegen/**/*.cpp", "hooks/*.cpp", "inputs/*.cpp", "shaders/*.cpp", "upscalers/**/*.cpp"]
@@ -177,7 +178,22 @@ def collect():
                 last = max(near.rfind(w) for w in ("InsertNotification", "setContent", "setTitle", "ImGuiToast"))
                 if last >= 0 and ";" not in near[last:] and not any(SKIP_CALLS.fullmatch(s) for s in stack):
                     take(lit, rel, src, off)
+    for key in read_status():
+        found.setdefault(key, "menu/i18n/status.inl")
     return found
+
+
+def read_status():
+    lines = STATUS_FILE.read_text(encoding="utf-8").splitlines()
+    return [line[1:-2] for line in lines if line.startswith('"')]
+
+
+def stale_statuses():
+    """The statuses of status.inl with a piece the sources no longer have."""
+    files = [p for p in ROOT.rglob("*") if p.suffix in (".cpp", ".h") and "include" not in p.relative_to(ROOT).parts]
+    seen = "\0".join(re.sub(r'"\s*\n\s*"', "", p.read_text(encoding="utf-8", errors="replace")) for p in files)
+    pieces = lambda key: [p for p in re.split(r"\{\}|: |\)|, |\(|; | \| |\\n", key) if len(p) > 3]
+    return [key for key in read_status() if any(p not in seen for p in pieces(key))]
 
 
 def read_keys():
@@ -277,6 +293,9 @@ def cmd_check():
     keys = read_keys()
     if set(keys) != set(collect()):
         print("keys.inl is stale, run i18n.py keys")
+        bad += 1
+    for key in stale_statuses():
+        print(f"status.inl: not in the sources: {key[:80]}")
         bad += 1
     keyset = set(keys)
     for lang in LANGUAGES:

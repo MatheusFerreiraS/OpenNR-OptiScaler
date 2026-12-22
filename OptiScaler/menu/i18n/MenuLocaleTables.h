@@ -18,6 +18,10 @@ struct Entry
 size_t KeyCount();
 const char* Key(size_t index);
 
+// The texts of status.inl, keys too.
+size_t StatusCount();
+const char* StatusText(size_t index);
+
 bool Has(const char* code);
 const Entry* Find(const char* code, size_t& count);
 } // namespace Tables

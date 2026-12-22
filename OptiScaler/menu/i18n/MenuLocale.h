@@ -44,6 +44,10 @@ const char* Format(const char* english);
 // printf with the translation of fmt, for text the code builds.
 std::string Printf(const char* fmt, ...);
 
+// For a status the code wrote in English, which the logs keep: also matches the {} texts of status.inl and translates
+// what their {} took. Unknown text comes back as it is.
+std::string Status(std::string_view english);
+
 // As Text for a slice; nullptr when there is no translation.
 const char* TextOrNull(std::string_view english);
 

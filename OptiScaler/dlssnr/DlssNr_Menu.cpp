@@ -43,13 +43,13 @@ static std::string OpenRrNrStatus()
         return {};
     const auto status = OpenNrRr::DenoisedNrStatus();
     return MenuLocale::Text("OpenRR's denoised image: ") +
-           (status.empty() ? std::string(MenuLocale::Text("NrOnDenoised is off")) : status);
+           MenuLocale::Status(status.empty() ? "NrOnDenoised is off" : status);
 }
 
 static std::string BridgeStatus()
 {
     const auto openRr = OpenRrNrStatus();
-    return openRr.empty() ? DlssNr::AmdBridge::Status() : openRr;
+    return openRr.empty() ? MenuLocale::Status(DlssNr::AmdBridge::Status()) : openRr;
 }
 
 // The "(?)" marker every control carries, matching the rest of the menu.
@@ -335,7 +335,7 @@ static void PersonProtectionControls(Config* config, UINT passes)
     if (passes < 2 && strength == 1.f && detail == 1.f && !overlay)
         ImGui::TextWrapped("One pass: lower the strength or the detail for the protection to do anything.");
     if (const auto status = DlssNr::AmdBridge::PersonStatus(); !status.empty())
-        ImGui::TextDisabled("%s", status.c_str());
+        ImGui::TextDisabled("%s", MenuLocale::Status(status).c_str());
 }
 
 // mochizuki's RenoDX stage (backend/MochizukiRenoKeys.inc): RenoDX's own settings, drawn a group at a time where the
@@ -862,7 +862,7 @@ static void RuntimeCombo(Config* config)
     if (const char* note = DlssNr::Backend::LinuxUnavailableNote())
     {
         ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.f, .45f, .35f, 1.f));
-        ImGui::TextWrapped("%s", note);
+        ImGui::TextWrapped("%s", MenuLocale::Status(note).c_str());
         ImGui::PopStyleColor();
     }
     for (size_t i = 0; i < std::size(runtimes); ++i)
@@ -916,7 +916,7 @@ void RenderBasicMenu(Config* config)
         config->DlssNrEnabled = enabled;
     if (!enabled)
         if (const auto note = DlssNr::AmdBridge::StandDownNote(); !note.empty())
-            ImGui::TextColored(ImVec4(1.f, .45f, .35f, 1.f), "%s", note.c_str());
+            ImGui::TextColored(ImVec4(1.f, .45f, .35f, 1.f), "%s", MenuLocale::Status(note).c_str());
     bool present = config->DlssNrPresent.value_or_default();
     if (ImGui::Checkbox("NR without upscaling (D3D9/D3D11/D3D12/Vulkan/OpenGL)", &present))
         config->DlssNrPresent = present;
@@ -1069,7 +1069,7 @@ void RenderMenu(Config* config, float menuResScale)
             if (const auto note = DlssNr::AmdBridge::StandDownNote(); !note.empty())
             {
                 ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.f, .45f, .35f, 1.f));
-                ImGui::TextWrapped("%s", note.c_str());
+                ImGui::TextWrapped("%s", MenuLocale::Status(note).c_str());
                 ImGui::PopStyleColor();
             }
         bool present = config->DlssNrPresent.value_or_default();
@@ -1881,7 +1881,7 @@ void RenderMenu(Config* config, float menuResScale)
                     if (ImGui::SliderInt("Target FPS (rendered)", &target, 30, 240))
                         config->AmdDynamicTargetFps = target;
                     if (const auto status = DlssNr::AmdBridge::DynamicStatus(); !status.empty())
-                        ImGui::TextDisabled("%s", status.c_str());
+                        ImGui::TextDisabled("%s", MenuLocale::Status(status).c_str());
                 }
                 ImGui::SeparatorText("Scheduling");
                 scheduling();
@@ -2141,7 +2141,7 @@ void RenderMenu(Config* config, float menuResScale)
             {
                 if (finalImage)
                 {
-                    ImGui::TextWrapped("%s", AmdPresentExperimental::Status().c_str());
+                    ImGui::TextWrapped("%s", MenuLocale::Status(AmdPresentExperimental::Status()).c_str());
                     ImGui::TextWrapped("NR without upscaling: optical flow, scene resets, fixed noise seed and depth "
                                        "when available. Includes the game's HUD. D3D9, D3D11, D3D12, Vulkan and "
                                        "OpenGL. RenoDX composition does not apply here.");
@@ -2259,7 +2259,8 @@ void RenderMenu(Config* config, float menuResScale)
 
             if (reason[0] != 0)
             {
-                ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.35f, 1.0f), "Off for this session: %s.", reason);
+                ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.35f, 1.0f), "Off for this session: %s.",
+                                   MenuLocale::Status(reason).c_str());
                 ImGui::SameLine();
 
                 if (ImGui::SmallButton("Retry"))
@@ -2283,7 +2284,7 @@ void RenderMenu(Config* config, float menuResScale)
                 ImGui::TextWrapped("%s", openRr.c_str());
             // the runtime has frames but cannot run on them (no split here, for one): say why, not "waiting"
             else if (const auto status = DlssNr::AmdBridge::Status(); status.find("NO NR") != std::string::npos)
-                ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.3f, 1.0f), "%s", status.c_str());
+                ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.3f, 1.0f), "%s", MenuLocale::Status(status).c_str());
             else if (enabled)
                 ImGui::TextUnformatted("Waiting for the upscaler to run.");
         }
@@ -2300,11 +2301,11 @@ void RenderMenu(Config* config, float menuResScale)
             // a frozen frame) -- it only outputs the clean frame. So the cost is real, and saying so
             // stops the reading looking like a bug. Enable NR off is what zeroes it.
             const char* runSuffix =
-                !config->DlssNrApplyModel.value_or_default() ? "  (model running, edit hidden)" : "";
+                !config->DlssNrApplyModel.value_or_default() ? MenuLocale::Text("  (model running, edit hidden)") : "";
 
             if (ms.has_value())
                 ImGui::TextColored(ImVec4(0.4f, 0.9f, 0.5f, 1.0f), "Running%s - %.2f ms per frame%s",
-                                   vulkan ? " natively on Vulkan" : "", ms.value(), runSuffix);
+                                   vulkan ? MenuLocale::Text(" natively on Vulkan") : "", ms.value(), runSuffix);
             else if (vulkan)
                 // Measured but not yet read: the first few frames are still in the query ring.
                 ImGui::TextColored(ImVec4(0.4f, 0.9f, 0.5f, 1.0f), "Running natively on Vulkan - %llu frames%s",
@@ -2938,7 +2939,7 @@ void RenderMenu(Config* config, float menuResScale)
                         const float trim = std::clamp(config->DlssNrWhitePointTrim.value_or_default(), 0.25f, 4.0f);
                         ImGui::TextColored(
                             ImVec4(0.45f, 0.8f, 0.45f, 1.0f), "Game exposure %.4f  ->  white point %.2f%s", ex.exposure,
-                            ex.preExposure / ex.exposure * trim, ex.offeredNow ? "" : "  (held: absent this frame)");
+                            ex.preExposure / ex.exposure * trim, ex.offeredNow ? "" : MenuLocale::Text("  (held: absent this frame)"));
                     }
                     else
                         ImGui::TextDisabled("Reading the exposure...");
@@ -3397,7 +3398,7 @@ void RenderMenu(Config* config, float menuResScale)
                                 ImGui::TextColored(c.moves ? ImVec4(0.45f, 0.8f, 0.45f, 1.0f)
                                                            : ImVec4(0.6f, 0.6f, 0.6f, 1.0f),
                                                    "%zu. %s = %.5f  (seen %.5f..%.5f) %s", i + 1, c.shape.c_str(),
-                                                   c.latest, c.lowest, c.highest, c.moves ? "MOVES" : "flat so far");
+                                                   c.latest, c.lowest, c.highest, MenuLocale::Text(c.moves ? "MOVES" : "flat so far"));
                             }
 
                             ImGui::TextDisabled("Walk from shade into daylight. A real exposure moves.");
