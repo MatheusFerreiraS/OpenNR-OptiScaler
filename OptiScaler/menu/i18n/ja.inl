@@ -2183,7 +2183,7 @@
 { "the driver", "ドライバー" },
 { "the frame that timed out finished; NR goes on", "タイムアウトしたフレームが完了しました。NR を続けます" },
 { "the game presents from another D3D11 device; restart the game for NR", "ゲームは別の D3D11 デバイスから表示しています。NR を使うにはゲームを再起動してください" },
-{ "the game's Vulkan device was not created through OptiScaler's hook", "ゲームの Vulkan デバイスが OptiScaler のフック経由で作られていません" },
+{ "the game's Vulkan device was not made for the runtime", "ゲームの Vulkan デバイスがランタイム用に作られていません" },
 { "the game's command list cannot be split ({})", "ゲームのコマンドリストを分割できません（{}）" },
 { "unsupported backbuffer format", "非対応のバックバッファ形式です" },
 { "uploading the weights", "重みをアップロード中" },

@@ -2183,7 +2183,7 @@
 { "the driver", "driverul" },
 { "the frame that timed out finished; NR goes on", "cadrul întârziat s-a terminat; NR continuă" },
 { "the game presents from another D3D11 device; restart the game for NR", "jocul afișează de pe alt dispozitiv D3D11; repornește jocul pentru NR" },
-{ "the game's Vulkan device was not created through OptiScaler's hook", "dispozitivul Vulkan al jocului nu a fost creat prin hook-ul OptiScaler" },
+{ "the game's Vulkan device was not made for the runtime", "dispozitivul Vulkan al jocului nu a fost creat pentru runtime" },
 { "the game's command list cannot be split ({})", "lista de comenzi a jocului nu poate fi împărțită ({})" },
 { "unsupported backbuffer format", "format de backbuffer nesuportat" },
 { "uploading the weights", "se încarcă ponderile" },

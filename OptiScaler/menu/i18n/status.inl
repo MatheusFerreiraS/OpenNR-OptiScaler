@@ -25,7 +25,7 @@
 "nvngx_dlssd.dll not found, the weights are built from it",
 "no nvngx_dlssd.dll beside the game or in the opennr-rr folder",
 "no nvngx_dlss.dll found, the weights are built from it (one of 310.5 or newer, as most recent games ship; or put one in the opensr folder)",
-"the game's Vulkan device was not created through OptiScaler's hook",
+"the game's Vulkan device was not made for the runtime",
 "no Vulkan device yet",
 "the game's command list cannot be split ({})",
 "needs NrBackend=mochizuki",

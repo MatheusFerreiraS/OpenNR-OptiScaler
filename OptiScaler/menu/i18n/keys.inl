@@ -2184,7 +2184,7 @@
 "the driver",
 "the frame that timed out finished; NR goes on",
 "the game presents from another D3D11 device; restart the game for NR",
-"the game's Vulkan device was not created through OptiScaler's hook",
+"the game's Vulkan device was not made for the runtime",
 "the game's command list cannot be split ({})",
 "unsupported backbuffer format",
 "uploading the weights",

@@ -2183,7 +2183,7 @@
 { "the driver", "드라이버" },
 { "the frame that timed out finished; NR goes on", "시간 초과된 프레임이 끝남. NR 계속 실행" },
 { "the game presents from another D3D11 device; restart the game for NR", "게임이 다른 D3D11 장치에서 출력함. NR을 쓰려면 게임을 다시 시작하세요" },
-{ "the game's Vulkan device was not created through OptiScaler's hook", "게임의 Vulkan 장치가 OptiScaler 후크를 거쳐 만들어지지 않음" },
+{ "the game's Vulkan device was not made for the runtime", "게임의 Vulkan 장치가 런타임용으로 만들어지지 않음" },
 { "the game's command list cannot be split ({})", "게임의 명령 목록을 나눌 수 없음({})" },
 { "unsupported backbuffer format", "지원되지 않는 백버퍼 형식" },
 { "uploading the weights", "가중치 업로드 중" },

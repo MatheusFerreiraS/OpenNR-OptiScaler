@@ -2183,7 +2183,7 @@
 { "the driver", "driver" },
 { "the frame that timed out finished; NR goes on", "frame yang melewati batas waktu sudah selesai; NR lanjut" },
 { "the game presents from another D3D11 device; restart the game for NR", "game menampilkan dari perangkat D3D11 lain; restart game untuk NR" },
-{ "the game's Vulkan device was not created through OptiScaler's hook", "perangkat Vulkan game tidak dibuat lewat hook OptiScaler" },
+{ "the game's Vulkan device was not made for the runtime", "perangkat Vulkan game tidak dibuat untuk runtime" },
 { "the game's command list cannot be split ({})", "daftar perintah game tidak bisa dibagi ({})" },
 { "unsupported backbuffer format", "format backbuffer tidak didukung" },
 { "uploading the weights", "mengunggah weight" },

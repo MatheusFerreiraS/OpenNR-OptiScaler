@@ -2183,7 +2183,7 @@
 { "the driver", "de driver" },
 { "the frame that timed out finished; NR goes on", "het frame met de time-out is klaar; NR gaat verder" },
 { "the game presents from another D3D11 device; restart the game for NR", "de game toont beeld via een ander D3D11-apparaat; herstart de game voor NR" },
-{ "the game's Vulkan device was not created through OptiScaler's hook", "het Vulkan-apparaat van de game is niet via de hook van OptiScaler gemaakt" },
+{ "the game's Vulkan device was not made for the runtime", "het Vulkan-apparaat van de game is niet voor de runtime gemaakt" },
 { "the game's command list cannot be split ({})", "de opdrachtenlijst van de game kan niet worden gesplitst ({})" },
 { "unsupported backbuffer format", "niet-ondersteund backbufferformaat" },
 { "uploading the weights", "de gewichten uploaden" },

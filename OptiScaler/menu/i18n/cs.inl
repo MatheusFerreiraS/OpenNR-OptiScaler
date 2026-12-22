@@ -2183,7 +2183,7 @@
 { "the driver", "ovladač" },
 { "the frame that timed out finished; NR goes on", "opožděný snímek skončil; NR pokračuje" },
 { "the game presents from another D3D11 device; restart the game for NR", "hra zobrazuje z jiného zařízení D3D11; pro NR hru restartuj" },
-{ "the game's Vulkan device was not created through OptiScaler's hook", "zařízení Vulkan hry nevzniklo přes hook OptiScaler" },
+{ "the game's Vulkan device was not made for the runtime", "zařízení Vulkan hry nevzniklo pro runtime" },
 { "the game's command list cannot be split ({})", "seznam příkazů hry nelze rozdělit ({})" },
 { "unsupported backbuffer format", "nepodporovaný formát backbufferu" },
 { "uploading the weights", "nahrávají se váhy" },

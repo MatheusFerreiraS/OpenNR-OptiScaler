@@ -2183,7 +2183,7 @@
 { "the driver", "драйвер" },
 { "the frame that timed out finished; NR goes on", "кадр с тайм-аутом завершился; NR продолжает работу" },
 { "the game presents from another D3D11 device; restart the game for NR", "игра выводит кадры с другого устройства D3D11; перезапустите игру для NR" },
-{ "the game's Vulkan device was not created through OptiScaler's hook", "устройство Vulkan игры создано не через хук OptiScaler" },
+{ "the game's Vulkan device was not made for the runtime", "устройство Vulkan игры создано не для рантайма" },
 { "the game's command list cannot be split ({})", "список команд игры нельзя разделить ({})" },
 { "unsupported backbuffer format", "неподдерживаемый формат бэкбуфера" },
 { "uploading the weights", "загрузка весов" },

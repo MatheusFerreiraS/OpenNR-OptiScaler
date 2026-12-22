@@ -2183,7 +2183,7 @@
 { "the driver", "driver" },
 { "the frame that timed out finished; NR goes on", "khung hình quá thời gian đã xong; NR tiếp tục" },
 { "the game presents from another D3D11 device; restart the game for NR", "game xuất hình từ thiết bị D3D11 khác; khởi động lại game để dùng NR" },
-{ "the game's Vulkan device was not created through OptiScaler's hook", "thiết bị Vulkan của game không được tạo qua hook của OptiScaler" },
+{ "the game's Vulkan device was not made for the runtime", "thiết bị Vulkan của game không được tạo cho runtime" },
 { "the game's command list cannot be split ({})", "không thể tách danh sách lệnh của game ({})" },
 { "unsupported backbuffer format", "định dạng backbuffer không được hỗ trợ" },
 { "uploading the weights", "đang tải weight lên" },

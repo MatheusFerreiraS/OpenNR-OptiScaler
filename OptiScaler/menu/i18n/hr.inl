@@ -2183,7 +2183,7 @@
 { "the driver", "driver" },
 { "the frame that timed out finished; NR goes on", "zakašnjeli okvir je završio; NR nastavlja" },
 { "the game presents from another D3D11 device; restart the game for NR", "igra prikazuje s drugog D3D11 uređaja; za NR ponovno pokreni igru" },
-{ "the game's Vulkan device was not created through OptiScaler's hook", "Vulkan uređaj igre nije stvoren kroz hook OptiScaler" },
+{ "the game's Vulkan device was not made for the runtime", "Vulkan uređaj igre nije stvoren za runtime" },
 { "the game's command list cannot be split ({})", "popis naredbi igre ne može se podijeliti ({})" },
 { "unsupported backbuffer format", "nepodržan format backbuffera" },
 { "uploading the weights", "šaljem težine" },

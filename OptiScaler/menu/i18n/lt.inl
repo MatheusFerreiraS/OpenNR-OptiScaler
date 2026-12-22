@@ -2183,7 +2183,7 @@
 { "the driver", "tvarkyklė" },
 { "the frame that timed out finished; NR goes on", "vėlavęs kadras baigtas; NR tęsia" },
 { "the game presents from another D3D11 device; restart the game for NR", "žaidimas rodo vaizdą iš kito D3D11 įrenginio; NR reikia paleisti žaidimą iš naujo" },
-{ "the game's Vulkan device was not created through OptiScaler's hook", "žaidimo Vulkan įrenginys sukurtas ne per OptiScaler hook" },
+{ "the game's Vulkan device was not made for the runtime", "žaidimo Vulkan įrenginys sukurtas ne vykdyklei" },
 { "the game's command list cannot be split ({})", "žaidimo komandų sąrašo negalima padalyti ({})" },
 { "unsupported backbuffer format", "nepalaikomas backbuffer formatas" },
 { "uploading the weights", "įkeliami svoriai" },

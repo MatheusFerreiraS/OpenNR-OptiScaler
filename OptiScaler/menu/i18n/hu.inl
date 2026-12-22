@@ -2183,7 +2183,7 @@
 { "the driver", "a driver" },
 { "the frame that timed out finished; NR goes on", "az időtúllépéses képkocka elkészült; az NR folytatódik" },
 { "the game presents from another D3D11 device; restart the game for NR", "a játék másik D3D11-eszközről jelenít meg; az NR-hez indítsd újra a játékot" },
-{ "the game's Vulkan device was not created through OptiScaler's hook", "a játék Vulkan-eszköze nem az OptiScaler hookján át jött létre" },
+{ "the game's Vulkan device was not made for the runtime", "a játék Vulkan-eszköze nem a runtime számára jött létre" },
 { "the game's command list cannot be split ({})", "a játék parancslistája nem osztható ketté ({})" },
 { "unsupported backbuffer format", "nem támogatott backbuffer-formátum" },
 { "uploading the weights", "súlyok feltöltése" },

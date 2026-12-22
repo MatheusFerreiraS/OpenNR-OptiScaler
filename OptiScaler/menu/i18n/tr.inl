@@ -2183,7 +2183,7 @@
 { "the driver", "sürücü" },
 { "the frame that timed out finished; NR goes on", "zaman aşımına uğrayan kare bitti; NR devam ediyor" },
 { "the game presents from another D3D11 device; restart the game for NR", "oyun başka bir D3D11 aygıtından görüntü veriyor; NR için oyunu yeniden başlatın" },
-{ "the game's Vulkan device was not created through OptiScaler's hook", "oyunun Vulkan aygıtı OptiScaler'ın hook'u üzerinden oluşturulmadı" },
+{ "the game's Vulkan device was not made for the runtime", "oyunun Vulkan aygıtı runtime için oluşturulmadı" },
 { "the game's command list cannot be split ({})", "oyunun komut listesi bölünemiyor ({})" },
 { "unsupported backbuffer format", "desteklenmeyen backbuffer biçimi" },
 { "uploading the weights", "ağırlıklar yükleniyor" },

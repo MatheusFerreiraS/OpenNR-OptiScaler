@@ -2183,7 +2183,7 @@
 { "the driver", "驱动" },
 { "the frame that timed out finished; NR goes on", "超时的帧已完成；NR 继续运行" },
 { "the game presents from another D3D11 device; restart the game for NR", "游戏从另一个 D3D11 设备呈现；请重启游戏以使用 NR" },
-{ "the game's Vulkan device was not created through OptiScaler's hook", "游戏的 Vulkan 设备不是通过 OptiScaler 的钩子创建的" },
+{ "the game's Vulkan device was not made for the runtime", "游戏的 Vulkan 设备不是为运行时创建的" },
 { "the game's command list cannot be split ({})", "无法拆分游戏的命令列表（{}）" },
 { "unsupported backbuffer format", "不支持的后缓冲格式" },
 { "uploading the weights", "正在上传权重" },

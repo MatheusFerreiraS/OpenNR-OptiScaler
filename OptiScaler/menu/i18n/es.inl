@@ -2183,7 +2183,7 @@
 { "the driver", "el controlador" },
 { "the frame that timed out finished; NR goes on", "el fotograma que superó el tiempo terminó; el NR sigue" },
 { "the game presents from another D3D11 device; restart the game for NR", "el juego presenta desde otro dispositivo D3D11; reinicia el juego para tener NR" },
-{ "the game's Vulkan device was not created through OptiScaler's hook", "el dispositivo Vulkan del juego no se creó a través del hook de OptiScaler" },
+{ "the game's Vulkan device was not made for the runtime", "el dispositivo Vulkan del juego no se creó para el runtime" },
 { "the game's command list cannot be split ({})", "la lista de comandos del juego no se puede dividir ({})" },
 { "unsupported backbuffer format", "formato de backbuffer no compatible" },
 { "uploading the weights", "subiendo los pesos" },
