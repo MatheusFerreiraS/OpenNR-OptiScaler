@@ -10042,18 +10042,6 @@ void MenuCommon::RenderFrameGenerationRuntimeSettings(RenderMenuContext& ctx)
                 ImGui::Spacing();
                 if (ImGui::TreeNode("Resource Settings"))
                 {
-                    bool makeMVCopies = config->FGMakeMVCopy.value_or_default();
-                    if (ImGui::Checkbox("FG Make MV Copies", &makeMVCopies))
-                        config->FGMakeMVCopy = makeMVCopies;
-                    ShowTooltip("Make a copy of motion vectors to use with OptiFG\n"
-                                "For preventing corruptions that might happen");
-
-                    bool makeDepthCopies = config->FGMakeDepthCopy.value_or_default();
-                    if (ImGui::Checkbox("FG Make Depth Copies", &makeDepthCopies))
-                        config->FGMakeDepthCopy = makeDepthCopies;
-                    ShowTooltip("Make a copy of depth to use with OptiFG\n"
-                                "For preventing corruptions that might happen");
-
                     ImGui::PushItemWidth(115.0f * menuResScale);
                     float depthScaleMax = config->FGDepthScaleMax.value_or_default();
                     if (ImGui::InputFloat("FG Scale Depth Max", &depthScaleMax, 10.0f, 100.0f, "%.1f"))

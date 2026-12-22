@@ -301,8 +301,6 @@ bool Config::Reload(std::filesystem::path iniPath)
             FGUseShards.set_from_config(readBool("OptiFG", "UseShards"));
             FGAlwaysTrackHeaps.set_from_config(readBool("OptiFG", "AlwaysTrackHeaps"));
             FGResourceBlocking.set_from_config(readBool("OptiFG", "ResourceBlocking"));
-            FGMakeDepthCopy.set_from_config(readBool("OptiFG", "MakeDepthCopy"));
-            FGMakeMVCopy.set_from_config(readBool("OptiFG", "MakeMVCopy"));
             FGHudfixDisableRTV.set_from_config(readBool("OptiFG", "HudfixDisableRTV"));
             FGHudfixDisableSRV.set_from_config(readBool("OptiFG", "HudfixDisableSRV"));
             FGHudfixDisableUAV.set_from_config(readBool("OptiFG", "HudfixDisableUAV"));
@@ -2148,8 +2146,6 @@ bool Config::SaveIni()
                      GetBoolValue(Instance()->FGAlwaysTrackHeaps.value_for_config()).c_str());
         ini.SetValue("OptiFG", "ResourceBlocking",
                      GetBoolValue(Instance()->FGResourceBlocking.value_for_config()).c_str());
-        ini.SetValue("OptiFG", "MakeDepthCopy", GetBoolValue(Instance()->FGMakeDepthCopy.value_for_config()).c_str());
-        ini.SetValue("OptiFG", "MakeMVCopy", GetBoolValue(Instance()->FGMakeMVCopy.value_for_config()).c_str());
 
         ini.SetValue("OptiFG", "HudfixDisableRTV",
                      GetBoolValue(Instance()->FGHudfixDisableRTV.value_for_config()).c_str());
@@ -3231,6 +3227,8 @@ bool Config::SaveIni()
         ini.Delete("Nukems", "MakeDepthCopy", true);
         ini.Delete("FSR-RR", "ZeroRoughHandover");
         ini.Delete("DlssNr", "AmdColourGrade");
+        ini.Delete("OptiFG", "MakeDepthCopy");
+        ini.Delete("OptiFG", "MakeMVCopy");
     }
 
     return WriteIni();

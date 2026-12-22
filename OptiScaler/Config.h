@@ -1622,8 +1622,6 @@ class Config
     // vkCreateSwapchainKHR, fed by Vulkan optical-flow guides; wins over OpenFGVulkanFinalImage
     CustomOptional<bool> OpenFGVulkanNative { false };
     CustomOptional<bool> FGUseMutexForSwapchain { true };
-    CustomOptional<bool> FGMakeMVCopy { true };
-    CustomOptional<bool> FGMakeDepthCopy { true };
     CustomOptional<bool> FGResourceFlip { false };
     CustomOptional<bool> FGResourceFlipOffset { false };
     CustomOptional<bool> FGHudlessFlip { false };
