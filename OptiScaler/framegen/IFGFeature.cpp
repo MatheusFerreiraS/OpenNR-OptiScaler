@@ -14,8 +14,10 @@ UINT64 IFGFeature::StartNewFrame()
 
     if (_lastDispatchedFrame == 0 || (_frameCount - _lastDispatchedFrame) > 2)
     {
-        LOG_WARN("Frame count jumped too much! _frameCount: {}, _lastDispatchedFrame: {}", _frameCount,
-                 _lastDispatchedFrame);
+        // Nothing is dispatched while FG is off, its frames still count
+        if (_isActive)
+            LOG_WARN("Frame count jumped too much! _frameCount: {}, _lastDispatchedFrame: {}", _frameCount,
+                     _lastDispatchedFrame);
 
         _lastDispatchedFrame = _frameCount - 1;
     }
