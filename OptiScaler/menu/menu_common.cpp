@@ -2347,8 +2347,7 @@ void MenuCommon::ApplyThemeStyle()
     auto conf = Config::Instance();
     bool lightTheme = conf->LightTheme.value_or_default();
 
-    // Our rounder look unless [Menu] Rounding is set
-    style.WindowRounding = conf->MenuRounding.has_value() ? conf->MenuRounding.value() : 10.0f;
+    style.WindowRounding = conf->MenuRounding.value_or_default();
     style.ChildRounding = 6.0f;
     style.FrameRounding = 4.0f;
     style.PopupRounding = 6.0f;
