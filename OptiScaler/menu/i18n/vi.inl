@@ -1773,6 +1773,7 @@
 { "The filter that averages the model's above-native answer back to display size --\nthis is what turns supersampling into LESS noise rather than more. Sharper\nfilters (Lanczos3, Kaiser3) keep the most detail; softer ones (Bicubic,\nCatmull-Rom) are gentler on ringing. Independent of the Output Scaling\ndownscaler, so the two can differ and run at the same time.", "Filter lấy trung bình câu trả lời trên-native của model về kích thước hiển thị --\nđây là thứ biến supersampling thành ÍT noise hơn chứ không nhiều hơn. Filter\nsắc hơn (Lanczos3, Kaiser3) giữ nhiều chi tiết nhất; filter mềm hơn (Bicubic,\nCatmull-Rom) nhẹ tay hơn với ringing. Độc lập với downscaler của Output\nScaling, nên hai cái có thể khác nhau và chạy cùng lúc." },
 { "The frame times of the last frames", "Frame time của các khung hình gần nhất" },
 { "The game doesn't send it", "Game không gửi" },
+{ "The game is in HDR: OpenFG without an upscaler only runs in SDR", "Game đang ở HDR: OpenFG không có upscaler chỉ chạy ở SDR" },
 { "The game's DLSS-FG is running; set it in the game", "DLSS-FG của game đang chạy; hãy đặt trong game" },
 { "The game's motion vectors (DXGI format %u) are not supported: running\nwithout history.", "Motion vector của game (định dạng DXGI %u) không được hỗ trợ: đang chạy\nkhông có lịch sử." },
 { "The game's own exposure", "Exposure của chính game" },

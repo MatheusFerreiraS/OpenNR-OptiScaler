@@ -1773,6 +1773,7 @@
 { "The filter that averages the model's above-native answer back to display size --\nthis is what turns supersampling into LESS noise rather than more. Sharper\nfilters (Lanczos3, Kaiser3) keep the most detail; softer ones (Bicubic,\nCatmull-Rom) are gentler on ringing. Independent of the Output Scaling\ndownscaler, so the two can differ and run at the same time.", "Фільтр, що усереднює відповідь моделі вище нативної назад до розміру дисплея --\nсаме він перетворює суперсемплінг на МЕНШЕ шуму, а не більше. Різкіші\nфільтри (Lanczos3, Kaiser3) зберігають найбільше деталей; м'якші (Bicubic,\nCatmull-Rom) делікатніші щодо дзвону. Не залежить від даунскейлера\nМасштабування виходу, тож вони можуть відрізнятися й працювати одночасно." },
 { "The frame times of the last frames", "Час останніх кадрів" },
 { "The game doesn't send it", "Гра його не надсилає" },
+{ "The game is in HDR: OpenFG without an upscaler only runs in SDR", "Гра в HDR: OpenFG без апскейлера працює лише в SDR" },
 { "The game's DLSS-FG is running; set it in the game", "Працює DLSS-FG гри; налаштуйте його в грі" },
 { "The game's motion vectors (DXGI format %u) are not supported: running\nwithout history.", "Вектори руху гри (формат DXGI %u) не підтримуються: працює\nбез історії." },
 { "The game's own exposure", "Власна експозиція гри" },

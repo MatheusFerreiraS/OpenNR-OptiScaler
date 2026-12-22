@@ -1773,6 +1773,7 @@
 { "The filter that averages the model's above-native answer back to display size --\nthis is what turns supersampling into LESS noise rather than more. Sharper\nfilters (Lanczos3, Kaiser3) keep the most detail; softer ones (Bicubic,\nCatmull-Rom) are gentler on ringing. Independent of the Output Scaling\ndownscaler, so the two can differ and run at the same time.", "Filtras, kuris modelio virš natyvios raiškos atsakymą suvidurkina atgal iki ekrano dydžio --\nbūtent tai supersampling paverčia MAŽESNIU triukšmu, o ne didesniu. Aštresni\nfiltrai (Lanczos3, Kaiser3) išlaiko daugiausia detalių; švelnesni (Bicubic,\nCatmull-Rom) atsargesni dėl ringing. Nepriklauso nuo Output Scaling\ndownscalerio, todėl abu gali skirtis ir veikti vienu metu." },
 { "The frame times of the last frames", "Paskutinių kadrų laikai" },
 { "The game doesn't send it", "Žaidimas to nesiunčia" },
+{ "The game is in HDR: OpenFG without an upscaler only runs in SDR", "Žaidimas veikia HDR režimu: OpenFG be upscalerio veikia tik SDR režimu" },
 { "The game's DLSS-FG is running; set it in the game", "Veikia žaidimo DLSS-FG; nustatykite žaidime" },
 { "The game's motion vectors (DXGI format %u) are not supported: running\nwithout history.", "Žaidimo judesio vektoriai (DXGI formatas %u) nepalaikomi: veikia\nbe istorijos." },
 { "The game's own exposure", "Paties žaidimo ekspozicija" },

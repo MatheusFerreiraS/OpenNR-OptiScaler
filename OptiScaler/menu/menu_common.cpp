@@ -8035,6 +8035,9 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
                              "or tick \"OpenFG without an upscaler\" if it has none";
             else if (openFgNoUpscaler && !config->DlssNrPresent.value_or_default())
                 openFgHint = "OpenFG without an upscaler also needs NR without upscaling:\ntick it on the Neural page";
+            else if (openFgNoUpscaler && (state.outputColorSpace.transfer == ColorTransfer::PQ ||
+                                          state.currentSwapchainDesc.BufferDesc.Format == DXGI_FORMAT_R16G16B16A16_FLOAT))
+                openFgHint = "The game is in HDR: OpenFG without an upscaler only runs in SDR";
         }
         else if (openFgNoUpscaler && !DlssNr::Backend::PresentRuntimeSupported() &&
                  (state.swapchainApi == API::DX12 || state.swapchainApi == API::DX11))

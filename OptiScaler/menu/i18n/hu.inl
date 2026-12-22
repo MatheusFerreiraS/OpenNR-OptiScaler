@@ -1773,6 +1773,7 @@
 { "The filter that averages the model's above-native answer back to display size --\nthis is what turns supersampling into LESS noise rather than more. Sharper\nfilters (Lanczos3, Kaiser3) keep the most detail; softer ones (Bicubic,\nCatmull-Rom) are gentler on ringing. Independent of the Output Scaling\ndownscaler, so the two can differ and run at the same time.", "A szűrő, ami a modell natív fölötti válaszát visszaátlagolja megjelenítési méretre --\nettől lesz a supersamplingből KEVESEBB zaj, nem több. Az élesebb\nszűrők (Lanczos3, Kaiser3) őrzik meg a legtöbb részletet; a lágyabbak (Bicubic,\nCatmull-Rom) kíméletesebbek a ringinggel. Független az Output Scaling\nleskálázójától, így a kettő eltérhet és egyszerre futhat." },
 { "The frame times of the last frames", "Az utolsó képkockák képkockaideje" },
 { "The game doesn't send it", "A játék nem küldi" },
+{ "The game is in HDR: OpenFG without an upscaler only runs in SDR", "A játék HDR-ben fut: az OpenFG felskálázó nélkül csak SDR-ben működik" },
 { "The game's DLSS-FG is running; set it in the game", "A játék DLSS-FG-je fut; a játékban állítsd be" },
 { "The game's motion vectors (DXGI format %u) are not supported: running\nwithout history.", "A játék mozgásvektorai (DXGI formátum %u) nem támogatottak: előzmények\nnélkül fut." },
 { "The game's own exposure", "A játék saját expozíciója" },

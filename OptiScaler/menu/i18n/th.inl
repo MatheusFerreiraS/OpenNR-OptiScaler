@@ -1773,6 +1773,7 @@
 { "The filter that averages the model's above-native answer back to display size --\nthis is what turns supersampling into LESS noise rather than more. Sharper\nfilters (Lanczos3, Kaiser3) keep the most detail; softer ones (Bicubic,\nCatmull-Rom) are gentler on ringing. Independent of the Output Scaling\ndownscaler, so the two can differ and run at the same time.", "Filter ที่เฉลี่ยคำตอบแบบสูงกว่า native ของโมเดลกลับเป็นขนาดจอ --\nนี่คือสิ่งที่ทำให้ supersampling ได้ noise น้อยลงแทนที่จะมากขึ้น filter\nที่คมกว่า (Lanczos3, Kaiser3) เก็บรายละเอียดได้มากที่สุด ตัวที่นุ่มกว่า (Bicubic,\nCatmull-Rom) อ่อนโยนกับ ringing มากกว่า แยกจาก downscaler ของ Output\nScaling ทั้งสองจึงต่างกันและรันพร้อมกันได้" },
 { "The frame times of the last frames", "Frame time ของเฟรมล่าสุด" },
 { "The game doesn't send it", "เกมไม่ได้ส่งมา" },
+{ "The game is in HDR: OpenFG without an upscaler only runs in SDR", "เกมอยู่ในโหมด HDR: OpenFG แบบไม่มี upscaler ทำงานเฉพาะใน SDR" },
 { "The game's DLSS-FG is running; set it in the game", "DLSS-FG ของเกมกำลังทำงาน ตั้งในเกม" },
 { "The game's motion vectors (DXGI format %u) are not supported: running\nwithout history.", "Motion vector ของเกม (ฟอร์แมต DXGI %u) ไม่รองรับ: รัน\nโดยไม่มีประวัติ" },
 { "The game's own exposure", "Exposure ของเกมเอง" },

@@ -1788,6 +1788,7 @@
 "The filter that averages the model's above-native answer back to display size --\nthis is what turns supersampling into LESS noise rather than more. Sharper\nfilters (Lanczos3, Kaiser3) keep the most detail; softer ones (Bicubic,\nCatmull-Rom) are gentler on ringing. Independent of the Output Scaling\ndownscaler, so the two can differ and run at the same time.",
 "The frame times of the last frames",
 "The game doesn't send it",
+"The game is in HDR: OpenFG without an upscaler only runs in SDR",
 "The game's DLSS-FG is running; set it in the game",
 "The game's motion vectors (DXGI format %u) are not supported: running\nwithout history.",
 "The game's own exposure",

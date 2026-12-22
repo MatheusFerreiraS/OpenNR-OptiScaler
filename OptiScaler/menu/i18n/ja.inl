@@ -1773,6 +1773,7 @@
 { "The filter that averages the model's above-native answer back to display size --\nthis is what turns supersampling into LESS noise rather than more. Sharper\nfilters (Lanczos3, Kaiser3) keep the most detail; softer ones (Bicubic,\nCatmull-Rom) are gentler on ringing. Independent of the Output Scaling\ndownscaler, so the two can differ and run at the same time.", "ネイティブより上で出したモデルの結果を、平均して表示サイズに戻すフィルター。\nスーパーサンプリングでノイズが増えるのではなく「減る」のはこのためです。\nシャープなフィルター（Lanczos3、Kaiser3）はディテールを最もよく残し、\nソフトなもの（Bicubic、Catmull-Rom）はリンギングが穏やかです。\n「出力スケーリング」のダウンスケーラーとは独立しているので、\n別々のものを同時に使えます。" },
 { "The frame times of the last frames", "直近のフレームのフレーム時間" },
 { "The game doesn't send it", "ゲームが送っていません" },
+{ "The game is in HDR: OpenFG without an upscaler only runs in SDR", "ゲームは HDR です。アップスケーラーなしの OpenFG は SDR でのみ動作します" },
 { "The game's DLSS-FG is running; set it in the game", "ゲームの DLSS-FG が動作中です。ゲーム内で設定してください" },
 { "The game's motion vectors (DXGI format %u) are not supported: running\nwithout history.", "ゲームのモーションベクター（DXGI フォーマット %u）は非対応のため、\n履歴なしで動作しています。" },
 { "The game's own exposure", "ゲーム自身の露出" },

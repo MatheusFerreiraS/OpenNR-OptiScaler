@@ -1773,6 +1773,7 @@
 { "The filter that averages the model's above-native answer back to display size --\nthis is what turns supersampling into LESS noise rather than more. Sharper\nfilters (Lanczos3, Kaiser3) keep the most detail; softer ones (Bicubic,\nCatmull-Rom) are gentler on ringing. Independent of the Output Scaling\ndownscaler, so the two can differ and run at the same time.", "把模型高於原生解析度的結果平均回顯示尺寸的濾波器 --\n正是它讓超取樣帶來「更少」而不是更多的雜訊。較銳利的濾波器\n（Lanczos3、Kaiser3）保留最多細節；較柔和的（Bicubic、\nCatmull-Rom）振鈴較輕。它獨立於「輸出縮放」的降頻器，\n所以兩者可以不同，也可以同時執行。" },
 { "The frame times of the last frames", "最近幾個影格的影格時間" },
 { "The game doesn't send it", "遊戲沒有送出它" },
+{ "The game is in HDR: OpenFG without an upscaler only runs in SDR", "遊戲處於 HDR：無升頻的 OpenFG 僅在 SDR 下運作" },
 { "The game's DLSS-FG is running; set it in the game", "遊戲的 DLSS-FG 正在執行；請在遊戲內設定" },
 { "The game's motion vectors (DXGI format %u) are not supported: running\nwithout history.", "不支援遊戲的動態向量（DXGI 格式 %u）：\n以無歷史的方式執行。" },
 { "The game's own exposure", "遊戲自己的曝光" },
