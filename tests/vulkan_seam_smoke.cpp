@@ -664,7 +664,7 @@ int Run(const std::string& label)
         Check(log.find("DLSS-NR Vulkan unavailable") == std::string::npos,
               "NVIDIA's Vulkan model was not tried on AMD");
         Check(log.find("NR is off until the game restarts") == std::string::npos, "the seam never stopped");
-        Check(log.find("Aborting Vulkan w/Dx12 submit transaction: command buffer recorded again") != std::string::npos,
+        Check(log.find("Aborting Vulkan w/Dx12 submit transaction: command buffer discarded before submit") != std::string::npos,
               "the twice-recorded command buffer's transaction was released");
         Check(log.find("Aborting Vulkan w/Dx12 submit transaction: unsupported") == std::string::npos,
               "every submit was split");
