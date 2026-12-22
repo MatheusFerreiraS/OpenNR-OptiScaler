@@ -1337,11 +1337,14 @@ static NVSDK_NGX_Result TryEvaluateOptiFeature(ID3D12GraphicsCommandList* InCmdL
     const auto configuredBackend =
         rayReconstruction ? Nvngx_RR::Backend(API::DX12) : cfg.Dx12Upscaler.value_or_default();
 
+    bool backToDlssd = false;
+
     if (!feature->IsInited())
     {
+        backToDlssd = rayReconstruction && Nvngx_RR::InitFailed(feature);
+
         // The last fallback isn't retried at once: the game's image goes to the output, unscaled
-        if (rayReconstruction ? configuredBackend != Upscaler::FSR21 && !Nvngx_RR::InitFailed(feature)
-                              : feature->GetUpscalerType() == Upscaler::FSR21)
+        if (rayReconstruction ? !backToDlssd : feature->GetUpscalerType() == Upscaler::FSR21)
         {
             if (ctxData.givenUp++ == 0)
             {
@@ -1369,7 +1372,7 @@ static NVSDK_NGX_Result TryEvaluateOptiFeature(ID3D12GraphicsCommandList* InCmdL
         }
     }
 
-    if (!feature->IsInited() && configuredBackend != Upscaler::FSR21)
+    if (!feature->IsInited() && (backToDlssd || configuredBackend != Upscaler::FSR21))
     {
         LOG_WARN("Feature '{}' failed to initialize", feature->Name());
 
