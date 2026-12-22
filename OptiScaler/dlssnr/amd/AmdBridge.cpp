@@ -101,9 +101,13 @@ AmdPreSr::DynamicScale dynamicScale;
 std::atomic<float> dynamicScaleNow { 0 }, dynamicFpsNow { 0 };
 std::atomic<int> dynamicChangesNow { 0 };
 
+// The bridge's D3D12 passes, for the process's life: static destructors run at its exit, when the driver's threads are
+// already gone and a resource can no longer be released. The DLL itself is pinned (DllMain), so no other unload comes.
+template <typename T> std::unique_ptr<T>& Kept() { return *new std::unique_ptr<T>; }
+
 // GPU time of everything Record puts on the game's list: the input copies, the wait for the model
 // and the applied result, every pass together. Used under frameMutex; the menu reads neuralMsNow.
-std::unique_ptr<GpuTime_Dx12> neuralTimer;
+auto& neuralTimer = Kept<GpuTime_Dx12>();
 std::atomic<float> neuralMsNow { 0 };
 // The last reading as it was, and when, for the FPS overlay's line and graph; and the runtime the
 // backend was built for, named once (the overlay draws every frame).
@@ -114,13 +118,13 @@ std::string runtimeLabel;
 
 // The residual stabilizer between the runtime and SR (pre-SR, danielblnc and mochizuki), made with the backend; the
 // last Run it filtered and when. Used under frameMutex, except Invalidate.
-std::unique_ptr<AmdPreSr::ResidualStabilizer> stabilizer;
+auto& stabilizer = Kept<AmdPreSr::ResidualStabilizer>();
 uint64_t lastStabilizedSerial = 0;
 ULONGLONG lastStabilizedTick = 0;
 bool stabilizerFailed = false;
 // Scene cuts the game reports no reset for (NrSceneCutReset), made with the backend; the last Run it saw and when,
 // and its last frame that restarted the history. Used under frameMutex.
-std::unique_ptr<AmdPreSr::SceneCut> sceneCut;
+auto& sceneCut = Kept<AmdPreSr::SceneCut>();
 uint64_t lastCutSerial = 0;
 ULONGLONG lastCutTick = 0;
 UINT lastCutRestart = 0;
@@ -128,21 +132,21 @@ bool sceneCutFailed = false;
 // RenoDX's composition after the runtime and the stabilizer (pre-SR, danielblnc and lmxxf; mochizuki runs inside
 // upstream's RenoDX stage in its runtime), made with the backend; the last Run it composed and when, for its
 // divisor's rate limits. Used under frameMutex.
-std::unique_ptr<AmdPreSr::RenoComposition> composition;
+auto& composition = Kept<AmdPreSr::RenoComposition>();
 uint64_t lastComposedSerial = 0;
 ULONGLONG lastComposedTick = 0;
 bool compositionFailed = false;
 // Person protection (NrPersonPartition) between the runtime and the stabilizer, lmxxf and mochizuki before SR, made
 // with the backend; the last Run it composed and when. Record and Idle under frameMutex; Submitted on the submitting
 // thread.
-std::unique_ptr<DlssNr::Person::Partition> person;
+auto& person = Kept<DlssNr::Person::Partition>();
 uint64_t lastPersonSerial = 0;
 ULONGLONG lastPersonTick = 0;
 // Foveated NR before SR ([DlssNr] Foveation, Foveation.h), mochizuki: the runtime gets a warped copy of the render
 // frame and its change goes back on the render grid before the stabilizer and SR. The grid at the fixed extent (the
 // colour allocation under dynamic resolution) decides the textures, the log and the history; the jitter step is
 // folded into the warped vectors with MochizukiJitterHistory. Made with the backend, used under frameMutex.
-std::unique_ptr<AmdPreSr::Foveation::Passes> foveation;
+auto& foveation = Kept<AmdPreSr::Foveation::Passes>();
 AmdPreSr::Foveation::Grid foveationGrid;
 float foveationJitterX = 0, foveationJitterY = 0;
 bool foveationJitter = false, foveationFailed = false;
