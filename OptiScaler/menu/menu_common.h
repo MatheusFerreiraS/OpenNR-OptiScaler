@@ -2,6 +2,7 @@
 
 #include "SysUtils.h"
 #include <Config.h>
+#include "i18n/MenuLocale.h"
 
 #include <imgui/imgui.h>
 
@@ -73,7 +74,7 @@ class ScopedCollapsingHeader
         ImGui::BeginChild("##CollapsingHeaderChild", ImVec2(0, 0), ImGuiChildFlags_AutoResizeY,
                           ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
 
-        _headerOpen = ImGui::CollapsingHeader(label, flags);
+        _headerOpen = ImGui::CollapsingHeader(MenuLocale::Label(label), flags);
         _active = true;
     }
 
