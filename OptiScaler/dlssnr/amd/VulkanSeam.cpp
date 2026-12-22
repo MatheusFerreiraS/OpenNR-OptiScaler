@@ -1019,7 +1019,7 @@ VkCommandBuffer Before(VkCommandBuffer cmd, NVSDK_NGX_Parameter* params, VkPhysi
     params->Set(NVSDK_NGX_Parameter_MotionVectors, (void*) seam.motion.d12.Get());
     params->Set(NVSDK_NGX_Parameter_ExposureTexture, (void*) exposure12);
 
-    EvaluateBeforeUpscale(slot.list.Get(), params, seam.queue.Get(), frameNo);
+    EvaluateBeforeUpscale(slot.list.Get(), params, State::Instance().currentFeature, seam.queue.Get(), frameNo);
 
     ID3D12Resource* result = nullptr;
     if (AmdBridge::HasReplacement(params))

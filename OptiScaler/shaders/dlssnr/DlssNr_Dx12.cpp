@@ -3706,8 +3706,8 @@ bool WriteAmdPostAnswer(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* targ
 // forcePost marks an RR feature (ApplyAfterRR / RRPasses / RRWorkingScale), and submissionEpoch is
 // the AMD pre-SR slot clock -- both from the pre-SR lineage, which named this function
 // EvaluateInternal and the flag below beforeUpscale.
-void EvaluateAtSeam(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* params, ID3D12CommandQueue* timingQueue,
-                    bool preUpscale, ID3D12Resource* sourceIn = nullptr, ID3D12Resource* destIn = nullptr,
+void EvaluateAtSeam(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* params, IFeature* feature,
+                    ID3D12CommandQueue* timingQueue, bool preUpscale, ID3D12Resource* sourceIn = nullptr, ID3D12Resource* destIn = nullptr,
                     std::optional<D3D12_RESOURCE_STATES> destArrival = std::nullopt, bool forcePost = false,
                     unsigned long long submissionEpoch = 0)
 {
@@ -3785,13 +3785,13 @@ void EvaluateAtSeam(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* par
 
         if (!postPlacement)
         {
-            if (DlssNr::AmdBridge::Before(cmdList, params, timingQueue))
+            if (DlssNr::AmdBridge::Before(cmdList, params, feature, timingQueue))
                 return;
         }
         else
         {
             ID3D12Resource* amdAnswer = nullptr;
-            const bool amdOwnsFrame = DlssNr::AmdBridge::After(cmdList, params, timingQueue, &amdAnswer);
+            const bool amdOwnsFrame = DlssNr::AmdBridge::After(cmdList, params, feature, timingQueue, &amdAnswer);
 
             ID3D12Resource* const postTarget =
                 destIn != nullptr ? destIn : GetResource(params, NVSDK_NGX_Parameter_Output, "DLSSD.Output");
@@ -4104,7 +4104,7 @@ void EvaluateAtSeam(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* par
     g_compose->Dispatch(cmdList, target, depth, motion, dest, frame, timingQueue, destArrival);
 }
 
-void EvaluateAfterUpscale(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* params,
+void EvaluateAfterUpscale(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* params, IFeature* feature,
                           ID3D12CommandQueue* timingQueue, bool forcePost, unsigned long long submissionEpoch)
 {
     // The model runs inside the upscaler's own pipeline, at render resolution. Running it here as well
@@ -4120,20 +4120,20 @@ void EvaluateAfterUpscale(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Paramete
         return;
     }
 
-    EvaluateAtSeam(cmdList, params, timingQueue, false, nullptr, nullptr, std::nullopt, forcePost, submissionEpoch);
+    EvaluateAtSeam(cmdList, params, feature, timingQueue, false, nullptr, nullptr, std::nullopt, forcePost, submissionEpoch);
 }
 
-void EvaluateBeforeUpscale(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* params,
+void EvaluateBeforeUpscale(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* params, IFeature* feature,
                            ID3D12CommandQueue* timingQueue, unsigned long long submissionEpoch)
 {
     // Cleared here as well as inside the pass: this call can give up before the pass is reached.
     g_nr.wroteTarget = false;
-    EvaluateAtSeam(cmdList, params, timingQueue, true, nullptr, nullptr, std::nullopt, false, submissionEpoch);
+    EvaluateAtSeam(cmdList, params, feature, timingQueue, true, nullptr, nullptr, std::nullopt, false, submissionEpoch);
 }
 
 ID3D12Resource* PreUpscaleResult() { return g_nr.wroteTarget ? g_nr.preOut : nullptr; }
 
-ID3D12Resource* EvaluateAfterDenoise(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* params,
+ID3D12Resource* EvaluateAfterDenoise(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* params, IFeature* feature,
                                      ID3D12Resource* composed)
 {
     // FSR-RR runs on AMD only, where the AMD runtimes are the model.
@@ -4146,7 +4146,7 @@ ID3D12Resource* EvaluateAfterDenoise(ID3D12GraphicsCommandList* cmdList, NVSDK_N
     params->Get(NVSDK_NGX_Parameter_Color, (void**) &title);
     params->Set(NVSDK_NGX_Parameter_Color, composed);
 
-    EvaluateBeforeUpscale(cmdList, params);
+    EvaluateBeforeUpscale(cmdList, params, feature);
 
     ID3D12Resource* answer = nullptr;
     if (DlssNr::AmdBridge::HasReplacement(params))
@@ -4157,8 +4157,8 @@ ID3D12Resource* EvaluateAfterDenoise(ID3D12GraphicsCommandList* cmdList, NVSDK_N
     return answer;
 }
 
-bool EvaluateStage(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* params, ID3D12Resource* source,
-                   ID3D12Resource* dest, ID3D12CommandQueue* timingQueue)
+bool EvaluateStage(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* params, IFeature* feature,
+                   ID3D12Resource* source, ID3D12Resource* dest, ID3D12CommandQueue* timingQueue)
 {
     if (source == nullptr || dest == nullptr)
         return false;
@@ -4173,7 +4173,7 @@ bool EvaluateStage(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* para
 
     // Both frames belong to the pipeline this stage sits in, where surfaces rest in UNORDERED_ACCESS
     // between stages. The stage that reads dest next transitions it itself and will do so from there.
-    EvaluateAtSeam(cmdList, params, timingQueue, true, source, dest, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    EvaluateAtSeam(cmdList, params, feature, timingQueue, true, source, dest, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
 
     return g_nr.wroteTarget;
 }

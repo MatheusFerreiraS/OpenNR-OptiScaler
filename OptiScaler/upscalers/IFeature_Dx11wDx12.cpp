@@ -553,7 +553,7 @@ bool IFeature_Dx11wDx12::Evaluate(ID3D11DeviceContext* InDeviceContext, NVSDK_NG
         LOG_DEBUG("Dispatch!!");
         // FSR-RR runs the before-SR pass itself, between its denoise and its upscale.
         if (dx12Feature != nullptr && dx12Feature->GetUpscalerType() != Upscaler::FSR_RR)
-            DlssNr::EvaluateBeforeUpscale(cmdList, InParameters, Dx12CommandQueue, _frameCount);
+            DlssNr::EvaluateBeforeUpscale(cmdList, InParameters, dx12Feature.get(), Dx12CommandQueue, _frameCount);
         dx12EvalResult = dx12Feature->Evaluate(cmdList, InParameters);
         DlssNr::AmdBridge::Restore(InParameters);
 
@@ -572,7 +572,7 @@ bool IFeature_Dx11wDx12::Evaluate(ID3D11DeviceContext* InDeviceContext, NVSDK_NG
 
         if (dx12EvalResult && Config::Instance()->DlssNrEnabled.value_or_default())
         {
-            DlssNr::EvaluateAfterUpscale(cmdList, InParameters, Dx12CommandQueue,
+            DlssNr::EvaluateAfterUpscale(cmdList, InParameters, dx12Feature.get(), Dx12CommandQueue,
                                          dx12Feature->GetUpscalerType() == Upscaler::DLSSD, _frameCount);
 
             // Asked only after the D3D12 path has had its turn. Probing first would have made a D3D11

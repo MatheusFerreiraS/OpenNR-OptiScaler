@@ -21,6 +21,8 @@
 // per rendered frame. Here it is a lookup on the feature handle.
 class Config;
 
+class IFeature;
+
 namespace DlssNr
 {
 // The ceiling on how many times the model runs over one frame. The array of extra features, the
@@ -65,13 +67,14 @@ std::string SerializePassOverrides(const std::array<PassTuning, kMaxPasses>& pas
 // game never does -- so without this the pass runs and never reports what it cost.
 // forcePost identifies an RR feature: selects ApplyAfterRR, RRPasses and RRWorkingScale.
 // Do not set it for ordinary SR fallback; that decision is made from Color's active subrect.
-void EvaluateAfterUpscale(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* params,
+// feature is the upscaler of this evaluate, null when there is none of ours.
+void EvaluateAfterUpscale(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* params, IFeature* feature,
                           ID3D12CommandQueue* timingQueue = nullptr, bool forcePost = false,
                           unsigned long long submissionEpoch = 0);
 
 // Runs the same pass over Color immediately before Super Resolution consumes it. The call is a no-op
 // unless RunBeforeSR is enabled. Color is returned in its original readable state.
-void EvaluateBeforeUpscale(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* params,
+void EvaluateBeforeUpscale(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* params, IFeature* feature,
                            ID3D12CommandQueue* timingQueue = nullptr, unsigned long long submissionEpoch = 0);
 
 // The same pass, run on the frame the upscaler is about to read rather than on the one it wrote.
@@ -91,15 +94,15 @@ ID3D12Resource* PreUpscaleResult();
 // Everything the model needs beyond the two frames -- depth, motion vectors, the create flags, the
 // reset -- still comes from the parameter block, because those are the game's and unchanged by where
 // the stage sits. Answers whether the edit reached dest; false leaves dest untouched.
-bool EvaluateStage(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* params, ID3D12Resource* source,
-                   ID3D12Resource* dest, ID3D12CommandQueue* timingQueue = nullptr);
+bool EvaluateStage(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* params, IFeature* feature,
+                   ID3D12Resource* source, ID3D12Resource* dest, ID3D12CommandQueue* timingQueue = nullptr);
 
 // FSR-RR denoises and enlarges in two dispatches, so under it the before-SR placement of the AMD runtimes runs
 // between them: on the composed, denoised colour at render resolution rather than on the title's noisy one.
 // composed must be in NON_PIXEL_SHADER_RESOURCE (or ColorResourceBarrier's state). Returns the surface the
 // upscale should read instead, in that same state, or null when the pass did not run. The block's Color is the
 // title's again on return.
-ID3D12Resource* EvaluateAfterDenoise(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* params,
+ID3D12Resource* EvaluateAfterDenoise(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* params, IFeature* feature,
                                      ID3D12Resource* composed);
 
 // The surface the stage before this one should write, matched to the frame this one will write.

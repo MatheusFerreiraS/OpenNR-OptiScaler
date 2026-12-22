@@ -579,7 +579,7 @@ bool IFeature_Dx12::Evaluate(ID3D12GraphicsCommandList* InCommandList, NVSDK_NGX
                              // Dispatch
                              [&](ID3D12Resource* input, ID3D12Resource* output) -> bool
                              {
-                                 if (DlssNr::EvaluateStage(InCommandList, InParameters, input, output))
+                                 if (DlssNr::EvaluateStage(InCommandList, InParameters, this, input, output))
                                      return true;
 
                                  // A pass that declines leaves the frame where it is, so the enlargement still has

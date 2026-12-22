@@ -916,8 +916,8 @@ void ReleaseForPresent()
                  GetTickCount64() - start);
 }
 
-static bool Run(ID3D12GraphicsCommandList* cmd, NVSDK_NGX_Parameter* params, ID3D12CommandQueue* q, bool afterUpscale,
-                ID3D12Resource** outResult)
+static bool Run(ID3D12GraphicsCommandList* cmd, NVSDK_NGX_Parameter* params, IFeature* feature, ID3D12CommandQueue* q,
+                bool afterUpscale, ID3D12Resource** outResult)
 {
     if (outResult)
         *outResult = nullptr;
@@ -1098,10 +1098,13 @@ static bool Run(ID3D12GraphicsCommandList* cmd, NVSDK_NGX_Parameter* params, ID3
     UINT renderWidth = 0, renderHeight = 0;
     params->Get(NVSDK_NGX_Parameter_DLSS_Render_Subrect_Dimensions_Width, &renderWidth);
     params->Get(NVSDK_NGX_Parameter_DLSS_Render_Subrect_Dimensions_Height, &renderHeight);
+    // Not the block's OutWidth/OutHeight: GetOptimalSettings writes the render size there, and Streamline calls it on
+    // the block it evaluates with (The Witcher 3 in a cutscene).
+    const UINT outputWidth = feature ? feature->DisplayWidth() : 0, outputHeight = feature ? feature->DisplayHeight() : 0;
     if (afterUpscale)
     {
-        params->Get(NVSDK_NGX_Parameter_OutWidth, &f.width);
-        params->Get(NVSDK_NGX_Parameter_OutHeight, &f.height);
+        f.width = outputWidth;
+        f.height = outputHeight;
         f.guideWidth = renderWidth;
         f.guideHeight = renderHeight;
     }
@@ -1113,9 +1116,9 @@ static bool Run(ID3D12GraphicsCommandList* cmd, NVSDK_NGX_Parameter* params, ID3
     if (f.colour)
     {
         const auto extent = f.colour->GetDesc();
-        if (!f.width)
+        if (!f.width || (afterUpscale && f.width > extent.Width))
             f.width = static_cast<UINT>(extent.Width);
-        if (!f.height)
+        if (!f.height || (afterUpscale && f.height > extent.Height))
             f.height = extent.Height;
     }
     if (afterUpscale && (!f.guideWidth || !f.guideHeight) && f.depth)
@@ -1160,12 +1163,9 @@ static bool Run(ID3D12GraphicsCommandList* cmd, NVSDK_NGX_Parameter* params, ID3
     }
     if (haveFlags && !(flags & NVSDK_NGX_DLSS_Feature_Flags_MVLowRes) && f.motion)
     {
-        params->Get(NVSDK_NGX_Parameter_OutWidth, &f.motionWidth);
-        params->Get(NVSDK_NGX_Parameter_OutHeight, &f.motionHeight);
-        if (!f.motionWidth)
-            f.motionWidth = static_cast<UINT>(f.motion->GetDesc().Width);
-        if (!f.motionHeight)
-            f.motionHeight = f.motion->GetDesc().Height;
+        const auto extent = f.motion->GetDesc();
+        f.motionWidth = outputWidth && outputWidth < extent.Width ? outputWidth : static_cast<UINT>(extent.Width);
+        f.motionHeight = outputHeight && outputHeight < extent.Height ? outputHeight : extent.Height;
     }
     // Let SR finish its reconfiguration before rebuilding the private HIP model.
     // Do not retain or replay the old image while input sizes are settling.
@@ -1583,15 +1583,15 @@ static bool Run(ID3D12GraphicsCommandList* cmd, NVSDK_NGX_Parameter* params, ID3
     return true;
 }
 
-bool Before(ID3D12GraphicsCommandList* cmd, NVSDK_NGX_Parameter* params, ID3D12CommandQueue* q)
+bool Before(ID3D12GraphicsCommandList* cmd, NVSDK_NGX_Parameter* params, IFeature* feature, ID3D12CommandQueue* q)
 {
-    return Run(cmd, params, q, false, nullptr);
+    return Run(cmd, params, feature, q, false, nullptr);
 }
 
-bool After(ID3D12GraphicsCommandList* cmd, NVSDK_NGX_Parameter* params, ID3D12CommandQueue* q,
+bool After(ID3D12GraphicsCommandList* cmd, NVSDK_NGX_Parameter* params, IFeature* feature, ID3D12CommandQueue* q,
            ID3D12Resource** outResult)
 {
-    return Run(cmd, params, q, true, outResult);
+    return Run(cmd, params, feature, q, true, outResult);
 }
 bool HasReplacement(NVSDK_NGX_Parameter* params) { return params && replacedParams == params && originalColour; }
 void Restore(NVSDK_NGX_Parameter* params)

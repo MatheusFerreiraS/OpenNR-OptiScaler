@@ -2456,7 +2456,7 @@ bool IFeature_VkwDx12::Evaluate(VkCommandBuffer InCmdBuffer, NVSDK_NGX_Parameter
         LOG_DEBUG("Dispatch!!");
         // FSR-RR runs the before-SR pass itself, between its denoise and its upscale.
         if (dx12Feature != nullptr && dx12Feature->GetUpscalerType() != Upscaler::FSR_RR)
-            DlssNr::EvaluateBeforeUpscale(cmdList, InParameters, Dx12CommandQueue, _frameCount);
+            DlssNr::EvaluateBeforeUpscale(cmdList, InParameters, dx12Feature.get(), Dx12CommandQueue, _frameCount);
         dx12EvalResult = dx12Feature->Evaluate(cmdList, InParameters);
         DlssNr::AmdBridge::Restore(InParameters);
 
@@ -2472,7 +2472,7 @@ bool IFeature_VkwDx12::Evaluate(VkCommandBuffer InCmdBuffer, NVSDK_NGX_Parameter
         }
 
         if (dx12EvalResult && Config::Instance()->DlssNrEnabled.value_or_default())
-            DlssNr::EvaluateAfterUpscale(cmdList, InParameters, Dx12CommandQueue,
+            DlssNr::EvaluateAfterUpscale(cmdList, InParameters, dx12Feature.get(), Dx12CommandQueue,
                                          dx12Feature->GetUpscalerType() == Upscaler::DLSSD, _frameCount);
 
     } while (false);

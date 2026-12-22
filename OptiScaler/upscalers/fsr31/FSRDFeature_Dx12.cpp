@@ -1713,7 +1713,7 @@ bool FSRDFeatureDx12::EvaluateInternal(ID3D12GraphicsCommandList* InCommandList,
                                       : D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
 
             ResourceBarrier(InCommandList, InColor, InState, handOver);
-            ID3D12Resource* edited = DlssNr::EvaluateAfterDenoise(InCommandList, InParameters, InColor);
+            ID3D12Resource* edited = DlssNr::EvaluateAfterDenoise(InCommandList, InParameters, this, InColor);
             ResourceBarrier(InCommandList, InColor, handOver, InState);
 
             if (edited != nullptr)
