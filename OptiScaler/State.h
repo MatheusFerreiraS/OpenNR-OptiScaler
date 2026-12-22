@@ -410,7 +410,8 @@ class State
 
     // Spoofing
     // For DXVK, it calls DXGI which cause softlock
-    bool skipDxgiLoadChecks = false;
+    // Per thread: while GPU detection had it on, the game got adapters without our hooks, so without the spoofing
+    inline static thread_local bool skipDxgiLoadChecks = false;
     bool skipParentWrapping = false;
 
     // quirks
