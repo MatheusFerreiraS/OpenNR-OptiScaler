@@ -11060,8 +11060,8 @@ void MenuCommon::RenderActiveImageSettings(RenderMenuContext& ctx)
                     if (ImGui::Combo("Model", &optiModel, optiModels, IM_ARRAYSIZE(optiModels)))
                         config->OptiSharpenModel = optiModel;
 
-                    ShowTooltip("Natural D10 (default): Natural sharpening.\n"
-                                "Crisp D10 p50: Stronger.\n"
+                    ShowTooltip("Natural D10: Natural sharpening.\n"
+                                "Crisp D10 p50 (default, fp16 packed): Stronger.\n"
                                 "(fp16 packed): The same networks in half precision, written for packed math.\n"
                                 "Faster on Dx12 / Vulkan, Dx11 runs them in fp32.\n"
                                 "All use a 25 tap (5x5) window and overshoot the local range by up to 15%.\n"

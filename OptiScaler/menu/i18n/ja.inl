@@ -1167,7 +1167,7 @@
 { "Native resolution? You must be joking", "ネイティブ解像度？ご冗談でしょう" },
 { "Natural", "ナチュラル" },
 { "Natural D10", "Natural D10" },
-{ "Natural D10 (default): Natural sharpening.\nCrisp D10 p50: Stronger.\n(fp16 packed): The same networks in half precision, written for packed math.\nFaster on Dx12 / Vulkan, Dx11 runs them in fp32.\nAll use a 25 tap (5x5) window and overshoot the local range by up to 15%.\nEach model scales the strength, the top of the slider is its best point.", "Natural D10（デフォルト）：自然なシャープ化。\nCrisp D10 p50：より強い。\n(fp16 packed)：同じネットワークを半精度で、packed math 向けに記述。\nDx12 / Vulkan で高速、Dx11 では fp32 で実行。\nすべて 25 タップ（5x5）の窓を使い、局所範囲を最大 15% 超えます。\n各モデルが強度をスケールし、スライダーの上限が最適点です。" },
+{ "Natural D10: Natural sharpening.\nCrisp D10 p50 (default, fp16 packed): Stronger.\n(fp16 packed): The same networks in half precision, written for packed math.\nFaster on Dx12 / Vulkan, Dx11 runs them in fp32.\nAll use a 25 tap (5x5) window and overshoot the local range by up to 15%.\nEach model scales the strength, the top of the slider is its best point.", "Natural D10：自然なシャープ化。\nCrisp D10 p50（デフォルト、fp16 packed）：より強い。\n(fp16 packed)：同じネットワークを半精度で、packed math 向けに記述。\nDx12 / Vulkan で高速、Dx11 では fp32 で実行。\nすべて 25 タップ（5x5）の窓を使い、局所範囲を最大 15% 超えます。\n各モデルが強度をスケールし、スライダーの上限が最適点です。" },
 { "Natural D10 (fp16 packed)", "Natural D10 (fp16 packed)" },
 { "Natural and Cinematic: the network's answer is graded afterwards, as NVIDIA's DLL\ndoes, so the two styles look apart. Off gives the picture they had before (little\ndifference in some games). Standard is not graded. No rebuild.", "ナチュラルとシネマティック：NVIDIA の DLL と同じく、ネットワークの出力を後から\nグレーディングするので、2 つのスタイルの違いが見えます。オフにすると以前の映像に\n戻ります（ゲームによっては差はわずか）。スタンダードはグレーディングされません。\n再ビルドなし。" },
 { "Near: %.1f Far: %.1f", "Near: %.1f Far: %.1f" },

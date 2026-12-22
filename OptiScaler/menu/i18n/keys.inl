@@ -1177,7 +1177,7 @@
 "Native resolution? You must be joking",
 "Natural",
 "Natural D10",
-"Natural D10 (default): Natural sharpening.\nCrisp D10 p50: Stronger.\n(fp16 packed): The same networks in half precision, written for packed math.\nFaster on Dx12 / Vulkan, Dx11 runs them in fp32.\nAll use a 25 tap (5x5) window and overshoot the local range by up to 15%.\nEach model scales the strength, the top of the slider is its best point.",
+"Natural D10: Natural sharpening.\nCrisp D10 p50 (default, fp16 packed): Stronger.\n(fp16 packed): The same networks in half precision, written for packed math.\nFaster on Dx12 / Vulkan, Dx11 runs them in fp32.\nAll use a 25 tap (5x5) window and overshoot the local range by up to 15%.\nEach model scales the strength, the top of the slider is its best point.",
 "Natural D10 (fp16 packed)",
 "Natural and Cinematic: the network's answer is graded afterwards, as NVIDIA's DLL\ndoes, so the two styles look apart. Off gives the picture they had before (little\ndifference in some games). Standard is not graded. No rebuild.",
 "Near: %.1f Far: %.1f",

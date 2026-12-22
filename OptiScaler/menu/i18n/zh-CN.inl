@@ -1167,7 +1167,7 @@
 { "Native resolution? You must be joking", "原生分辨率？你在开玩笑吧" },
 { "Natural", "自然" },
 { "Natural D10", "Natural D10" },
-{ "Natural D10 (default): Natural sharpening.\nCrisp D10 p50: Stronger.\n(fp16 packed): The same networks in half precision, written for packed math.\nFaster on Dx12 / Vulkan, Dx11 runs them in fp32.\nAll use a 25 tap (5x5) window and overshoot the local range by up to 15%.\nEach model scales the strength, the top of the slider is its best point.", "Natural D10（默认）：自然锐化。\nCrisp D10 p50：更强。\n(fp16 packed)：同样的网络，半精度，为 packed math 编写。\n在 Dx12 / Vulkan 上更快，Dx11 以 fp32 运行。\n均使用 25 采样（5x5）窗口，最多超出局部范围 15%。\n每个模型会缩放强度，滑块最大处是其最佳点。" },
+{ "Natural D10: Natural sharpening.\nCrisp D10 p50 (default, fp16 packed): Stronger.\n(fp16 packed): The same networks in half precision, written for packed math.\nFaster on Dx12 / Vulkan, Dx11 runs them in fp32.\nAll use a 25 tap (5x5) window and overshoot the local range by up to 15%.\nEach model scales the strength, the top of the slider is its best point.", "Natural D10：自然锐化。\nCrisp D10 p50（默认，fp16 packed）：更强。\n(fp16 packed)：同样的网络，半精度，为 packed math 编写。\n在 Dx12 / Vulkan 上更快，Dx11 以 fp32 运行。\n均使用 25 采样（5x5）窗口，最多超出局部范围 15%。\n每个模型会缩放强度，滑块最大处是其最佳点。" },
 { "Natural D10 (fp16 packed)", "Natural D10 (fp16 packed)" },
 { "Natural and Cinematic: the network's answer is graded afterwards, as NVIDIA's DLL\ndoes, so the two styles look apart. Off gives the picture they had before (little\ndifference in some games). Standard is not graded. No rebuild.", "“自然”和“电影感”：网络的结果之后会再调色，和 NVIDIA 的 DLL 一样，\n这样两种风格才有区别。关闭则得到它们以前的画面\n（在某些游戏中差别很小）。“标准”不调色。无需重建。" },
 { "Near: %.1f Far: %.1f", "近：%.1f 远：%.1f" },
