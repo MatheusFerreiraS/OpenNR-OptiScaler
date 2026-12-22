@@ -204,7 +204,11 @@ bool FeatureProvider_Dx12::ChangeFeature(Upscaler upscaler, ID3D12Device* device
                                   CustomProviders::Selected(API::DX12, state.newBackend).empty() &&
                                   !(rayReconstruction && !Nvngx_RR::SelectedName(API::DX12).empty());
     const bool recreate = state.newBackend == Upscaler::Reset;
-    if (recreate || dlssOnNonCapable)
+    // A recreated OpenRR stays OpenRR; the config only names Super Resolution upscalers
+    if (recreate && contextData->featureID == NVSDK_NGX_Feature_RayReconstruction &&
+        contextData->featureKey == Upscaler::OpenNrRr)
+        state.newBackend = Upscaler::OpenNrRr;
+    else if (recreate || dlssOnNonCapable)
         state.newBackend = cfg.Dx12Upscaler.value_or_default();
 
     if (contextData->featureID == NVSDK_NGX_Feature_RayReconstruction)
