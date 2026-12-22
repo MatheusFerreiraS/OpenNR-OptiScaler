@@ -1373,7 +1373,7 @@ static VkResult hkvkCreateDevice(VkPhysicalDevice physicalDevice, const VkDevice
 
     // The previous device's, the AntiLag output would call it with this one
     if (result == VK_SUCCESS && !State::Instance().vulkanSkipHooks && !State::Instance().creatingD3DDevice &&
-        !IsDxgiBackedCaller(_ReturnAddress()) && !antiLagFeatureEnabled)
+        getPhysicalDeviceFeatures2 != nullptr && !IsDxgiBackedCaller(_ReturnAddress()) && !antiLagFeatureEnabled)
         VulkanHooks::o_vkAntiLagUpdateAMD = nullptr;
 
     // The driver's VK_NV_low_latency2, only there when the device has it enabled
