@@ -4422,15 +4422,16 @@ void MenuCommon::RenderUpscalerPicker(RenderMenuContext& ctx)
     ImGui::PushItemWidth(150.0f * menuResScale);
 
     const bool usesDlssd = currentFeature->GetUpscalerType() == Upscaler::DLSSD;
-    const bool usesRr = usesDlssd || currentFeature->GetUpscalerType() == Upscaler::FSR_RR ||
+    const bool rayReconstruction = state.rrHandles.contains(currentFeature->Handle()->Id);
+    // Fell back to FSR 2.1.2 where nothing in Ray Reconstruction's own combo can take it
+    const bool rrFellBack = rayReconstruction && !Nvngx_RR::DlssdAvailable() &&
+                            !config->RRAllowRegularUpscalers.value_or_default();
+    const bool usesRr = usesDlssd || rrFellBack || currentFeature->GetUpscalerType() == Upscaler::FSR_RR ||
                         currentFeature->GetUpscalerType() == Upscaler::OpenNrRr;
     // Vulkan keeps the game's Ray Reconstruction request in vkFeatureIsRr, also while FSR or XeSS runs it
     const bool vkRr = state.api == Vulkan && state.vkFeatureIsRr;
-    const bool rayReconstruction = state.rrHandles.contains(currentFeature->Handle()->Id);
-    // Fell back to FSR 2.1.2 where no DLSSD can take it: its own combo would be empty
-    const bool rrFellBack = rayReconstruction && !Nvngx_RR::DlssdAvailable() && !Nvngx_RR::Regular().has_value();
     const bool rrOnAmd =
-        primaryGpu.vendorId != VendorId::Nvidia && ((state.api == DX12 && (usesRr || rrFellBack)) || vkRr);
+        primaryGpu.vendorId != VendorId::Nvidia && ((state.api == DX12 && usesRr) || vkRr);
     std::string openNrRrReason;
     const bool openNrRrOffered =
         rrOnAmd && (state.api == DX12 ? OpenNrRrOffered(&openNrRrReason) : OpenNrRrOfferedVk(&openNrRrReason));
