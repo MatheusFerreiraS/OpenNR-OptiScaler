@@ -82,4 +82,5 @@ template <typename FeatureType> struct ContextData
     bool createParamsFromGame = false; // The game's table, never destroyed by Opti
     int changeBackendCounter = 0;
     UINT64 lastEvalFrame = 0;
+    bool givenUp = false; // No backend started, said once
 };

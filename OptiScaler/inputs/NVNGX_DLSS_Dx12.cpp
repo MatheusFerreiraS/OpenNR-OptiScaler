@@ -1184,7 +1184,7 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_GetFeatureRequirements(
     return NVSDK_NGX_Result_FAIL_FeatureNotSupported;
 }
 
-// [OpenSR] ShowInput: the game's colour, unscaled, over the bottom left of the output
+// The game's colour, unscaled, over the bottom left of the output: [OpenSR] ShowInput and a feature that could not start
 static void ShowInput(ID3D12GraphicsCommandList* list, const NVSDK_NGX_Parameter* params, uint32_t width, uint32_t height)
 {
     ID3D12Resource* color = nullptr;
@@ -1338,13 +1338,28 @@ static NVSDK_NGX_Result TryEvaluateOptiFeature(ID3D12GraphicsCommandList* InCmdL
 
     if (!feature->IsInited() && configuredBackend != Upscaler::FSR21)
     {
+        // Ray Reconstruction's last fallback isn't retried: the game's image goes to the output, unscaled
+        if (rayReconstruction && !Nvngx_RR::InitFailed(feature))
+        {
+            if (!std::exchange(ctxData.givenUp, true))
+            {
+                LOG_ERROR("Feature '{}' failed to initialize, nothing left to try", feature->Name());
+                ImGui::InsertNotification({ ImGuiToastType::Error, 10000, "Upscaler failed to run!" });
+            }
+
+            ShowInput(InCmdList, InParameters, feature->RenderWidth(), feature->RenderHeight());
+
+            if (shouldRestoreSigs)
+                D3D12Hooks::RestoreRoot(InCmdList);
+
+            D3D12Hooks::SetRootSignatureTracking(true);
+
+            return NVSDK_NGX_Result_Success;
+        }
+
         LOG_WARN("Feature '{}' failed to initialize", feature->Name());
 
-        if (rayReconstruction)
-        {
-            Nvngx_RR::InitFailed(feature);
-        }
-        else
+        if (!rayReconstruction)
         {
             ImGui::InsertNotification({ ImGuiToastType::Warning, 10000, "Falling back to FSR 2.1.2" });
             state.newBackend = Upscaler::FSR21;
