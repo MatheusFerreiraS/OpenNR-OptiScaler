@@ -204,7 +204,11 @@ bool FeatureProvider_Dx12::ChangeFeature(Upscaler upscaler, ID3D12Device* device
                                   CustomProviders::Selected(API::DX12, state.newBackend).empty() &&
                                   !(rayReconstruction && !Nvngx_RR::SelectedName(API::DX12).empty());
     const bool recreate = state.newBackend == Upscaler::Reset;
-    if (recreate || dlssOnNonCapable)
+    // A recreated OpenRR stays OpenRR; the config only names Super Resolution upscalers
+    if (recreate && contextData->featureID == NVSDK_NGX_Feature_RayReconstruction &&
+        contextData->featureKey == Upscaler::OpenNrRr)
+        state.newBackend = Upscaler::OpenNrRr;
+    else if (recreate || dlssOnNonCapable)
         state.newBackend = cfg.Dx12Upscaler.value_or_default();
 
     if (contextData->featureID == NVSDK_NGX_Feature_RayReconstruction)
@@ -453,9 +457,17 @@ bool FeatureProvider_Dx12::ChangeFeature(Upscaler upscaler, ID3D12Device* device
                     contextData->featureKey = backend;
                 }
             }
+            else if (backend == Upscaler::FSR_RR)
+            {
+                // As at creation: OpenRR when it can run (not one that stopped this session), else FSR 2.1.2
+                backend = OpenNrRr::SplitReady() && OpenNrRr::Usable(device->GetAdapterLuid()) ? Upscaler::OpenNrRr
+                                                                                               : Upscaler::FSR21;
+                contextData->featureKey = backend;
+                ImGui::InsertNotification({ ImGuiToastType::Warning, 10000, "FSR-RR did not start, see the log" });
+            }
             else if (rayReconstruction)
             {
-                // FSR-RR or a regular upscaler failed for ray reconstruction, it isn't retried
+                // A regular upscaler failed for ray reconstruction, it isn't retried
                 state.changeBackend[handleId] = false;
                 return false;
             }

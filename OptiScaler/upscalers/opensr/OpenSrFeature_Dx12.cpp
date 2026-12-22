@@ -619,7 +619,8 @@ bool OpenSrFeatureDx12::EvaluateInternal(ID3D12GraphicsCommandList* InCommandLis
         return false;
     }
 
-    // The states FSR assumes: inputs readable by compute, output a UAV; the INI's barriers say otherwise, and Unreal
+    // The states FSR assumes: inputs readable by compute, output a UAV (Evaluate already moved the game's there); the
+    // INI's barriers say otherwise for the inputs, and Unreal
     // keeps the colour as a render target and the motion vectors as a UAV. The AMD NR replacement colour is already
     // readable and is never moved.
     const bool unreal = state.NVNGX_Engine == NVSDK_NGX_ENGINE_TYPE_UNREAL || state.gameEngine == GameEngineType::Unreal ||
@@ -631,7 +632,6 @@ bool OpenSrFeatureDx12::EvaluateInternal(ID3D12GraphicsCommandList* InCommandLis
     const auto motionState = Barrier(cfg.MVResourceBarrier, unreal ? uav : read);
     const auto depthState = Barrier(cfg.DepthResourceBarrier, read);
     const auto exposureState = Barrier(cfg.ExposureResourceBarrier, read);
-    const auto outputState = Barrier(cfg.OutputResourceBarrier, uav);
 
     OsrFrame frame {};
     frame.size = sizeof(frame);
@@ -698,8 +698,7 @@ bool OpenSrFeatureDx12::EvaluateInternal(ID3D12GraphicsCommandList* InCommandLis
     const Move moves[] = { { color, colorState, read },
                            { motion, motionState, read },
                            { depth, depthState, read },
-                           { exposure, exposureState, read },
-                           { output, outputState, uav } };
+                           { exposure, exposureState, read } };
     for (const auto& m : moves)
         if (m.resource != nullptr && m.from != m.to)
             ResourceBarrier(InCommandList, m.resource, m.from, m.to);
