@@ -619,11 +619,11 @@ bool OpenSrFeatureDx12::EvaluateInternal(ID3D12GraphicsCommandList* InCommandLis
         return false;
     }
 
-    // The states FSR assumes: inputs readable by compute, output a UAV; the INI's barriers say otherwise, and Unreal
-    // keeps the colour as a render target and the motion vectors as a UAV. The AMD NR replacement colour is already
-    // readable and is never moved.
-    const bool unreal = state.NVNGX_Engine == NVSDK_NGX_ENGINE_TYPE_UNREAL || state.gameEngine == GameEngineType::Unreal ||
-                        state.gameQuirks & GameQuirk::ForceUnrealEngine;
+    // The states FSR assumes: inputs readable by compute, output a UAV; the INI's barriers say otherwise, and a game
+    // that names Unreal to NGX keeps the colour as a render target and the motion vectors as a UAV. The AMD NR
+    // replacement colour is already readable and is never moved.
+    const bool unreal =
+        state.NVNGX_Engine == NVSDK_NGX_ENGINE_TYPE_UNREAL || state.gameQuirks & GameQuirk::ForceUnrealEngine;
     const auto read = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
     const auto uav = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
     const bool amdReplacement = DlssNr::AmdBridge::HasReplacement(InParameters);
