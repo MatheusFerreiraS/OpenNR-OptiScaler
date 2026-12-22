@@ -265,6 +265,23 @@ static bool IsCurrentSwapchain(IDXGISwapChain* swapchain)
     return state.currentSwapchain == swapchain || state.currentWrappedSwapchain == swapchain;
 }
 
+// Another window's swapchain takes the place when it is created and leaves it empty when released: the one the game
+// goes on using takes it back. With an FG swapchain the place follows the FG library
+static void TakeEmptyPlace(IDXGISwapChain* swapchain, IDXGISwapChain* real)
+{
+    auto& state = State::Instance();
+
+    if (state.currentSwapchain != nullptr || state.currentWrappedSwapchain != nullptr || state.currentFG != nullptr ||
+        state.swapchainInteropApi != SwapchainInteropApi::None)
+        return;
+
+    LOG_INFO("Swapchain {:X} is the current one again", (size_t) swapchain);
+
+    state.currentSwapchain = swapchain;
+    state.currentWrappedSwapchain = swapchain;
+    state.currentRealSwapchain = real;
+}
+
 // Game's output, the FG library's swapchain on the FG window included
 static bool IsGameOutput(IDXGISwapChain* swapchain, HWND hwnd)
 {
@@ -1387,6 +1404,8 @@ HRESULT STDMETHODCALLTYPE WrappedIDXGISwapChain4::Present(UINT SyncInterval, UIN
 
     if ((Flags & DXGI_PRESENT_TEST) == 0)
     {
+        TakeEmptyPlace(this, _real);
+
         auto isCurrent = IsCurrentSwapchain(this) || State::Instance().currentSwapchain == nullptr;
         result = LocalPresent(_real, SyncInterval, Flags, nullptr, _device, _handle, _uwp, isCurrent);
 
@@ -1414,6 +1433,8 @@ HRESULT STDMETHODCALLTYPE WrappedIDXGISwapChain4::SetFullscreenState(BOOL Fullsc
 {
     LOG_DEBUG("Fullscreen: {}, pTarget: {:X}, Caller: {}", Fullscreen, (size_t) pTarget,
               Util::WhoIsTheCaller(_ReturnAddress()));
+
+    TakeEmptyPlace(this, _real);
 
     HRESULT result = S_OK;
 
@@ -1470,6 +1491,8 @@ HRESULT STDMETHODCALLTYPE WrappedIDXGISwapChain4::ResizeBuffers(UINT BufferCount
                                                                 DXGI_FORMAT NewFormat, UINT SwapChainFlags)
 {
     LOG_DEBUG("");
+
+    TakeEmptyPlace(this, _real);
 
     // Owner 7 is a mode switch waiting for the window to handle this resize
     // Unlock the locked FG, currentFG can change meanwhile
@@ -1711,6 +1734,8 @@ HRESULT STDMETHODCALLTYPE WrappedIDXGISwapChain4::Present1(UINT SyncInterval, UI
 
     if ((Flags & DXGI_PRESENT_TEST) == 0)
     {
+        TakeEmptyPlace(this, _real);
+
         auto isCurrent = IsCurrentSwapchain(this) || State::Instance().currentSwapchain == nullptr;
         result = LocalPresent(_real1, SyncInterval, Flags, pPresentParameters, _device, _handle, _uwp, isCurrent);
 
@@ -1849,6 +1874,8 @@ static void LogSwapchainColourSpaceScale(DXGI_COLOR_SPACE_TYPE ColorSpace)
 
 HRESULT STDMETHODCALLTYPE WrappedIDXGISwapChain4::SetColorSpace1(DXGI_COLOR_SPACE_TYPE ColorSpace)
 {
+    TakeEmptyPlace(this, _real);
+
     auto result = _real3->SetColorSpace1(ColorSpace);
 
     if (SUCCEEDED(result) && IsGameOutput(this, _handle))
@@ -1872,6 +1899,8 @@ HRESULT STDMETHODCALLTYPE WrappedIDXGISwapChain4::ResizeBuffers1(UINT BufferCoun
                                                                  IUnknown* const* ppPresentQueue)
 {
     LOG_DEBUG("");
+
+    TakeEmptyPlace(this, _real);
 
     // Owner 7 is a mode switch waiting for the window to handle this resize
     // Unlock the locked FG, currentFG can change meanwhile
