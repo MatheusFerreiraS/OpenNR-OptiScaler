@@ -706,6 +706,7 @@
 { "FSR FG Settings", "Setări FSR FG" },
 { "FSR hooks", "Hook-uri FSR" },
 { "FSR-RR Advanced Settings", "Setări avansate FSR-RR" },
+{ "FSR-RR did not start, see the log", "FSR-RR nu a pornit, vezi jurnalul" },
 { "FSR3/4-FG, RDNA4 autoupgrades to FSR4-FG\n\nFSR4-FG sometimes better/worse than XeFG", "FSR3/4-FG, RDNA4 trece automat la FSR4-FG\n\nFSR4-FG e uneori mai bun/mai slab decât XeFG" },
 { "FSR4 DP4a wenETA, AMD plz", "FSR4 DP4a wenETA, AMD plz" },
 { "FSR4 Model", "Model FSR4" },

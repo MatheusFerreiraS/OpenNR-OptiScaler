@@ -714,6 +714,7 @@
 "FSR FG Settings",
 "FSR hooks",
 "FSR-RR Advanced Settings",
+"FSR-RR did not start, see the log",
 "FSR3/4-FG, RDNA4 autoupgrades to FSR4-FG\n\nFSR4-FG sometimes better/worse than XeFG",
 "FSR4 DP4a wenETA, AMD plz",
 "FSR4 Model",
