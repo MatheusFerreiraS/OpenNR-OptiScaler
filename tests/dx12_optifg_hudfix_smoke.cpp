@@ -5,7 +5,8 @@
 // Phases set the menu's options through the PDB: hudoff (FG on, HUDFix off), hudon (both on), hudalt (HUDFix finds the
 // frame on every other one only), hudgap (misses it on one in 8), hudrun (misses 4 in a row, finds the next 4), hudrc,
 // hudaltrc, hudgaprc, hudrunrc (the same with OpenFG's HUD recompose on), hudrace / offrace (every other frame presented
-// after the next one's upscaler was recorded, HUDFix on / off), off (FG off). Each prints the real and presented rates
+// after the next one's upscaler was recorded, HUDFix on / off), hudahead / offahead (every frame), hudpan / offpan (none),
+// these with uneven motion; off (FG off). Each prints the real and presented rates
 // and the spacing of the presents; dump compares generated frames with what they should show, from OpenFG's own dump
 // (openfg-dump): the still HUD with the real frame's, the scene (speed * 1.5 / x whole, x OpenFG's multiplier) with the
 // real frame's moved back to the last generated one.
@@ -59,7 +60,7 @@ static double Ms(Clock::duration d) { return std::chrono::duration<double, std::
 constexpr uint32_t W = 1920, H = 1080, RW = 1280, RH = 720, FRAMES = 2, BUFFERS = 3;
 
 static const char* kShaders = R"(
-cbuffer C : register(b0) { uint frame; uint loops; float speed; }
+cbuffer C : register(b0) { uint frame; uint loops; float speed; float pan; }
 RWTexture2D<float4> colour : register(u0);
 RWTexture2D<float> depth : register(u1);
 RWTexture2D<float2> motion : register(u2);
@@ -67,7 +68,7 @@ Texture2D<float4> src : register(t0);
 float hash(float2 p) { return frac(sin(dot(p, float2(127.1, 311.7))) * 43758.5453); }
 [numthreads(8, 8, 1)] void scene(uint3 id : SV_DispatchThreadID)
 {
-    float2 w = float2(id.xy) + float2(frame * speed, 0);
+    float2 w = float2(id.xy) + float2(pan, 0);
     float n = hash(floor(w / 24)), m = hash(floor(w / 7) + 9);
     colour[id.xy] = float4(0.15 + 0.5 * n, 0.1 + 0.4 * m, 0.3 + 0.3 * n * m, 1);
     depth[id.xy] = 0.02;
@@ -175,11 +176,12 @@ struct App
     NVSDK_NGX_Handle* handle = nullptr;
     UINT inc = 0, rinc = 0, loops = 0, every = 0; // HUDFix finds nothing on one frame in "every" (1: on 4 of every 8, in a row)
     bool* hudfix = nullptr;
-    bool race = false, late = false; // race: every other frame presented after the next one's upscaler was recorded
+    bool race = false, ahead = false, late = false; // every other / every frame presented after the next one's upscaler was recorded
+    bool uneven = false; // the scene moves 1x and 3x speed on alternate frames, so another frame's motion shows
     uint32_t frame = 0;
     double cap = 0;
     int multiplier = 2;
-    float speed = 6;
+    float speed = 6, pan = 0;
     Clock::time_point next = Clock::now();
     int failures = 0;
 
@@ -284,7 +286,7 @@ struct App
 
         D3D12_DESCRIPTOR_RANGE uav { D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 3, 0, 0, 0 }, srv { D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 0, 0, 0 };
         D3D12_ROOT_PARAMETER rp[3] {};
-        rp[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS, rp[0].Constants = { 0, 0, 3 };
+        rp[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS, rp[0].Constants = { 0, 0, 4 };
         rp[1].ParameterType = rp[2].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
         rp[1].DescriptorTable = { 1, &uav }, rp[2].DescriptorTable = { 1, &srv };
         D3D12_ROOT_SIGNATURE_DESC rsd { 3, rp };
@@ -378,10 +380,12 @@ struct App
         check(cl->Reset(ca[i], nullptr), "list reset");
         const auto UA = D3D12_RESOURCE_STATE_UNORDERED_ACCESS, SR = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
         const auto RT = D3D12_RESOURCE_STATE_RENDER_TARGET, PS = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
-        const uint32_t constants[3] { frame, loops, std::bit_cast<uint32_t>(speed) };
+        const float step = uneven && frame % 2 ? speed * 3 : speed;
+        pan += step;
+        const uint32_t constants[4] { frame, loops, std::bit_cast<uint32_t>(step), std::bit_cast<uint32_t>(pan) };
         cl->SetDescriptorHeaps(1, &srvs);
         cl->SetComputeRootSignature(root);
-        cl->SetComputeRoot32BitConstants(0, 3, constants, 0);
+        cl->SetComputeRoot32BitConstants(0, 4, constants, 0);
         cl->SetComputeRootDescriptorTable(1, srvs->GetGPUDescriptorHandleForHeapStart());
         for (auto* r : { colour, depth, motion })
             Barrier(r, SR, UA);
@@ -430,7 +434,7 @@ struct App
         ID3D12CommandList* l = cl;
         q->ExecuteCommandLists(1, &l);
         check(q->Signal(fence, done[i] = ++fv), "signal");
-        late = race && frame % 2 == 0;
+        late = ahead || (race && frame % 2 == 0);
         if (!late)
             check(sc->Present(0, DXGI_PRESENT_ALLOW_TEARING), "Present");
         ++frame;
@@ -445,16 +449,34 @@ struct App
         const size_t pitch = size_t(W) * 4;
         const auto panel = [](LONG x, LONG y) { return ((x / 3) ^ (y / 5)) % 3 == 0; };
         const auto thin = [](LONG x, LONG y) { x %= 16, y %= 24; return y >= 4 && y < 18 && (x < 2 || (x < 9 && (y == 4 || y == 10))); };
-        const LONG back = LONG(speed * W / RW / multiplier);
         for (int f = 1; f < 8; ++f)
         {
             const auto dir = run / ("f" + std::to_string(f));
             const auto g = ReadAll(dir / "out_raw.bin"), r = ReadAll(dir / "bb_raw.bin");
-            if (g.size() < pitch * H || r.size() < pitch * H)
+            const auto before = uneven ? ReadAll(run / ("f" + std::to_string(f - 1)) / "bb_raw.bin") : r;
+            if (g.size() < pitch * H || r.size() < pitch * H || before.size() < pitch * H)
             {
                 printf("%-8s f%d dump missing (%zu, %zu bytes)\n", name, f, g.size(), r.size());
                 continue;
             }
+            // how far the scene moved since the previous dumped frame, from their pixels
+            LONG moved = LONG(speed * W / RW);
+            if (uneven)
+            {
+                double best = 1e9;
+                for (LONG k = 0; k <= 8; ++k)
+                {
+                    const LONG by = LONG(k * speed * W / RW);
+                    double e = 0;
+                    for (LONG x = by; x < LONG(W); ++x)
+                        for (int c = 0; c < 3; ++c)
+                            e += abs(int(r[600 * pitch + (x - by) * 4 + c]) - int(before[600 * pitch + x * 4 + c]));
+                    if (e / (W - by) < best)
+                        best = e / (W - by), moved = by;
+                }
+                printf("moved %2ld px, ", moved);
+            }
+            const LONG back = moved / multiplier;
             // the HUD's ink, the text's ink, the scene 64 px around both, the scene far from them
             double sum[4] {};
             size_t n[4] {}, same = 0;
@@ -488,9 +510,9 @@ struct App
     {
         SetConfig(L"FGEnabled", name != "off"); // IsFGEnabled for this input
         SetConfig(L"OpenFGEnabled", name != "off");
-        hudfix = SetConfig(L"FGHUDFix", name != "hudoff" && name != "offrace" && name != "off");
+        hudfix = SetConfig(L"FGHUDFix", name != "hudoff" && !name.starts_with("off"));
         every = name.starts_with("hudalt") ? 2 : name.starts_with("hudgap") ? 8 : name.starts_with("hudrun") ? 1 : 0;
-        race = name.ends_with("race");
+        race = name.ends_with("race"), ahead = name.ends_with("ahead"), uneven = race || ahead || name.ends_with("pan");
         SetConfig(L"OpenFGUiRecompose", name.ends_with("rc"));
         for (const auto t = Clock::now(); Ms(Clock::now() - t) < 3000;)
             Frame();
