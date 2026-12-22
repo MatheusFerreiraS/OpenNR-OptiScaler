@@ -15,11 +15,13 @@ typedef HRESULT (*PFN_GetDesc)(IDXGIAdapter* This, DXGI_ADAPTER_DESC* pDesc);
 typedef HRESULT (*PFN_GetDesc1)(IDXGIAdapter1* This, DXGI_ADAPTER_DESC1* pDesc);
 typedef HRESULT (*PFN_GetDesc2)(IDXGIAdapter2* This, DXGI_ADAPTER_DESC2* pDesc);
 typedef HRESULT (*PFN_GetDesc3)(IDXGIAdapter4* This, DXGI_ADAPTER_DESC3* pDesc);
+typedef HRESULT (*PFN_CheckInterfaceSupport)(IDXGIAdapter* This, REFGUID InterfaceName, LARGE_INTEGER* pUMDVersion);
 
 inline static PFN_GetDesc o_GetDesc = nullptr;
 inline static PFN_GetDesc1 o_GetDesc1 = nullptr;
 inline static PFN_GetDesc2 o_GetDesc2 = nullptr;
 inline static PFN_GetDesc3 o_GetDesc3 = nullptr;
+inline static PFN_CheckInterfaceSupport o_CheckInterfaceSupport = nullptr;
 
 inline static std::string toLower(std::string s)
 {
@@ -261,6 +263,40 @@ HRESULT DxgiSpoofing::hkGetDesc(IDXGIAdapter* This, DXGI_ADAPTER_DESC* pDesc)
     return result;
 }
 
+// Games read the driver version here: AMD's number beside the NVIDIA name is an ancient driver to them (Crimson Desert).
+// Only the game's exe gets the other number: our runtimes (whose ELF cache follows it) and AMD's need the real one.
+HRESULT DxgiSpoofing::hkCheckInterfaceSupport(IDXGIAdapter* This, REFGUID InterfaceName, LARGE_INTEGER* pUMDVersion)
+{
+    auto result = o_CheckInterfaceSupport(This, InterfaceName, pUMDVersion);
+
+    if (result != S_OK || pUMDVersion == nullptr || o_GetDesc == nullptr ||
+        Util::GetCallerModule(_ReturnAddress()) != GetModuleHandleW(nullptr))
+        return result;
+
+    auto config = Config::Instance();
+
+    if (!config->DxgiSpoofing.value_or_default() || SkipSpoofing() ||
+        config->SpoofedVendorId.value_or_default() != VendorId::Nvidia)
+        return result;
+
+    DXGI_ADAPTER_DESC desc {};
+    if (o_GetDesc(This, &desc) != S_OK || desc.VendorId == VendorId::Microsoft || desc.VendorId == VendorId::Nvidia ||
+        config->TargetVendorId.value_or(desc.VendorId) != desc.VendorId ||
+        config->TargetDeviceId.value_or(desc.DeviceId) != desc.DeviceId)
+        return result;
+
+    WORD v[4] {};
+    if (swscanf_s(config->SpoofedDriver.value_or_default().c_str(), L"%hu.%hu.%hu.%hu", &v[0], &v[1], &v[2], &v[3]) !=
+        4)
+        return result;
+
+    pUMDVersion->HighPart = MAKELONG(v[1], v[0]);
+    pUMDVersion->LowPart = MAKELONG(v[3], v[2]);
+    LOG_INFO("Driver version for the game: {}.{}.{}.{}", v[0], v[1], v[2], v[3]);
+
+    return result;
+}
+
 #pragma endregion
 
 #pragma region DXGI Attach methods
@@ -279,17 +315,19 @@ void DxgiSpoofing::AttachToAdapter(IUnknown* unkAdapter)
         return;
     }
 
-    if (o_GetDesc != nullptr && o_GetDesc1 != nullptr && o_GetDesc2 != nullptr && o_GetDesc3 != nullptr)
+    if (o_GetDesc != nullptr && o_GetDesc1 != nullptr && o_GetDesc2 != nullptr && o_GetDesc3 != nullptr &&
+        o_CheckInterfaceSupport != nullptr)
         return;
 
     // Adapters are hooked from any thread, concurrent Detours transactions fail
     static std::mutex attachMutex;
     std::scoped_lock lock(attachMutex);
 
-    if (o_GetDesc != nullptr && o_GetDesc1 != nullptr && o_GetDesc2 != nullptr && o_GetDesc3 != nullptr)
+    if (o_GetDesc != nullptr && o_GetDesc1 != nullptr && o_GetDesc2 != nullptr && o_GetDesc3 != nullptr &&
+        o_CheckInterfaceSupport != nullptr)
         return;
 
-    bool attached[4] = {};
+    bool attached[5] = {};
     PVOID* pVTable = *(PVOID**) unkAdapter;
 
     IDXGIAdapter* adapter = nullptr;
@@ -304,6 +342,14 @@ void DxgiSpoofing::AttachToAdapter(IUnknown* unkAdapter)
         o_GetDesc = (PFN_GetDesc) pVTable[8];
         DetourAttach(&(PVOID&) o_GetDesc, hkGetDesc);
         attached[0] = true;
+    }
+
+    if (o_CheckInterfaceSupport == nullptr && adapterOk)
+    {
+        LOG_DEBUG("Attach to CheckInterfaceSupport");
+        o_CheckInterfaceSupport = (PFN_CheckInterfaceSupport) pVTable[9];
+        DetourAttach(&(PVOID&) o_CheckInterfaceSupport, hkCheckInterfaceSupport);
+        attached[4] = true;
     }
 
     if (adapter != nullptr)
@@ -359,6 +405,8 @@ void DxgiSpoofing::AttachToAdapter(IUnknown* unkAdapter)
             o_GetDesc2 = nullptr;
         if (attached[3])
             o_GetDesc3 = nullptr;
+        if (attached[4])
+            o_CheckInterfaceSupport = nullptr;
     }
 }
 
