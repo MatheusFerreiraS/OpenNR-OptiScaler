@@ -261,6 +261,19 @@ void MarkDirectInputDeviceKindSeenLocked(DirectInputDeviceKind kind)
 
 HMODULE FindLoadedDirectInput8Module() { return GetModuleHandleW(DirectInput8ModuleName); }
 
+// Windows' own dinput8.dll once something loaded it, never a mod's proxy of the same name
+HMODULE FindLoadedSystemDirectInput8Module()
+{
+    static const std::wstring path = []
+    {
+        wchar_t directory[MAX_PATH] {};
+        GetSystemDirectoryW(directory, MAX_PATH);
+        return std::wstring(directory) + L"\\" + DirectInput8ModuleName;
+    }();
+
+    return GetModuleHandleW(path.c_str());
+}
+
 HMODULE FindLoadedDirectInputLegacyModule() { return GetModuleHandleW(DirectInputLegacyModuleName); }
 
 void ClearDirectInputHookPointersLocked()
@@ -784,7 +797,8 @@ HRESULT CallDirectInputCreateDeviceOriginal(DirectInputCreateDevice_t original, 
 } // namespace
 
 // The game's DirectInput objects created before the hooks went in share their methods with new ones. Creating
-// a device of our own hooks CreateDevice and the device methods for them too.
+// a device of our own hooks CreateDevice and the device methods for them too. It comes from the system's DLL:
+// a proxy's DirectInput8Create can wait for the game's window or frames, which wait for us here.
 void HookDirectInput8MethodsThroughOwnDevice()
 {
     static bool hooked = false;
@@ -792,11 +806,23 @@ void HookDirectInput8MethodsThroughOwnDevice()
     {
         std::unique_lock lock(_state.Mutex);
 
-        if (hooked || !_state.DirectInput8CreateHookInstalled || o_DirectInput8Create == nullptr)
+        if (hooked || !_state.DirectInput8CreateHookInstalled)
             return;
-
-        hooked = true;
     }
+
+    // Not loaded yet: no device exists either, looked for again next frame
+    HMODULE module = FindLoadedSystemDirectInput8Module();
+
+    if (module == nullptr)
+        return;
+
+    hooked = true;
+
+    auto create = reinterpret_cast<DirectInput8Create_t>(
+        KernelBaseProxy::GetProcAddress_()(module, DirectInput8CreateExportName));
+
+    if (create == nullptr)
+        return;
 
     for (const bool wide : { false, true })
     {
@@ -805,8 +831,8 @@ void HookDirectInput8MethodsThroughOwnDevice()
         {
             ScopedHookBypass bypass;
 
-            if (FAILED(o_DirectInput8Create(GetModuleHandleW(nullptr), DIRECTINPUT_VERSION,
-                                            wide ? IID_IDirectInput8W : IID_IDirectInput8A, &directInput, nullptr)) ||
+            if (FAILED(create(GetModuleHandleW(nullptr), DIRECTINPUT_VERSION,
+                              wide ? IID_IDirectInput8W : IID_IDirectInput8A, &directInput, nullptr)) ||
                 directInput == nullptr)
             {
                 continue;
