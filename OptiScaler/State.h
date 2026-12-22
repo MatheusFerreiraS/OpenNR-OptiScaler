@@ -411,7 +411,8 @@ class State
     // Spoofing
     // For DXVK, it calls DXGI which cause softlock
     bool skipDxgiLoadChecks = false;
-    bool skipParentWrapping = false;
+    // Per thread: another thread creating a swapchain meanwhile left the game with unwrapped factories
+    inline static thread_local bool skipParentWrapping = false;
 
     // quirks
     std::vector<std::string> detectedQuirks {};
