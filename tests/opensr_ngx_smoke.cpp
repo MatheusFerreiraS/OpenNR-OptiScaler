@@ -11,7 +11,8 @@
 // MVLowRes; no depth), so the output compares byte for byte with the runtime driven alone.
 //
 // --debug: the D3D12 debug layer, any error fails the run. --rtuav: the game keeps the colour as a render
-// target and the motion vectors as a UAV, as Unreal's NGX plugin does. --unreal: the engine type given to NGX is Unreal.
+// target and the motion vectors as a UAV, as Unreal's NGX plugin does. --outstate N: it keeps the output in that state (the
+// INI's [Hotfix] OutputResourceBarrier=N then says so). --unreal: the engine type given to NGX is Unreal.
 // Copied as Smoke-Win64-Shipping.exe, and built with a version resource, OptiScaler takes it for an Unreal game by name.
 //
 // The folder holds OptiScaler.dll, OptiScaler.ini ([OpenSR] Enabled=true, sharpening and output scaling off),
@@ -112,6 +113,7 @@ int main(int argc, char** argv)
                     NVSDK_NGX_DLSS_Feature_Flags_DepthInverted;
         uint32_t sw = rw, sh = rh;
         bool ldr = false, mvhi = false, nodepth = false, debug = false, rtuav = false, unreal = false;
+        D3D12_RESOURCE_STATES outState = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
         for (int i = 9; i < argc; ++i)
         {
             if (!strcmp(argv[i], "--flags") && i + 1 < argc)
@@ -128,6 +130,8 @@ int main(int argc, char** argv)
                 debug = true;
             else if (!strcmp(argv[i], "--rtuav"))
                 rtuav = true;
+            else if (!strcmp(argv[i], "--outstate") && i + 1 < argc)
+                outState = (D3D12_RESOURCE_STATES) atoi(argv[++i]);
             else if (!strcmp(argv[i], "--unreal"))
                 unreal = true;
         }
@@ -232,7 +236,7 @@ int main(int argc, char** argv)
         ID3D12Resource* depth = tex(rw, rh, DXGI_FORMAT_R32_FLOAT, SRV);
         ID3D12Resource* mv = mvhi ? tex(ow, oh, DXGI_FORMAT_R32G32_FLOAT, mvState) : tex(rw, rh, DXGI_FORMAT_R16G16_FLOAT, mvState);
         ID3D12Resource* expo = tex(1, 1, DXGI_FORMAT_R32_FLOAT, SRV);
-        ID3D12Resource* out = tex(ow, oh, DXGI_FORMAT_R16G16B16A16_FLOAT, UAV);
+        ID3D12Resource* out = tex(ow, oh, DXGI_FORMAT_R16G16B16A16_FLOAT, outState, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET);
         const uint64_t cp = (uint64_t(rw) * 8 + 255) & ~255ull, dp = (uint64_t(rw) * 4 + 255) & ~255ull;
         const uint64_t o_c = 0, o_d = o_c + cp * rh, o_m = (o_d + dp * rh + 511) & ~511ull, o_e = (o_m + (mvhi ? ((uint64_t(ow) * 8 + 255) & ~255ull) * oh : dp * rh) + 511) & ~511ull;
         ID3D12Resource* up = buf(o_e + 512, D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ);
@@ -331,7 +335,7 @@ int main(int argc, char** argv)
             p->Set(NVSDK_NGX_Parameter_Sharpness, 0.0f);
             ngx(evaluate(cl, handle, p, nullptr), "EvaluateFeature");
 
-            D3D12_RESOURCE_BARRIER b = tr(out, UAV, D3D12_RESOURCE_STATE_COPY_SOURCE);
+            D3D12_RESOURCE_BARRIER b = tr(out, outState, D3D12_RESOURCE_STATE_COPY_SOURCE);
             cl->ResourceBarrier(1, &b);
             D3D12_RESOURCE_DESC rd = out->GetDesc();
             D3D12_PLACED_SUBRESOURCE_FOOTPRINT fp {};

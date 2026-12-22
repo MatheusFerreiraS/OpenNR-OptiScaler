@@ -1387,5 +1387,8 @@ void NVNGXVkDeviceDestroyed(VkDevice device)
     if (vkDevice == device)
         _vkDeviceDestroyed = true;
 
+    if (State::Instance().currentVkDevice == device)
+        State::Instance().currentVkDevice = VK_NULL_HANDLE;
+
     Nvngx_FG::VkDeviceDestroyed(device);
 }

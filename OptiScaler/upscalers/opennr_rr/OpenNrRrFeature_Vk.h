@@ -13,7 +13,10 @@ namespace OpenNrRr
 bool PrepareVkDevice(VkPhysicalDevice physicalDevice, const VkDeviceCreateInfo* in, VkDeviceCreateInfo* out, void** setup);
 // After the create, with the device (null when it failed) and the instance's API version.
 void FinishVkDevice(void* setup, VkPhysicalDevice physicalDevice, VkDevice device, uint32_t apiVersion);
+// The device is gone, or it is a new one at an old one's address.
+void ForgetVkDevice(VkDevice device);
 // Whether this device was made for OpenRR and the runtime takes the GPU and nvngx_dlssd.dll; why not otherwise.
+// A null device asks about the one the game runs NGX on (or, before the game made one, whether it would be offered).
 bool VkUsable(VkDevice device, VkPhysicalDevice physicalDevice, std::string* why = nullptr);
 } // namespace OpenNrRr
 

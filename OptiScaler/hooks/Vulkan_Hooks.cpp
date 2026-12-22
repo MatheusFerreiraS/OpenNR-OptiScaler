@@ -866,9 +866,8 @@ static VkResult hkvkCreateInstance(const VkInstanceCreateInfo* pCreateInfo, cons
         }
     }
 
-    // OpenSR in a Vulkan game ([OpenSR] Enabled): its kernels are SPIR-V 1.6 with Vulkan 1.2 / 1.3 features
-    if (Config::Instance()->OpenSrEnabled.value_or_default() && !State::Instance().creatingD3DDevice &&
-        !State::Instance().vulkanSkipHooks)
+    // OpenSR in a Vulkan game (OpenSr::VkSession): its kernels are SPIR-V 1.6 with Vulkan 1.2 / 1.3 features
+    if (!State::Instance().creatingD3DDevice && !State::Instance().vulkanSkipHooks && OpenSr::VkSession())
     {
         if (localCreateInfo.pApplicationInfo != nullptr && localCreateInfo.pApplicationInfo != &appInfo)
             appInfo = *localCreateInfo.pApplicationInfo;
@@ -973,6 +972,8 @@ static void hkvkDestroyDevice(VkDevice device, const VkAllocationCallbacks* pAll
         ReflexHooks::deviceDestroyed(device);
         InputCommon::vk_device_destroyed(device);
         NVNGXVkDeviceDestroyed(device);
+        OpenSr::ForgetVkDevice(device);
+        OpenNrRr::ForgetVkDevice(device);
         FfxApiVkDeviceDestroyed(device);
         FSR2VkDeviceDestroyed(device);
         XeSSVkDeviceDestroyed(device);
@@ -1186,7 +1187,7 @@ static VkResult hkvkCreateDevice(VkPhysicalDevice physicalDevice, const VkDevice
         const VkDeviceCreateInfo* withoutRr = createInfo;
         VkDeviceCreateInfo openRrInfo {};
         void* openRrSetup = nullptr;
-        if (gameDevice && Config::Instance()->OpenNrRrEnabled.value_or_default() &&
+        if (gameDevice &&
             OpenNrRr::PrepareVkDevice(physicalDevice, createInfo, &openRrInfo, &openRrSetup))
             createInfo = &openRrInfo;
 
@@ -1204,6 +1205,12 @@ static VkResult hkvkCreateDevice(VkPhysicalDevice physicalDevice, const VkDevice
             createInfo = &openSrInfo;
 
         result = o_vkCreateDevice(physicalDevice, createInfo, pAllocator, pDevice);
+
+        if (result == VK_SUCCESS)
+        {
+            OpenSr::ForgetVkDevice(*pDevice);
+            OpenNrRr::ForgetVkDevice(*pDevice);
+        }
 
         if (openSrSetup != nullptr)
         {
