@@ -20,6 +20,7 @@ struct Frame
     int history = -1;
 };
 Frame frames[kFrames];
+std::atomic<int> framesRun { 0 };
 std::atomic<int> refuseFrom { 0 }, refuseTo { 0 };
 
 struct Job
@@ -102,6 +103,7 @@ int32_t Enqueue(void* c, void* job, void*)
     if (reinterpret_cast<uintptr_t>(job) != s->generation || s->job.ran)
         return LMXXF_NR_OK;
     s->job.ran = true;
+    ++framesRun;
     if (s->job.game >= 0 && s->job.game < kFrames)
         frames[s->job.game] = { s->job.reset ? 1 : 2, s->job.reset ? -1 : s->historyOf };
     s->historyOf = s->job.game;
@@ -149,6 +151,8 @@ extern "C" __declspec(dllexport) int NrStubFrame(int game, int* history)
     *history = frames[game].history;
     return frames[game].state;
 }
+// How many frames the network ran on, whatever their numbers (foveated NR gives the vectors a scale of its own).
+extern "C" __declspec(dllexport) int NrStubFrames() { return framesRun; }
 // The frames [from, to) are refused (LMXXF_NR_UNAVAILABLE), as while the network is being built.
 extern "C" __declspec(dllexport) void NrStubRefuse(int from, int to)
 {

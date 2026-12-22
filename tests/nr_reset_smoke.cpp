@@ -2,12 +2,15 @@
 // drives OptiScaler's NGX exports, with a stand-in for the mochizuki runtime (tests\nr_reset_runtime.cpp) that says on
 // which frame's history each frame ran. OptiScaler.dll is dxgi.dll beside the test (tools\test-nr-reset.cmd).
 //
-//   nr_reset_smoke.exe <d3d12|d3d11> [cut]
+//   nr_reset_smoke.exe <d3d12|d3d11> [cut | exit <return|exitprocess|inflight|freelibrary>]
 //
 // cut: [DlssNr] SceneCutReset=true; another picture without a reset has to restart the history within four frames.
+// exit: the process ends after 30 frames of NR (tools\test-nr-exit.ps1), and its exit code is the result: 0 when it ended
+// in order, 3 when the NR did not run, the exception's otherwise. inflight: with the GPU still on the last frame.
 //
 // Three rules: no frame runs on a history from before the last reset, none on the history of another view, and none
-// on one that is not the frame right before it. Exit code: the number of failed checks.
+// on one that is not the frame right before it. A frame evaluated twice keeps the history as well.
+// Exit code: the number of failed checks.
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -56,6 +59,7 @@ struct Shot
     bool discard = false;  // the list is thrown away before it is submitted (D3D12)
     bool exposure = true;  // false: without its exposure texture, the upscaler is made again
     int alsoView = -1;     // a second view's evaluate on the same list
+    int again = 0;         // the view evaluated twice, the NR refusing the first (1) or the second (2)
 };
 struct Played
 {
@@ -72,6 +76,7 @@ struct Game
     NVSDK_NGX_Handle* views[2] {};
     virtual ~Game() = default;
     virtual void Frame(const Shot& shot) = 0;
+    virtual void InFlight() {}         // a frame the GPU takes a while over, not waited for
     virtual void Paint(int scene) = 0; // the first view's colour
 
     // Blocks of random brightness, half floats.
@@ -145,10 +150,11 @@ struct Game
                     int(NVSDK_NGX_DLSS_Feature_Flags_IsHDR | NVSDK_NGX_DLSS_Feature_Flags_MVLowRes));
     }
     // The frame's own values; its number goes in the vectors' scale (nr_reset_runtime.cpp).
-    void FrameParams(const Shot& shot, int view, bool reset)
+    void FrameParams(const Shot& shot, int view, bool reset, bool repeat)
     {
-        const int n = int(played.size());
-        played.push_back({ view, reset });
+        if (!repeat)
+            played.push_back({ view, reset });
+        const int n = int(played.size()) - 1;
         params->Set(NVSDK_NGX_Parameter_MV_Scale_X, 1.f + n / 1024.f);
         params->Set(NVSDK_NGX_Parameter_MV_Scale_Y, 1.f);
         params->Set(NVSDK_NGX_Parameter_Jitter_Offset_X, (n % 8) / 8.f - .4375f);
@@ -156,7 +162,8 @@ struct Game
         params->Set(NVSDK_NGX_Parameter_Reset, reset ? 1 : 0);
         params->Set(NVSDK_NGX_Parameter_DLSS_Render_Subrect_Dimensions_Width, kRenderW);
         params->Set(NVSDK_NGX_Parameter_DLSS_Render_Subrect_Dimensions_Height, kRenderH);
-        params->Set(NVSDK_NGX_Parameter_DLSS_Input_Color_Subrect_Base_X, shot.offset ? 8u : 0u);
+        const bool refused = shot.offset || shot.again == (repeat ? 2 : 1);
+        params->Set(NVSDK_NGX_Parameter_DLSS_Input_Color_Subrect_Base_X, refused ? 8u : 0u);
         params->Set(NVSDK_NGX_Parameter_DLSS_Input_Color_Subrect_Base_Y, 0u);
         params->Set(NVSDK_NGX_Parameter_DLSS_Pre_Exposure, 1.f);
         params->Set(NVSDK_NGX_Parameter_DLSS_Exposure_Scale, 1.f);
@@ -184,6 +191,26 @@ struct Game12 : Game
         Must(device->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &rd, state, nullptr, IID_PPV_ARGS(&r)),
              "texture");
         return r;
+    }
+    void InFlight() override
+    {
+        // About 100 ms of copies ahead of the frame
+        const auto uav = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+        D3D12_RESOURCE_BARRIER b[2] {};
+        for (int v = 0; v < 2; ++v)
+            b[v].Transition = { output[v], 0, uav, v ? D3D12_RESOURCE_STATE_COPY_DEST : D3D12_RESOURCE_STATE_COPY_SOURCE };
+        list->ResourceBarrier(2, b);
+        for (int i = 0; i < 2000; ++i)
+            list->CopyResource(output[1], output[0]);
+        for (auto& t : b)
+            std::swap(t.Transition.StateBefore, t.Transition.StateAfter);
+        list->ResourceBarrier(2, b);
+        Evaluate({}, 0, false);
+        Must(list->Close(), "Close");
+        ID3D12CommandList* l = list;
+        queue->ExecuteCommandLists(1, &l);
+        Must(queue->Signal(fence, ++value), "Signal");
+        std::printf("the GPU is %s the last frame\n", fence->GetCompletedValue() < value ? "still on" : "done with");
     }
     void Submit(bool discard = false)
     {
@@ -268,9 +295,9 @@ struct Game12 : Game
         Submit();
         upload->Release();
     }
-    void Evaluate(const Shot& shot, int view, bool reset)
+    void Evaluate(const Shot& shot, int view, bool reset, bool repeat = false)
     {
-        FrameParams(shot, view, reset);
+        FrameParams(shot, view, reset, repeat);
         params->Set(NVSDK_NGX_Parameter_Color, colour[view]);
         params->Set(NVSDK_NGX_Parameter_Depth, depth[view]);
         params->Set(NVSDK_NGX_Parameter_MotionVectors, motion[view]);
@@ -281,6 +308,8 @@ struct Game12 : Game
     void Frame(const Shot& shot) override
     {
         Evaluate(shot, shot.view, shot.reset);
+        if (shot.again)
+            Evaluate(shot, shot.view, shot.reset, true);
         if (shot.alsoView >= 0)
             Evaluate(shot, shot.alsoView, false);
         Submit(shot.discard);
@@ -340,9 +369,9 @@ struct Game11 : Game
     {
         context->UpdateSubresource(colour[0], 0, nullptr, Picture(scene).data(), kRenderW * 8, 0);
     }
-    void Evaluate(const Shot& shot, int view, bool reset)
+    void Evaluate(const Shot& shot, int view, bool reset, bool repeat = false)
     {
-        FrameParams(shot, view, reset);
+        FrameParams(shot, view, reset, repeat);
         params->Set(NVSDK_NGX_Parameter_Color, static_cast<ID3D11Resource*>(colour[view]));
         params->Set(NVSDK_NGX_Parameter_Depth, static_cast<ID3D11Resource*>(depth[view]));
         params->Set(NVSDK_NGX_Parameter_MotionVectors, static_cast<ID3D11Resource*>(motion[view]));
@@ -354,6 +383,8 @@ struct Game11 : Game
     void Frame(const Shot& shot) override
     {
         Evaluate(shot, shot.view, shot.reset);
+        if (shot.again)
+            Evaluate(shot, shot.view, shot.reset, true);
         if (shot.alsoView >= 0)
             Evaluate(shot, shot.alsoView, false);
         Present();
@@ -364,7 +395,8 @@ int (*stubFrame)(int, int*) = nullptr;
 void (*stubRefuse)(int, int) = nullptr;
 
 // Plays the scenario between frames that ran with the history of the frame before, and holds its frames to the rules.
-void Scenario(Game& game, const char* name, const std::function<void()>& play)
+// keeps: no frame of the play may restart the history either.
+void Scenario(Game& game, const char* name, const std::function<void()>& play, bool keeps = false)
 {
     const auto settle = [&]
     {
@@ -396,13 +428,14 @@ void Scenario(Game& game, const char* name, const std::function<void()>& play)
     const int end = int(played.size());
     for (int i = 0; i < 12; ++i)
         game.Frame({});
-    int stale = 0, other = 0, skipped = 0, ran = 0;
+    int stale = 0, other = 0, skipped = 0, ran = 0, restarts = 0;
     std::string first;
     for (int n = from; n < int(played.size()); ++n)
     {
         int history = -1;
         const int state = stubFrame(n, &history);
         ran += state != 0;
+        restarts += n < end && state != 2;
         if (state != 2)
             continue;
         int cut = -1, before = -1;
@@ -420,11 +453,11 @@ void Scenario(Game& game, const char* name, const std::function<void()>& play)
             first = "; frame +" + std::to_string(n - from) + " ran on the history of frame " +
                     std::to_string(history - from) + ", " + why;
     }
-    const bool ok = !stale && !other && !skipped;
+    const bool ok = !stale && !other && !skipped && !(keeps && restarts);
     failures += !ok;
     std::printf("%s %s: %d frames of play, %d ran in all; on a history from before a reset %d, of another view %d, "
-                "from before skipped frames %d%s\n",
-                ok ? "PASS" : "FAIL", name, end - from, ran, stale, other, skipped, first.c_str());
+                "from before skipped frames %d; %d frames of play without a history%s\n",
+                ok ? "PASS" : "FAIL", name, end - from, ran, stale, other, skipped, restarts, first.c_str());
     std::fflush(stdout);
 }
 } // namespace
@@ -437,6 +470,35 @@ int main(int argc, char** argv)
     {
         const auto game = api == "d3d11" ? std::unique_ptr<Game>(new Game11) : std::unique_ptr<Game>(new Game12);
         Game& g = *game;
+        if (argc > 3 && !strcmp(argv[2], "exit"))
+        {
+            const std::string how = argv[3];
+            int ran = 0;
+            for (const ULONGLONG until = GetTickCount64() + 15000; ran < 30 && GetTickCount64() < until;)
+            {
+                g.Frame({});
+                HMODULE stub = GetModuleHandleW(L"MochizukiNrRuntime.dll");
+                if (!stub)
+                    stub = GetModuleHandleW(L"LmxxfNrRuntime.dll");
+                if (stub)
+                    ran = reinterpret_cast<int (*)()>(GetProcAddress(stub, "NrStubFrames"))();
+            }
+            std::printf("NR ran on %d frames\n", ran);
+            if (ran < 30)
+                TerminateProcess(GetCurrentProcess(), 3);
+            if (how == "inflight")
+                g.InFlight();
+            if (how == "freelibrary")
+            {
+                for (int i = 0; i < 20; ++i)
+                    FreeLibrary(g.opti);
+                std::printf("OptiScaler is %s after FreeLibrary\n", GetModuleHandleW(L"dxgi.dll") ? "still loaded" : "gone");
+            }
+            std::fflush(stdout);
+            if (how == "exitprocess" || how == "inflight")
+                ExitProcess(0);
+            return 0;
+        }
         if (argc > 2 && !strcmp(argv[2], "cut"))
         {
             g.Paint(0);
@@ -485,6 +547,15 @@ int main(int argc, char** argv)
                      for (int i = 0; i < 12; ++i)
                          g.Frame({ .reset = i == 1, .alsoView = 1 });
                  });
+        for (int refused = 1; refused <= 2; ++refused)
+            Scenario(
+                g, refused == 1 ? "a frame evaluated twice, NR on the second" : "a frame evaluated twice, NR on the first",
+                [&]
+                {
+                    for (int i = 0; i < 12; ++i)
+                        g.Frame({ .again = refused });
+                },
+                true);
         Scenario(g, "a reset while the upscaler is made again",
                  [&]
                  {
