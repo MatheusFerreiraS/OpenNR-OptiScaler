@@ -1047,14 +1047,14 @@ bool OpenNrRrFeatureDx12::FillFrame(const NVSDK_NGX_Parameter& params, OnrRrFram
     ReadMatrix(params, NVSDK_NGX_Parameter_DLSS_WORLD_TO_VIEW_MATRIX, frame.world_to_view);
     ReadMatrix(params, NVSDK_NGX_Parameter_DLSS_VIEW_TO_CLIP_MATRIX, frame.view_to_clip);
 
-    // The states FSR-RR assumes: shader readable inputs and a UAV output, or the barrier overrides from the config.
+    // The states FSR-RR assumes: shader readable inputs, or the barrier overrides from the config, and a UAV output
+    // (Evaluate already moved the game's there).
     const bool unreal =
         state.NVNGX_Engine == NVSDK_NGX_ENGINE_TYPE_UNREAL || state.gameQuirks & GameQuirk::ForceUnrealEngine;
     const uint32_t read = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
     const uint32_t colorState = cfg.ColorResourceBarrier.value_or(unreal ? D3D12_RESOURCE_STATE_RENDER_TARGET : read);
     const uint32_t motionState = cfg.MVResourceBarrier.value_or(unreal ? D3D12_RESOURCE_STATE_UNORDERED_ACCESS : read);
     const uint32_t depthState = cfg.DepthResourceBarrier.value_or(read);
-    const uint32_t outputState = cfg.OutputResourceBarrier.value_or(D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
 
     const auto texture = [&params](const char* key, const char* baseX, const char* baseY, uint32_t textureState)
     {
@@ -1101,7 +1101,7 @@ bool OpenNrRrFeatureDx12::FillFrame(const NVSDK_NGX_Parameter& params, OnrRrFram
                 NVSDK_NGX_Parameter_DLSSD_SpecularRayDirectionHitDistance_Subrect_Base_X,
                 NVSDK_NGX_Parameter_DLSSD_SpecularRayDirectionHitDistance_Subrect_Base_Y, read);
     // Output may be OptiScaler's own buffer ahead of RCAS or output scaling, so it is written from its origin.
-    frame.output = texture(NVSDK_NGX_Parameter_Output, nullptr, nullptr, outputState);
+    frame.output = texture(NVSDK_NGX_Parameter_Output, nullptr, nullptr, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     // The transparency layer NGX composites over its output; nvngx_dlssd.dll takes ColorBeforeParticles for it when
     // given (Cyberpunk's particles and other transparent effects), and the layer's subrect for both.
     frame.transparency_layer =
