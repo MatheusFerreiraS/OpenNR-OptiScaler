@@ -22,7 +22,7 @@ void FinishVkDevice(void* setup, VkPhysicalDevice physicalDevice, VkDevice devic
 // The device is gone, or it is a new one at an old one's address.
 void ForgetVkDevice(VkDevice device);
 // Whether this device was made for OpenSR and the runtime takes the GPU and an nvngx_dlss.dll; why not otherwise.
-// A null device asks about the last one made for it and still alive (or, before the game made one, whether it would be offered).
+// A null device asks about the one the game runs NGX on (or, before the game made one, whether it would be offered).
 bool VkUsable(VkDevice device, VkPhysicalDevice physicalDevice, std::string* why = nullptr);
 } // namespace OpenSr
 

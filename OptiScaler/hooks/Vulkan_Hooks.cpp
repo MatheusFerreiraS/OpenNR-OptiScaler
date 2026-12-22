@@ -973,6 +973,7 @@ static void hkvkDestroyDevice(VkDevice device, const VkAllocationCallbacks* pAll
         InputCommon::vk_device_destroyed(device);
         NVNGXVkDeviceDestroyed(device);
         OpenSr::ForgetVkDevice(device);
+        OpenNrRr::ForgetVkDevice(device);
         FfxApiVkDeviceDestroyed(device);
         FSR2VkDeviceDestroyed(device);
         XeSSVkDeviceDestroyed(device);
@@ -1186,7 +1187,7 @@ static VkResult hkvkCreateDevice(VkPhysicalDevice physicalDevice, const VkDevice
         const VkDeviceCreateInfo* withoutRr = createInfo;
         VkDeviceCreateInfo openRrInfo {};
         void* openRrSetup = nullptr;
-        if (gameDevice && Config::Instance()->OpenNrRrEnabled.value_or_default() &&
+        if (gameDevice &&
             OpenNrRr::PrepareVkDevice(physicalDevice, createInfo, &openRrInfo, &openRrSetup))
             createInfo = &openRrInfo;
 
@@ -1206,7 +1207,10 @@ static VkResult hkvkCreateDevice(VkPhysicalDevice physicalDevice, const VkDevice
         result = o_vkCreateDevice(physicalDevice, createInfo, pAllocator, pDevice);
 
         if (result == VK_SUCCESS)
+        {
             OpenSr::ForgetVkDevice(*pDevice);
+            OpenNrRr::ForgetVkDevice(*pDevice);
+        }
 
         if (openSrSetup != nullptr)
         {

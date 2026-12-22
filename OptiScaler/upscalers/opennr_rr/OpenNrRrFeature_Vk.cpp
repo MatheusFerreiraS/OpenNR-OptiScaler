@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "OpenNrRrFeature_Vk.h"
 #include "OpenNrRrFeature_Dx12.h"
+#include "upscalers/VkMadeDevices.h"
 
 #include <Config.h>
 #include <Util.h>
@@ -13,20 +14,10 @@
 #include <cmath>
 #include <filesystem>
 #include <format>
-#include <mutex>
 
 namespace
 {
-std::mutex s_vkMutex;
-// the device the runtime's setup went into at vkCreateDevice, and its queue
-VkDevice s_vkDevice = VK_NULL_HANDLE;
-VkPhysicalDevice s_vkPhysical = VK_NULL_HANDLE;
-uint32_t s_vkQueueFamily = 0;
-uint32_t s_vkQueueIndex = 0;
-uint32_t s_vkApiVersion = 0;
-// empty while no device was made: the answer then rests on the runtime alone
-std::string s_vkReason;
-bool s_vkSeen = false;
+VkMadeDevices s_vkDevices;
 
 bool Luid(VkPhysicalDevice physicalDevice, LUID& luid)
 {
@@ -138,34 +129,36 @@ const char* StateName(uint32_t state)
         return "unknown";
     }
 }
+
+bool Refused(const std::string& why)
+{
+    s_vkDevices.Refuse(why);
+    LOG_INFO("OpenRR Vulkan: not offered: {}", why);
+    return false;
+}
 } // namespace
 
 namespace OpenNrRr
 {
+void ForgetVkDevice(VkDevice device) { s_vkDevices.Forget(device); }
+
 bool PrepareVkDevice(VkPhysicalDevice physicalDevice, const VkDeviceCreateInfo* in, VkDeviceCreateInfo* out, void** setup)
 {
     *setup = nullptr;
 
+    // as the game's first device: the menu's pick of another provider turns it off, and it can be picked again
+    static const bool wanted = Config::Instance()->OpenNrRrEnabled.value_or_default();
+    if (!wanted)
+        return Refused("set Enabled=true under [OpenNR-RR] and restart the game");
+
     // only a game with Ray Reconstruction gets its device changed
     if (!DlssdFound())
-    {
-        std::lock_guard lock(s_vkMutex);
-        s_vkSeen = true;
-        s_vkReason = "no nvngx_dlssd.dll beside the game or in the opennr-rr folder";
-        LOG_INFO("OpenRR Vulkan: not offered: {}", s_vkReason);
-        return false;
-    }
+        return Refused("no nvngx_dlssd.dll beside the game or in the opennr-rr folder");
 
     const OnrRrApi5* api = Api5();
 
     if (api == nullptr)
-    {
-        std::lock_guard lock(s_vkMutex);
-        s_vkSeen = true;
-        s_vkReason = Reason().empty() ? "OpenNrRrRuntime.dll has no Vulkan path (ABI 5)" : Reason();
-        LOG_INFO("OpenRR Vulkan: not offered: {}", s_vkReason);
-        return false;
-    }
+        return Refused(Reason().empty() ? "OpenNrRrRuntime.dll has no Vulkan path (ABI 5)" : Reason());
 
     int32_t rc;
     {
@@ -176,11 +169,7 @@ bool PrepareVkDevice(VkPhysicalDevice physicalDevice, const VkDeviceCreateInfo* 
     if (rc != ONR_RR_OK)
     {
         *setup = nullptr;
-        std::lock_guard lock(s_vkMutex);
-        s_vkSeen = true;
-        s_vkReason = LastError();
-        LOG_INFO("OpenRR Vulkan: not offered on this device: {}", s_vkReason);
-        return false;
+        return Refused(LastError());
     }
 
     LOG_INFO("OpenRR Vulkan: the runtime's extensions, features and queue go into the game's device ({} extensions, {} "
@@ -197,40 +186,21 @@ void FinishVkDevice(void* setup, VkPhysicalDevice physicalDevice, VkDevice devic
 
     uint32_t family = 0, index = 0;
     const int32_t rc = api->FinishVkDevice(setup, device, &family, &index);
-    std::lock_guard lock(s_vkMutex);
-    s_vkSeen = true;
 
     if (rc != ONR_RR_OK || device == VK_NULL_HANDLE)
     {
-        s_vkReason = "vkCreateDevice refused the runtime's additions";
+        s_vkDevices.Refuse("vkCreateDevice refused the runtime's additions");
         return;
     }
 
-    s_vkDevice = device;
-    s_vkPhysical = physicalDevice;
-    s_vkQueueFamily = family;
-    s_vkQueueIndex = index;
-    s_vkApiVersion = apiVersion;
-    s_vkReason.clear();
+    s_vkDevices.Add({ device, physicalDevice, family, index, apiVersion });
     LOG_INFO("OpenRR Vulkan: device {:p} made for the runtime, its queue: family {} index {}, instance API {}.{}", (void*) device, family,
              index, VK_API_VERSION_MAJOR(apiVersion), VK_API_VERSION_MINOR(apiVersion));
 }
 
 bool VkUsable(VkDevice device, VkPhysicalDevice physicalDevice, std::string* why)
 {
-    // device null: whether it is (or, before the game's vkCreateDevice, would be) offered
-    std::string reason;
-    {
-        std::lock_guard lock(s_vkMutex);
-        if (s_vkDevice == VK_NULL_HANDLE && (s_vkSeen || device != VK_NULL_HANDLE))
-            reason = s_vkReason.empty() ? "the game's Vulkan device was not created through OptiScaler's hook" : s_vkReason;
-        else if (device != VK_NULL_HANDLE && device != s_vkDevice)
-            reason = "this is not the device made for the runtime";
-        if (physicalDevice == VK_NULL_HANDLE)
-            physicalDevice = s_vkPhysical;
-    }
-    if (reason.empty() && physicalDevice == VK_NULL_HANDLE)
-        reason = "no Vulkan device yet";
+    std::string reason = s_vkDevices.Refusal(device, physicalDevice);
     if (reason.empty() && Api5() == nullptr)
         reason = "OpenNrRrRuntime.dll has no Vulkan path (ABI 5)";
 
@@ -328,14 +298,12 @@ bool OpenNrRrFeatureVk::InitInternal(VkCommandBuffer InCmdBuffer, NVSDK_NGX_Para
 
     OnrRrVkDevice vd {};
     vd.size = sizeof(vd);
-    {
-        std::lock_guard lock(s_vkMutex);
-        vd.api_version = s_vkApiVersion != 0 ? s_vkApiVersion : VK_API_VERSION_1_3;
-        vd.queue_family = s_vkQueueFamily;
-        vd.queue_index = s_vkQueueIndex;
-        if (s_vkApiVersion == 0)
-            LOG_WARN("OpenRR Vulkan: the instance's API version was not tracked, 1.3 assumed");
-    }
+    const auto made = s_vkDevices.Find(Device);
+    vd.api_version = made.apiVersion != 0 ? made.apiVersion : VK_API_VERSION_1_3;
+    vd.queue_family = made.queueFamily;
+    vd.queue_index = made.queueIndex;
+    if (made.apiVersion == 0)
+        LOG_WARN("OpenRR Vulkan: the instance's API version was not tracked, 1.3 assumed");
     vd.instance = Instance;
     vd.physical_device = PhysicalDevice;
     vd.device = Device;

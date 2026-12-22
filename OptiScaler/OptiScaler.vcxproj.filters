@@ -1306,6 +1306,9 @@
     <ClInclude Include="upscalers\opensr\OpenSrFeature_Vk.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="upscalers\VkMadeDevices.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="upscalers\opennr_rr\OpenNrRrFeature_Dx12.h">
       <Filter>Header Files</Filter>
     </ClInclude>
