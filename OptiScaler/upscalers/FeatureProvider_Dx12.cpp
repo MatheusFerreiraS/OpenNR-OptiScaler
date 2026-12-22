@@ -486,10 +486,16 @@ bool FeatureProvider_Dx12::ChangeFeature(Upscaler upscaler, ID3D12Device* device
                 backend = Upscaler::XeSS;
                 ImGui::InsertNotification({ ImGuiToastType::Warning, 10000, "Falling back to XeSS" });
             }
-            else
+            else if (backend != Upscaler::FSR21)
             {
                 backend = Upscaler::FSR21;
                 ImGui::InsertNotification({ ImGuiToastType::Warning, 10000, "Falling back to FSR 2.1.2" });
+            }
+            else
+            {
+                // The last fallback, it isn't retried
+                state.changeBackend[handleId] = false;
+                return false;
             }
 
             state.changeBackend[handleId] = true;
