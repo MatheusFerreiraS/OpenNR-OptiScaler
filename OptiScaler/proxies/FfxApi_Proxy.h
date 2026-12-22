@@ -1693,7 +1693,7 @@ class FfxApiProxy
     static ffxReturnCode_t D3D12_QueryFgVersions(void* device, std::vector<uint64_t>& ids,
                                                  std::vector<const char*>& names, FfxModule* custom = nullptr)
     {
-        ScopedSkipSpoofingGlobal skipSpoofingGlobal {};
+        ScopedSkipSpoofingThread skipSpoofingThread {};
 
         auto query = [custom](ffxQueryDescHeader* header)
         { return custom != nullptr ? custom->Query(nullptr, header) : D3D12_Query(nullptr, header); };
@@ -2340,7 +2340,7 @@ class FfxApiProxy
     static ffxReturnCode_t VULKAN_QueryFgVersions(void* device, std::vector<uint64_t>& ids,
                                                   std::vector<const char*>& names, FfxModule* custom = nullptr)
     {
-        ScopedSkipSpoofingGlobal skipSpoofingGlobal {};
+        ScopedSkipSpoofingThread skipSpoofingThread {};
 
         auto query = [custom](ffxQueryDescHeader* header)
         { return custom != nullptr ? custom->Query(nullptr, header) : VULKAN_QuerySdk(nullptr, header); };
