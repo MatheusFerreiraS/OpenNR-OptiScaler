@@ -1828,7 +1828,14 @@ HRESULT FGHooks::FGPresent(IDXGISwapChain* This, UINT SyncInterval, UINT Flags,
         else if (state.activeFgInput == FGInput::FSRFG30)
             FSR3FG::ffxPresentCallback();
         else if (state.activeFgInput == FGInput::Upscaler && state.swapchainInteropApi == SwapchainInteropApi::None)
-            fg->SetPresentFrame(UpscalerInputsDx12::SubmittedFrame());
+        {
+            // Only where the newest frame would be taken: within Frame Ahead the frames go in order. DLSSG's present
+            // marker above carries the newest frame's id.
+            const bool newest =
+                fg->FrameCount() - fg->LastDispatchedFrame() > (UINT64) config->FGAllowedFrameAhead.value_or_default();
+            fg->SetPresentFrame(newest && state.activeFgOutput != FGOutput::DLSSG ? UpscalerInputsDx12::SubmittedFrame()
+                                                                                  : 0);
+        }
 
         fg->Present();
     }

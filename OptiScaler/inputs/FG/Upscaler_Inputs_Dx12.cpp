@@ -22,6 +22,9 @@ static std::atomic<UINT64> _submittedFrame = 0;
 
 static void STDMETHODCALLTYPE hkQueueExecute(ID3D12CommandQueue* This, UINT count, ID3D12CommandList* const* lists)
 {
+    // Two upscaler calls on one list are two FG frames, the last one is presented
+    UINT64 submitted = 0;
+
     for (int i = 0; i < BUFFER_COUNT; i++)
     {
         IUnknown* list = _frameList[i].load(std::memory_order_acquire);
@@ -34,11 +37,14 @@ static void STDMETHODCALLTYPE hkQueueExecute(ID3D12CommandQueue* This, UINT coun
             const UINT64 frame = _listFrame[i].load(std::memory_order_relaxed);
 
             if (_frameList[i].compare_exchange_strong(list, nullptr))
-                _submittedFrame.store(frame, std::memory_order_release);
+                submitted = std::max(submitted, frame);
 
             break;
         }
     }
+
+    if (submitted != 0)
+        _submittedFrame.store(submitted, std::memory_order_release);
 
     o_QueueExecute(This, count, lists);
 }
