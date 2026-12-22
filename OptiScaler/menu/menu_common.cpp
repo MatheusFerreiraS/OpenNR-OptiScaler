@@ -7751,6 +7751,15 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
     if (Util::IsWine()) // the flip meter belongs to AMD's Windows driver
         outputOptions[flipMeterOutputIndex].set_disabled(true, "Unsupported API").set_hidden(true);
 
+    // [FrameGen] OpenFGFinalImage: native D3D12, and D3D11 through the D3D11 -> D3D12 bridge, which only exists when the
+    // game started with frame generation. A D3D10 device gets no bridge.
+    const bool openFgFinalImageRoute =
+        DlssNr::Backend::PresentRuntimeSupported() &&
+        (state.swapchainInteropApi == SwapchainInteropApi::Dx11wDx12 ||
+         (state.swapchainInteropApi == SwapchainInteropApi::None &&
+          (state.swapchainApi == API::DX12 ||
+           (state.swapchainApi == API::DX11 && state.IsD3D11GameDevice(state.currentD3D11Device)))));
+
     if (finalImageOptiFg)
     {
         const std::string xefgOnly = "With NR without upscaling, OptiFG runs on XeFG or DLSSG only";
@@ -7761,11 +7770,12 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
         // with OpenFGVulkanNative
         const bool openFgFinalImage =
             (config->OpenFGFinalImage.value_or_default() &&
-             ((state.swapchainApi == API::DX12 && state.swapchainInteropApi == SwapchainInteropApi::None) ||
-              state.swapchainInteropApi == SwapchainInteropApi::Dx11wDx12 ||
+             (openFgFinalImageRoute ||
               (state.swapchainApi == API::Vulkan && config->OpenFGVulkanFinalImage.value_or_default()))) ||
             (state.swapchainApi == API::Vulkan && config->OpenFGVulkanNative.value_or_default());
-        outputOptions[openfgOutputIndex].set_disabled(!openFgFinalImage, xefgOnly);
+        outputOptions[openfgOutputIndex].set_disabled(
+            !openFgFinalImage,
+            openFgFinalImageRoute ? "Tick \"OpenFG without an upscaler\" below first" : xefgOnly.c_str());
 
         const auto output = config->FGOutput.value_or_default();
         const bool finalImageOutput =
@@ -7997,6 +8007,42 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
             ImGui::EndTable();
         }
 
+        // OpenFG picked in a game without an upscaler. The INI's own value counts too: with NR without upscaling on and
+        // the key off, DllMain takes the output off for the session.
+        const auto finalImageInput = config->FGInput.value_or_default();
+        const bool openFgPicked = config->FGOutput.value_or_default() == FGOutput::OpenFG ||
+                                  config->FGOutput.value_for_config() == FGOutput::OpenFG;
+        const bool openFgNoUpscaler = ctx.currentFeature == nullptr && openFgPicked &&
+                                      (finalImageInput == FGInput::NoFG || finalImageInput == FGInput::Upscaler);
+        const char* openFgHint = nullptr;
+
+        if (openFgFinalImageRoute && (finalImageInput == FGInput::NoFG || finalImageInput == FGInput::Upscaler) &&
+            (openFgPicked || finalImageOptiFg) &&
+            (ctx.currentFeature == nullptr || config->OpenFGFinalImage.value_or_default()))
+        {
+            if (ConfigCheckbox("OpenFG without an upscaler (experimental)", config->OpenFGFinalImage,
+                               "For D3D12 and D3D11 games with no DLSS, FSR or XeSS; leave it off in the others\n"
+                               "Motion is estimated from the finished picture: the HUD is generated too and can smear,\n"
+                               "as can fast motion. Adds latency, as any frame generation. No HDR\n\n"
+                               "Needs NR without upscaling (Neural page) ticked, NR itself can stay off",
+                               true) &&
+                config->OpenFGFinalImage.value_or_default() && openFgPicked)
+                config->FGOutput = FGOutput::OpenFG;
+
+            if (openFgNoUpscaler && !config->OpenFGFinalImage.value_or_default())
+                openFgHint = "No upscaler is running: turn on the game's DLSS, FSR or XeSS,\n"
+                             "or tick \"OpenFG without an upscaler\" if it has none";
+            else if (openFgNoUpscaler && !config->DlssNrPresent.value_or_default())
+                openFgHint = "OpenFG without an upscaler also needs NR without upscaling:\ntick it on the Neural page";
+        }
+        else if (openFgNoUpscaler && !DlssNr::Backend::PresentRuntimeSupported() &&
+                 (state.swapchainApi == API::DX12 || state.swapchainApi == API::DX11))
+            openFgHint = "No upscaler is running. Without one, OpenFG needs the danielblnc or\nmochizuki NR runtime";
+
+        // Beside OpenFG's status below when it has one
+        if (openFgHint != nullptr && !state.openFgActive)
+            ImGui::TextColored(StatusWarn(), "%s", MenuLocale::Text(openFgHint));
+
         // Try to avoid having None selected when the gpu doesn't support DLSSG + some fallbacks
         if (!maySupportDlssg && (replaceFgOutputWithNvngx || showNvngxFgDowndown) &&
             config->FGNvngxReplacement.value_or_default() == FGNvngxReplacement::None)
@@ -8051,6 +8097,10 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
             else
             {
                 configFgOutput = FGOutput::FSRFG;
+
+                if (configFgInput == FGInput::NoFG && config->DlssNrPresent.value_or_default() &&
+                    config->OpenFGFinalImage.value_or_default())
+                    configFgInput = FGInput::Upscaler;
             }
         }
 
@@ -8166,6 +8216,10 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
                 ImGui::TextColored(StatusError(), "OpenFG %s", status.c_str());
             else
                 ImGui::Text("OpenFG: %s", status.c_str());
+
+            if (openFgHint != nullptr)
+                ImGui::TextColored(StatusWarn(), "%s", MenuLocale::Text(openFgHint));
+
             float realMs = 0.0f, generatedMs = 0.0f;
             uint32_t count = 0;
             OpenFG::Timings(realMs, generatedMs, count);
