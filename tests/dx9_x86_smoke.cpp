@@ -17,6 +17,8 @@
 //                        client point X,Y (a one-pixel clip through the real ClipCursor, as a game that
 //                        holds the cursor in place); the drags then reach their start by relative moves only
 //   --reset-at F WxH     Reset the device to a new size at frame F
+//   --refused-reset      with --reset-at: first ask for a Reset the runtime refuses
+//   --refused-size       the same with a size only the swap chain refuses, and --ex shows with Present
 //   --kill-host-at F     end the host process at frame F; the proxy must start another
 //   --hold-key F0 F1 VK  press VK at F0 and release it at F1; the game must see the release
 //   --ctrl-click-at F X Y  Ctrl + left click at X,Y (client pixels) from frame F on
@@ -42,6 +44,7 @@
 //                        CreateDevice (Steam's overlay and FusionFix in GTA IV), then make and release a
 //                        second device; the frames must still pass through both hooks (not with --ex)
 //                        only; it must get a new host, without a failure counted
+//   --state-block        record a state block before every frame
 //   --flip-every N       with --second-device: every N frames hide the window presented to, show the
 //                        other and present only there; the proxy must stop starting hosts for it
 //   --late-request F     post the child window request again at F; the game window must still have one
@@ -515,7 +518,7 @@ int main(int argc, char** argv)
 {
     bool ex = false, native = false, vsync = false, windowThread = false, expectBridged = false, expectFg = false,
          screen = false, expectUnhooked = false, fullscreen = false, secondDevice = false, clip = false,
-         presentRects = false, foreignHook = false;
+         presentRects = false, foreignHook = false, stateBlock = false, refusedReset = false, refusedSize = false;
     int interval = -1, switchAt = -1, flipEvery = 0, flips = 0, lateRequestAt = -1, lostAt = -1, pan = -1,
         measureAt = -1, measureGap = 0;
     WORD pollVk = 0;
@@ -575,6 +578,12 @@ int main(int argc, char** argv)
             clip = true;
         else if (a == "--present-rects")
             presentRects = true;
+        else if (a == "--state-block")
+            stateBlock = true;
+        else if (a == "--refused-reset")
+            refusedReset = true;
+        else if (a == "--refused-size")
+            refusedReset = refusedSize = true;
         else if (a == "--foreign-hook")
             foreignHook = true;
         else if (a == "--lose-device-at")
@@ -840,6 +849,9 @@ int main(int argc, char** argv)
     // --present-rects; then its Present.
     auto Render = [&](int n)
     {
+        IDirect3DStateBlock9* block = nullptr;
+        if (stateBlock && SUCCEEDED(device->BeginStateBlock()) && SUCCEEDED(device->EndStateBlock(&block)))
+            block->Release();
         if (pan >= 0)
             DrawPan(device, width, height, n * pan);
         else
@@ -856,7 +868,8 @@ int main(int argc, char** argv)
             dest { LONG(width / 2), 0, LONG(width), LONG(height) };
         const RECT* from = presentRects ? &source : nullptr;
         const RECT* to = presentRects ? &dest : nullptr;
-        return ex ? deviceEx->PresentEx(from, to, nullptr, nullptr, 0) : device->Present(from, to, nullptr, nullptr);
+        return ex && !refusedSize ? deviceEx->PresentEx(from, to, nullptr, nullptr, 0)
+                                  : device->Present(from, to, nullptr, nullptr);
     };
     auto ShowSecond = [&](int n)
     {
@@ -1185,6 +1198,16 @@ int main(int argc, char** argv)
                          SWP_NOMOVE | SWP_NOZORDER | (windowThread ? SWP_ASYNCWINDOWPOS : 0));
             params.BackBufferWidth = width;
             params.BackBufferHeight = height;
+            if (refusedReset)
+            {
+                D3DPRESENT_PARAMETERS bad = params;
+                if (refusedSize)
+                    bad.BackBufferWidth = 100000;
+                else
+                    bad.BackBufferFormat = D3DFMT_DXT1;
+                if (SUCCEEDED(ex ? deviceEx->ResetEx(&bad, nullptr) : device->Reset(&bad)))
+                    return Fail("a Reset the runtime should refuse was taken");
+            }
             const HRESULT hr = ex ? deviceEx->ResetEx(&params, nullptr) : device->Reset(&params);
             if (FAILED(hr))
                 return Fail("Reset");

@@ -31,6 +31,7 @@ using PresentChain = HRESULT(STDMETHODCALLTYPE*)(IDirect3DSwapChain9*, const REC
                                                  DWORD);
 using Reset9 = HRESULT(STDMETHODCALLTYPE*)(IDirect3DDevice9*, D3DPRESENT_PARAMETERS*);
 using Reset9Ex = HRESULT(STDMETHODCALLTYPE*)(IDirect3DDevice9Ex*, D3DPRESENT_PARAMETERS*, D3DDISPLAYMODEEX*);
+using BeginBlock9 = HRESULT(STDMETHODCALLTYPE*)(IDirect3DDevice9*);
 Create9 create9 = nullptr;
 Create9Ex create9Ex = nullptr;
 Present9 present9 = nullptr;
@@ -38,6 +39,7 @@ Present9Ex present9Ex = nullptr;
 PresentChain presentChain = nullptr;
 Reset9 reset9 = nullptr;
 Reset9Ex reset9Ex = nullptr;
+BeginBlock9 beginBlock9 = nullptr;
 
 // No CRT here: Windows compatibility shims (AcGenral) call the forwarded exports while the process starts, before
 // this DLL's CRT is up; a std::wstring there recursed until the stack ran out (Tomb Raider 2013)
@@ -344,15 +346,36 @@ void PrepareReset(IDirect3DDevice9* device, D3DPRESENT_PARAMETERS* params)
     const HWND window = params && params->hDeviceWindow ? params->hDeviceWindow : D3D9::Window(device, focus);
     Restyle(window, focus, borderless);
 }
+
+// BeginStateBlock and a refused Reset write the runtime's methods over the device's table, and so over every hook in
+// it: the game's Presents were not seen again. The slots get back what they held, ours or another module's over ours.
+// So does a ResetEx refused by the swap chain. The D3D9Ex slots are left alone by all three.
+template <class Call> HRESULT KeepHooks(IDirect3DDevice9* device, Call call)
+{
+    auto table = *reinterpret_cast<void***>(device);
+    void* const held[] { table[16], table[17], table[60] };
+    const HRESULT result = call();
+    for (const auto [slot, ours] : { std::pair { 16, held[0] }, { 17, held[1] }, { 60, held[2] } })
+    {
+        void* erased = nullptr;
+        Replace(&table[slot], ours, &erased);
+    }
+    return result;
+}
 HRESULT STDMETHODCALLTYPE HookReset(IDirect3DDevice9* device, D3DPRESENT_PARAMETERS* params)
 {
     PrepareReset(device, params);
-    return reset9(device, params);
+    return KeepHooks(device, [&] { return reset9(device, params); });
 }
 HRESULT STDMETHODCALLTYPE HookResetEx(IDirect3DDevice9Ex* device, D3DPRESENT_PARAMETERS* params, D3DDISPLAYMODEEX* mode)
 {
     PrepareReset(device, params);
-    return reset9Ex(device, params, params && params->Windowed ? nullptr : mode);
+    return KeepHooks(device, [&] { return reset9Ex(device, params, params && params->Windowed ? nullptr : mode); });
+}
+
+HRESULT STDMETHODCALLTYPE HookBeginBlock(IDirect3DDevice9* device)
+{
+    return KeepHooks(device, [&] { return beginBlock9(device); });
 }
 
 void HookDevice(IDirect3DDevice9* device, UINT interval)
@@ -363,6 +386,7 @@ void HookDevice(IDirect3DDevice9* device, UINT interval)
     auto table = *reinterpret_cast<void***>(device);
     Hook(&table[17], reinterpret_cast<void*>(HookPresent), reinterpret_cast<void**>(&present9));
     Hook(&table[16], reinterpret_cast<void*>(HookReset), reinterpret_cast<void**>(&reset9));
+    Hook(&table[60], reinterpret_cast<void*>(HookBeginBlock), reinterpret_cast<void**>(&beginBlock9));
     ComPtr<IDirect3DSwapChain9> chain;
     if (SUCCEEDED(device->GetSwapChain(0, &chain)))
         Hook(&(*reinterpret_cast<void***>(chain.Get()))[3], reinterpret_cast<void*>(HookChain),

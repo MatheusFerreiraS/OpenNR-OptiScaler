@@ -8,7 +8,7 @@ param(
     [string]$XeFG = 'E:\Projetos\opti_rr_dlss5\opti\dist\OptiScaler-0.4.9-amd-nr\OptiScaler',
     [string]$OptiScaler = '',
     # A folder with OpenFgRuntime.dll, openfg\ and OptiScaler\ (an installed OptiScaler64\) and NVIDIA's
-    # nvngx_dlssg.dll: the close-* menu cases then also run with OpenFG.
+    # nvngx_dlssg.dll: the close-* menu cases then also run with OpenFG, and the pan cases read the motion NR gets.
     [string]$OpenFG = '',
     [string]$Dlssg = '',
     [string[]]$Only = @()
@@ -155,6 +155,17 @@ try {
     # Another module's hooks over the proxy's Present and CreateDevice, then a second device (Steam's overlay and
     # FusionFix in GTA IV): the proxy must not take them for the originals and call itself until the stack runs out.
     Run-Case 'foreign-hook' @() (@('--foreign-hook', '--frames', '300', '--expect-bridged') + $screenArg) $null
+    # State blocks recorded every frame: the runtime writes over the device's table each time.
+    Run-Case 'state-block' @() (@('--state-block', '--frames', '300', '--expect-bridged') + $screenArg) $null
+    Run-Case 'state-block-ex' @() (@('--ex', '--state-block', '--frames', '300', '--expect-bridged') + $screenArg) $null
+    # The same after a Reset the runtime refuses.
+    Run-Case 'refused-reset' @() (@('--frames', '400', '--expect-bridged', '--reset-at', '200', '1600x900',
+        '--refused-reset') + $screenArg) $null
+    Run-Case 'refused-reset-ex' @() (@('--ex', '--frames', '400', '--expect-bridged', '--reset-at', '200',
+        '1600x900', '--refused-reset') + $screenArg) $null
+    # A ResetEx only the swap chain refuses writes over the table too: a D3D9Ex game that shows with Present.
+    Run-Case 'refused-size-ex' @() (@('--ex', '--frames', '400', '--expect-bridged', '--reset-at', '200',
+        '1600x900', '--refused-size') + $screenArg) $null
     $nr = @('[DlssNr]', 'Enabled=true', 'PresentWithoutUpscaler=true', 'NrBackend=daniel')
     Run-Case 'nr' $nr (@('--frames', '500', '--expect-bridged', '--key-at', '250', '0x65', '--key-at', '350', '0x65') + $screenArg) {
         param($text)
@@ -346,7 +357,8 @@ try {
     # same picture moved (the measure's own check); with NR, the motion OptiScaler's optical flow gives NR
     # and how much the picture changes beyond the move are reported.
     # Checked: the picture moved as the scene did (within one frame's move), less than $limit of 255 changed
-    # beyond the move, and with NR, every motion line of the runtime log within 75 to 110 % of the pan.
+    # beyond the move, and with NR and -OpenFG, the motion texture handed to the runtime, as openfg-dump records it,
+    # within 75 to 110 % of the pan (danielblnc's runtime no longer logs what it got).
     function Check-Pan([string]$text, [int]$pan, [double]$limit, [bool]$withNr) {
         if ($text -notmatch 'moved (\d+) px in \d+ frames \(the scene moved (\d+)\), mean change left ([0-9.]+)') {
             return 'no stability measure'
@@ -354,24 +366,51 @@ try {
         if ([math]::Abs([int]$Matches[1] - [int]$Matches[2]) -gt $pan) { "the picture moved $($Matches[1]) px, the scene $($Matches[2])" }
         if ([double]$Matches[3] -ge $limit) { "the picture changed by $($Matches[3]) of 255 beyond the move (limit $limit)" }
         if (-not $withNr) { return }
-        # A runtime that did not start writes no log; that fails this case, not the whole run.
-        $log = Join-Path $host64 'dlssnr_on_amd.log'
-        $lines = if (Test-Path $log) { @(Select-String -Path $log -Pattern 'job \d+ motion: mean \|mv\| = \(([0-9.]+), ([0-9.]+)\)') } else { @() }
-        if (-not $lines.Count) { 'no motion lines in the runtime log' }
-        foreach ($line in $lines) {
-            $x = [double]$line.Matches[0].Groups[1].Value
-            $y = [double]$line.Matches[0].Groups[2].Value
-            if ($x -lt 0.75 * $pan -or $x -gt 1.1 * $pan + 0.05 -or $y -gt 0.5) { "motion given to NR off the pan: $($line.Line)" }
+        if (-not $OpenFG) { Write-Host 'motion given to NR not measured: needs -OpenFG and -Dlssg'; return }
+        $metas = @(Get-ChildItem (Join-Path $dump 'run*\f*\fi_meta.txt') -ErrorAction SilentlyContinue)
+        if (-not $metas.Count) { 'no motion recorded' }
+        foreach ($meta in $metas) {
+            $text = Get-Content $meta.FullName -Raw
+            if ($text -notmatch 'fi_motion (\d+) (\d+) 34 (\d+)') { "no R16G16_FLOAT motion in $($meta.FullName)"; continue }
+            $mean = [HalfPairs]::Mean((Join-Path $meta.DirectoryName 'fi_motion.bin'), [int]$Matches[1], [int]$Matches[2],
+                [int]$Matches[3])
+            Write-Host ('motion given to NR: mean |mv| = ({0:f3}, {1:f3})' -f $mean[0], $mean[1])
+            if ($mean[0] -lt 0.75 * $pan -or $mean[0] -gt 1.1 * $pan + 0.05 -or $mean[1] -gt 0.5) {
+                "motion given to NR off the pan: $($mean -join ', ')"
+            }
         }
+    }
+    Add-Type 'public static class HalfPairs {
+        static double Abs(byte[] b, int i) {
+            int e = (b[i + 1] >> 2) & 31, m = ((b[i + 1] & 3) << 8) | b[i];
+            return e == 0 ? m * System.Math.Pow(2, -24) : (1024 + m) * System.Math.Pow(2, e - 25);
+        }
+        public static double[] Mean(string path, int width, int height, int pitch) {
+            byte[] b = System.IO.File.ReadAllBytes(path);
+            double x = 0, y = 0;
+            for (int row = 0; row < height; ++row)
+                for (int i = row * pitch; i < row * pitch + width * 4; i += 4) { x += Abs(b, i); y += Abs(b, i + 2); }
+            return new[] { x / width / height, y / width / height };
+        }
+    }'
+    $dump = Join-Path $host64 'openfg-dump'
+    # A recording waits for OpenFG's first frames; it takes the next eight.
+    function Pan-Case([string]$name, [string[]]$arguments, [scriptblock]$check) {
+        if ($OpenFG) {
+            Remove-Item $dump -Recurse -Force -ErrorAction SilentlyContinue
+            New-Item -ItemType File -Path (Join-Path $dump 'go') -Force | Out-Null
+        }
+        Run-Case $name $(if ($OpenFG) { $ofg } else { $nr }) $arguments $check
+        Remove-Item $dump -Recurse -Force -ErrorAction SilentlyContinue
     }
     Run-Case 'pan-bridge' @() (@('--pan', '8', '--frames', '300', '--expect-bridged', '--measure-at', '200', '5') +
         $screenArg) { param($text) Check-Pan $text 8 0.5 $false }
-    Run-Case 'still-nr' $nr @('--pan', '0', '--frames', '300', '--expect-bridged', '--measure-at', '200', '5') {
+    Pan-Case 'still-nr' @('--pan', '0', '--frames', '300', '--expect-bridged', '--measure-at', '200', '5') {
         param($text) Check-Pan $text 0 2 $true
     }
-    Run-Case 'pan-nr' $nr (@('--pan', '8', '--frames', '400', '--expect-bridged', '--measure-at', '300', '5') +
+    Pan-Case 'pan-nr' (@('--pan', '8', '--frames', '400', '--expect-bridged', '--measure-at', '300', '5') +
         $screenArg) { param($text) Check-Pan $text 8 2 $true }
-    Run-Case 'pan-fast-nr' $nr (@('--pan', '40', '--frames', '400', '--expect-bridged', '--measure-at', '300', '2') +
+    Pan-Case 'pan-fast-nr' (@('--pan', '40', '--frames', '400', '--expect-bridged', '--measure-at', '300', '2') +
         $screenArg) { param($text) Check-Pan $text 40 2 $true }
 
     # What the screen shows with XeFG on (tests\screen_look.h): no rows of black while the scene pans, and NR in
