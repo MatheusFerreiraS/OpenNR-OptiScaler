@@ -805,11 +805,7 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_VULKAN_GetScratchBufferSize(NVSDK_NGX_F
 // sizes; otherwise `fallback`.
 static Upscaler OpenSrBackendVk(NVSDK_NGX_Parameter* params, VkDevice device, Upscaler fallback)
 {
-    const auto& cfg = *Config::Instance();
-    const bool wanted = cfg.OpenSrEnabled.value_or_default() ||
-                        (cfg.VulkanUpscaler.has_value() && cfg.VulkanUpscaler.value() == Upscaler::OpenSr);
-
-    if (!wanted || IdentifyGpu::getPrimaryGpu().vendorId == VendorId::Nvidia)
+    if (!OpenSr::VkWanted() || IdentifyGpu::getPrimaryGpu().vendorId == VendorId::Nvidia)
         return fallback;
 
     if (std::string why; !OpenSr::VkUsable(device, vkPD, &why))
