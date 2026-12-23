@@ -392,70 +392,55 @@ static bool EnableRadvCooperativeMatrix2()
 
 static void HookDevice(VkDevice InDevice)
 {
-    if (o_CreateSwapchainKHR != nullptr || State::Instance().vulkanSkipHooks)
+    if (State::Instance().vulkanSkipHooks)
         return;
 
-    LOG_FUNC();
+    // A device only has the functions of the extensions it was made with, a later one can bring the rest
+    std::vector<std::pair<PVOID*, PVOID>> missing;
 
-    o_QueuePresentKHR = (PFN_vkQueuePresentKHR) (vkGetDeviceProcAddr(InDevice, "vkQueuePresentKHR"));
-    o_CreateSwapchainKHR = (PFN_vkCreateSwapchainKHR) (vkGetDeviceProcAddr(InDevice, "vkCreateSwapchainKHR"));
-    o_DestroySwapchainKHR = (PFN_vkDestroySwapchainKHR) (vkGetDeviceProcAddr(InDevice, "vkDestroySwapchainKHR"));
-    o_GetSwapchainImagesKHR = (PFN_vkGetSwapchainImagesKHR) (vkGetDeviceProcAddr(InDevice, "vkGetSwapchainImagesKHR"));
-    o_AcquireNextImageKHR = (PFN_vkAcquireNextImageKHR) (vkGetDeviceProcAddr(InDevice, "vkAcquireNextImageKHR"));
-    o_AcquireNextImage2KHR = (PFN_vkAcquireNextImage2KHR) (vkGetDeviceProcAddr(InDevice, "vkAcquireNextImage2KHR"));
-    o_SetHdrMetadataEXT = (PFN_vkSetHdrMetadataEXT) (vkGetDeviceProcAddr(InDevice, "vkSetHdrMetadataEXT"));
-    o_WaitForPresentKHR = (PFN_vkWaitForPresentKHR) (vkGetDeviceProcAddr(InDevice, "vkWaitForPresentKHR"));
-    o_WaitForPresent2KHR = (PFN_vkWaitForPresent2KHR) (vkGetDeviceProcAddr(InDevice, "vkWaitForPresent2KHR"));
-
-    if (o_CreateSwapchainKHR)
+    auto add = [&]<typename PFN>(PFN& original, const char* name, auto* hook)
     {
-        LOG_DEBUG("Hooking VkDevice");
+        if (original != nullptr)
+            return;
 
-        // Hook
-        DetourTransactionBegin();
-        DetourUpdateThread(GetCurrentThread());
+        original = (PFN) vkGetDeviceProcAddr(InDevice, name);
 
-        if (o_QueuePresentKHR != nullptr)
-            DetourAttach(&(PVOID&) o_QueuePresentKHR, hkvkQueuePresentKHR);
+        if (original != nullptr)
+            missing.emplace_back(&(PVOID&) original, (PVOID) hook);
+    };
 
-        if (o_CreateSwapchainKHR != nullptr)
-            DetourAttach(&(PVOID&) o_CreateSwapchainKHR, hkvkCreateSwapchainKHR);
+    add(o_CreateSwapchainKHR, "vkCreateSwapchainKHR", hkvkCreateSwapchainKHR);
 
-        if (o_DestroySwapchainKHR != nullptr)
-            DetourAttach(&(PVOID&) o_DestroySwapchainKHR, hkvkDestroySwapchainKHR);
+    if (o_CreateSwapchainKHR == nullptr)
+        return;
 
-        if (o_GetSwapchainImagesKHR != nullptr)
-            DetourAttach(&(PVOID&) o_GetSwapchainImagesKHR, hkvkGetSwapchainImagesKHR);
+    add(o_QueuePresentKHR, "vkQueuePresentKHR", hkvkQueuePresentKHR);
+    add(o_DestroySwapchainKHR, "vkDestroySwapchainKHR", hkvkDestroySwapchainKHR);
+    add(o_GetSwapchainImagesKHR, "vkGetSwapchainImagesKHR", hkvkGetSwapchainImagesKHR);
+    add(o_AcquireNextImageKHR, "vkAcquireNextImageKHR", hkvkAcquireNextImageKHR);
+    add(o_AcquireNextImage2KHR, "vkAcquireNextImage2KHR", hkvkAcquireNextImage2KHR);
+    add(o_SetHdrMetadataEXT, "vkSetHdrMetadataEXT", hkvkSetHdrMetadataEXT);
+    add(o_WaitForPresentKHR, "vkWaitForPresentKHR", hkvkWaitForPresentKHR);
+    add(o_WaitForPresent2KHR, "vkWaitForPresent2KHR", hkvkWaitForPresent2KHR);
 
-        if (o_AcquireNextImageKHR != nullptr)
-            DetourAttach(&(PVOID&) o_AcquireNextImageKHR, hkvkAcquireNextImageKHR);
+    if (missing.empty())
+        return;
 
-        if (o_AcquireNextImage2KHR != nullptr)
-            DetourAttach(&(PVOID&) o_AcquireNextImage2KHR, hkvkAcquireNextImage2KHR);
+    LOG_DEBUG("Hooking VkDevice, {} functions", missing.size());
 
-        if (o_SetHdrMetadataEXT != nullptr)
-            DetourAttach(&(PVOID&) o_SetHdrMetadataEXT, hkvkSetHdrMetadataEXT);
+    DetourTransactionBegin();
+    DetourUpdateThread(GetCurrentThread());
 
-        if (o_WaitForPresentKHR != nullptr)
-            DetourAttach(&(PVOID&) o_WaitForPresentKHR, hkvkWaitForPresentKHR);
+    for (auto& [original, hook] : missing)
+        DetourAttach(original, hook);
 
-        if (o_WaitForPresent2KHR != nullptr)
-            DetourAttach(&(PVOID&) o_WaitForPresent2KHR, hkvkWaitForPresent2KHR);
+    auto detourResult = DetourTransactionCommit();
+    if (detourResult != NO_ERROR)
+    {
+        LOG_ERROR("Failed to hook VkDevice, error code: {:X}", detourResult);
 
-        auto detourResult = DetourTransactionCommit();
-        if (detourResult != NO_ERROR)
-        {
-            LOG_ERROR("Failed to hook VkDevice, error code: {:X}", detourResult);
-            o_QueuePresentKHR = nullptr;
-            o_CreateSwapchainKHR = nullptr;
-            o_DestroySwapchainKHR = nullptr;
-            o_GetSwapchainImagesKHR = nullptr;
-            o_AcquireNextImageKHR = nullptr;
-            o_AcquireNextImage2KHR = nullptr;
-            o_SetHdrMetadataEXT = nullptr;
-            o_WaitForPresentKHR = nullptr;
-            o_WaitForPresent2KHR = nullptr;
-        }
+        for (auto& [original, hook] : missing)
+            *original = nullptr;
     }
 }
 
