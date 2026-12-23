@@ -175,6 +175,9 @@ struct Restyled
     HWND window = nullptr;
     LONG_PTR style = 0, exStyle = 0;
     RECT rect {};
+    // The style and place it was given.
+    LONG_PTR ourStyle = 0;
+    RECT ourRect {};
 } restyled;
 void RestyleNow(HWND window, bool borderless)
 {
@@ -194,16 +197,29 @@ void RestyleNow(HWND window, bool borderless)
                               ~(WS_EX_DLGMODALFRAME | WS_EX_WINDOWEDGE | WS_EX_CLIENTEDGE | WS_EX_STATICEDGE));
         SetWindowPos(window, HWND_TOP, r.left, r.top, r.right - r.left, r.bottom - r.top,
                      SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+        restyled.ourStyle = GetWindowLongPtrW(window, GWL_STYLE);
+        GetWindowRect(window, &restyled.ourRect);
         Log("window %p is borderless over its monitor (%ldx%ld) for the fullscreen the game asked for", window,
             r.right - r.left, r.bottom - r.top);
     }
     else if (restyled.window == window)
     {
-        SetWindowLongPtrW(window, GWL_STYLE, restyled.style);
-        SetWindowLongPtrW(window, GWL_EXSTYLE, restyled.exStyle);
+        // The request comes from the queue: the game may have given its window a style or a size of its own since, and
+        // those stay. A window shown since keeps being shown.
+        constexpr LONG_PTR State = WS_VISIBLE | WS_DISABLED;
+        const LONG_PTR style = GetWindowLongPtrW(window, GWL_STYLE);
+        RECT now {};
+        GetWindowRect(window, &now);
+        const bool placed = IsIconic(window) || EqualRect(&now, &restyled.ourRect);
+        if (!((style ^ restyled.ourStyle) & ~(State | WS_MINIMIZE)))
+        {
+            SetWindowLongPtrW(window, GWL_STYLE, (restyled.style & ~State) | (style & State));
+            SetWindowLongPtrW(window, GWL_EXSTYLE, restyled.exStyle);
+        }
         const RECT& r = restyled.rect;
         SetWindowPos(window, nullptr, r.left, r.top, r.right - r.left, r.bottom - r.top,
-                     SWP_FRAMECHANGED | SWP_NOZORDER | SWP_NOACTIVATE);
+                     SWP_FRAMECHANGED | SWP_NOZORDER | SWP_NOACTIVATE |
+                         (placed ? 0 : SWP_NOMOVE | SWP_NOSIZE));
         restyled = {};
         Log("window %p is back to its own style for windowed mode", window);
     }

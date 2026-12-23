@@ -1,5 +1,5 @@
 // The 32-bit proxies' own logic with fake devices (no GPU, no host): the game's D3DPRESENT_PARAMETERS after a create or
-// a reset, and a joystick read while the menu is open. Built for x86 with the D3D9
+// a reset, its window back from borderless, and a joystick read while the menu is open. Built for x86 with the D3D9
 // proxy inside. The windows are on a desktop of their own, so nothing shows. tools\test-x86-bridge.cmd runs it.
 #include "../tools/dx9-x86/proxy.cpp"
 
@@ -83,6 +83,49 @@ void Parameters()
     DestroyWindow(window);
 }
 
+// What RestyleNow leaves when the game changed its window between the call and the message.
+void WindowBack()
+{
+    const auto device = reinterpret_cast<IDirect3DDevice9*>(&fakeDevice);
+    RECT rect {};
+    const auto is = [&](HWND window, int width, int height)
+    {
+        GetWindowRect(window, &rect);
+        return rect.right - rect.left == width && rect.bottom - rect.top == height;
+    };
+    const auto reset = [&](HWND window, bool windowed)
+    {
+        auto params = Fullscreen(window);
+        params.Windowed = windowed;
+        if (windowed)
+            params.FullScreen_RefreshRateInHz = 0;
+        HookReset(device, &params);
+    };
+    HWND window = Window(WS_OVERLAPPEDWINDOW | WS_VISIBLE, 800, 600);
+    reset(window, false);
+    Pump();
+    reset(window, true);
+    Pump();
+    Expect(is(window, 800, 600) && (GetWindowLongW(window, GWL_STYLE) & WS_CAPTION) == WS_CAPTION,
+           "windowed again: the style and size it had");
+    reset(window, false);
+    Pump();
+    reset(window, true);
+    SetWindowLongW(window, GWL_STYLE, WS_OVERLAPPED | WS_CAPTION | WS_VISIBLE);
+    SetWindowPos(window, nullptr, 60, 60, 1000, 700, SWP_NOZORDER | SWP_FRAMECHANGED);
+    Pump();
+    Expect(is(window, 1000, 700) && !(GetWindowLongW(window, GWL_STYLE) & WS_THICKFRAME),
+           "windowed again: the style and size the game gave it since stay");
+    DestroyWindow(window);
+    window = Window(WS_OVERLAPPEDWINDOW, 800, 600);
+    reset(window, false);
+    Pump();
+    reset(window, true);
+    Pump();
+    Expect(IsWindowVisible(window) != FALSE, "windowed again: a window made hidden stays shown");
+    DestroyWindow(window);
+}
+
 BYTE type = DI8DEVTYPE_JOYSTICK;
 DIJOYSTATE pad {};
 DIDEVICEOBJECTDATA queued[4] {};
@@ -159,6 +202,7 @@ int main()
     for (void*& slot : resetTable)
         slot = reinterpret_cast<void*>(FakeReset);
     Parameters();
+    WindowBack();
     Joystick();
     return failures;
 }
