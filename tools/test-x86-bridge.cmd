@@ -1,6 +1,6 @@
 @echo off
-rem The 32-bit bridge's logic without a GPU or a game: tests\x86_bridge_test.cpp (x86, the D3D9 proxy inside).
-rem No window shows and no key is sent.
+rem The 32-bit bridge's logic without a GPU or a game: tests\x86_bridge_test.cpp (x86, the D3D9 proxy inside) and
+rem tests\x86_host_test.cpp (x64, the host inside, on WARP). No window shows and no key is sent.
 rem   tools\test-x86-bridge.cmd
 setlocal
 cd /d "%~dp0.."
@@ -14,5 +14,9 @@ setlocal
 call "%VS_ROOT%\VC\Auxiliary\Build\vcvarsall.bat" x86 -vcvars_ver=14.44 >nul || exit /b 2
 cl %FLAGS% tests\x86_bridge_test.cpp /Fe"%OUT%\x86_bridge_test.exe" /Fo"%OUT%\\" /link dxgi.lib user32.lib dxguid.lib || exit /b 2
 endlocal
-for %%T in (x86_bridge_test) do "%OUT%\%%T.exe" || set "FAILED=1"
+setlocal
+call "%VS_ROOT%\VC\Auxiliary\Build\vcvarsall.bat" x64 -vcvars_ver=14.44 >nul || exit /b 2
+cl %FLAGS% tests\x86_host_test.cpp /Fe"%OUT%\x86_host_test.exe" /Fo"%OUT%\\" /link d3d11.lib dxgi.lib user32.lib || exit /b 2
+endlocal
+for %%T in (x86_bridge_test x86_host_test) do "%OUT%\%%T.exe" || set "FAILED=1"
 exit /b %FAILED%

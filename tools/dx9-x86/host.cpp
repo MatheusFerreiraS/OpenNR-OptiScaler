@@ -193,12 +193,13 @@ struct Host
             if (!view)
                 return Result::Failed;
         }
+        const auto format = static_cast<DXGI_FORMAT>(request.format);
         if (!swap)
         {
             DXGI_SWAP_CHAIN_DESC1 desc {};
             desc.Width = request.width;
             desc.Height = request.height;
-            desc.Format = static_cast<DXGI_FORMAT>(request.format);
+            desc.Format = format;
             desc.SampleDesc.Count = 1;
             desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
             desc.BufferCount = 2;
@@ -237,10 +238,9 @@ struct Host
         {
             DXGI_SWAP_CHAIN_DESC1 desc {};
             swap->GetDesc1(&desc);
-            if (desc.Width != request.width || desc.Height != request.height)
+            if (desc.Width != request.width || desc.Height != request.height || desc.Format != format)
             {
-                const HRESULT hr =
-                    swap->ResizeBuffers(0, request.width, request.height, DXGI_FORMAT_UNKNOWN, desc.Flags);
+                const HRESULT hr = swap->ResizeBuffers(0, request.width, request.height, format, desc.Flags);
                 if (FAILED(hr))
                 {
                     Log("ResizeBuffers failed %08lX", hr);
