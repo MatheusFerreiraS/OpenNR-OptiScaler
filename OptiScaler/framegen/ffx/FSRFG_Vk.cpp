@@ -271,7 +271,7 @@ bool FSRFG_Vk::CreateSwapchain(VkDevice device, const VkSwapchainCreateInfoKHR* 
     // Only one swapchain can exist for a window
     if (_swapchain != VK_NULL_HANDLE)
     {
-        _retiredSwapchain = _swapchain;
+        _retiredSwapchains.push_back(_swapchain);
         ReleaseSwapchainContext();
     }
 
@@ -425,9 +425,9 @@ bool FSRFG_Vk::DestroySwapchain(VkDevice device, VkSwapchainKHR swapchain, const
         return false;
 
     // The new FFX swapchain can get the old one's address, so check this first
-    if (swapchain == _retiredSwapchain)
+    if (auto retired = std::ranges::find(_retiredSwapchains, swapchain); retired != _retiredSwapchains.end())
     {
-        _retiredSwapchain = VK_NULL_HANDLE;
+        _retiredSwapchains.erase(retired);
         return true;
     }
 
