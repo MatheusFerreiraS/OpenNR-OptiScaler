@@ -5,11 +5,15 @@
 // command buffer. The outputs go to <out dir> as f%04d.rgba16f, for a byte compare with opennr_rr_validate_vk.
 //
 //   openrr_ngx_vk_smoke.exe <scene dir> <frames> <out dir> [v12|game] [scaling]
+//   openrr_ngx_vk_smoke.exe <scene dir> <frames> <out dir> [v12|game] drs <WxH> [create]
 //
 // v12: the game's features in one VkPhysicalDeviceVulkan12Features (timeline semaphores); game (default): Features2,
 // Vulkan11, Vulkan12 and Vulkan13 features as an id Tech game passes them.
 // scaling: with the ini's [OutputScaling] and OptiScaler.pdb beside the DLL, after the scene Output Scaling is switched
 // off in the config with the feature running, as the menu does, and OpenRR has to go on at the scene's output size.
+//
+// drs: dynamic resolution from frame 8 on, drs_sizes.h; create: the feature is made with that small size. The frames from
+// 8 on have to be those of a run without create.
 //
 // The folder holds OptiScaler.dll, OptiScaler.ini, OpenNrRrRuntime.dll, opennr-rr\ and nvngx_dlssd.dll. Exit code 0 when
 // the device was made for OpenRR, the feature ran on OpenRR and nothing fell back.
@@ -24,6 +28,7 @@
 #include <nvsdk_ngx_defs_dlssd.h>
 #include <json.hpp>
 #include "opti_config.h"
+#include "drs_sizes.h"
 
 #include <cstdio>
 #include <cstring>
@@ -208,6 +213,10 @@ int main(int argc, char** argv)
         const std::string scene = argv[1], outdir = argv[3];
         const int nf = atoi(argv[2]);
         const bool gameChain = argc < 5 || strcmp(argv[4], "v12") != 0;
+        DrsSizes drs;
+        if (argc > 6 && !strcmp(argv[5], "drs") && sscanf_s(argv[6], "%ux%u", &drs.w, &drs.h) == 2)
+            drs.from = 8;
+        const bool created = drs.w && argc > 7 && !strcmp(argv[7], "create");
         const auto seq = nlohmann::json::parse(read_file(scene + "/sequence.json"));
         const uint32_t rw = seq["render_size"][0], rh = seq["render_size"][1];
         const uint32_t ow = seq["output_size"][0], oh = seq["output_size"][1];
@@ -332,8 +341,8 @@ int main(int argc, char** argv)
         ngx(init(0x5e5e, here, g.instance, g.physical, g.device, NVSDK_NGX_Version_API), "NVSDK_NGX_VULKAN_Init");
         NVSDK_NGX_Parameter* p = nullptr;
         ngx(capability(&p), "GetCapabilityParameters");
-        p->Set(NVSDK_NGX_Parameter_Width, rw);
-        p->Set(NVSDK_NGX_Parameter_Height, rh);
+        p->Set(NVSDK_NGX_Parameter_Width, created ? drs.w : rw);
+        p->Set(NVSDK_NGX_Parameter_Height, created ? drs.h : rh);
         p->Set(NVSDK_NGX_Parameter_OutWidth, ow);
         p->Set(NVSDK_NGX_Parameter_OutHeight, oh);
         p->Set(NVSDK_NGX_Parameter_PerfQualityValue, (int) NVSDK_NGX_PerfQuality_Value_MaxQuality);
@@ -388,9 +397,11 @@ int main(int argc, char** argv)
             p->Set(NVSDK_NGX_Parameter_Jitter_Offset_Y, float(fr["jitter"][1]));
             p->Set(NVSDK_NGX_Parameter_MV_Scale_X, float(fr["mv_scale"][0]));
             p->Set(NVSDK_NGX_Parameter_MV_Scale_Y, float(fr["mv_scale"][1]));
-            p->Set(NVSDK_NGX_Parameter_Reset, int(fr["reset"]));
-            p->Set(NVSDK_NGX_Parameter_DLSS_Render_Subrect_Dimensions_Width, rw);
-            p->Set(NVSDK_NGX_Parameter_DLSS_Render_Subrect_Dimensions_Height, rh);
+            p->Set(NVSDK_NGX_Parameter_Reset, drs.starts(f) ? 1 : int(fr["reset"]));
+            uint32_t sw = rw, sh = rh;
+            drs.at(f, rw, rh, sw, sh);
+            p->Set(NVSDK_NGX_Parameter_DLSS_Render_Subrect_Dimensions_Width, sw);
+            p->Set(NVSDK_NGX_Parameter_DLSS_Render_Subrect_Dimensions_Height, sh);
             p->Set(NVSDK_NGX_Parameter_DLSS_Pre_Exposure, float(fr["pre_exposure"]));
             p->Set(NVSDK_NGX_Parameter_DLSS_Exposure_Scale, float(fr["exposure_scale"]));
             p->Set(NVSDK_NGX_Parameter_FrameTimeDeltaInMsec, float(fr["frame_time_ms"]));

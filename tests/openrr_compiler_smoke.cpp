@@ -12,10 +12,15 @@
 //
 //   openrr_compiler_smoke.exe <scene dir> <out dir> [frames after ready = 8] [max frames a phase = 600]
 //                             [switches = 2] [resizes = 0] [modes = 0] [end = 0] [nr = 0] [scaling = -]
+//                             [drs = -] [create = -]
 //
 // scaling: the size OpenRR has to write with the ini's [OutputScaling], as WxH. Then, over the output size, it is switched off in
 // the config with the feature running, as the menu does from another thread, and OpenRR has to go on at the scene's
 // output size.
+//
+// drs: WxH, dynamic resolution from the scene's frame 8 on, drs_sizes.h (use end). create: WxH, the render size the
+// feature is made with. A switch then makes it again with the render size of that moment. The last frame of a phase has
+// to be that of a run without create.
 //
 // end: a phase shows the scene's first frame, with Reset, until the kernels run, then <end> frames of the scene, so
 // two runs end on the same picture whatever time the kernels took. The scene starts a multiple of 8 frames after the
@@ -39,6 +44,7 @@
 
 #include "../OptiScaler/upscalers/opennr_rr/opennr_rr_api.h"
 #include "opti_config.h"
+#include "drs_sizes.h"
 
 #include <algorithm>
 #include <chrono>
@@ -133,6 +139,11 @@ int main(int argc, char** argv)
         const bool nr = argc > 9 && atoi(argv[9]) != 0;
         uint32_t tw = 0, th = 0;
         const bool scaling = argc > 10 && sscanf_s(argv[10], "%ux%u", &tw, &th) == 2;
+        DrsSizes drs;
+        uint32_t cw = 0, ch = 0;
+        if (argc > 11 && sscanf_s(argv[11], "%ux%u", &drs.w, &drs.h) == 2)
+            drs.from = 8;
+        const bool created = argc > 12 && sscanf_s(argv[12], "%ux%u", &cw, &ch) == 2;
         // the scene's sizes and frame count, from sequence.json (no JSON parser needed for three numbers)
         const std::string seq(reinterpret_cast<const char*>(read_file(scene + "/sequence.json").data()));
         auto pair = [&](const char* key, uint32_t& a, uint32_t& b)
@@ -316,8 +327,8 @@ int main(int argc, char** argv)
         ngx(init(0x5e5e, L".", dev, NVSDK_NGX_Version_API), "NVSDK_NGX_D3D12_Init");
         NVSDK_NGX_Parameter* p = nullptr;
         ngx(alloc(&p), "AllocateParameters");
-        p->Set(NVSDK_NGX_Parameter_Width, rw);
-        p->Set(NVSDK_NGX_Parameter_Height, rh);
+        p->Set(NVSDK_NGX_Parameter_Width, created ? cw : rw);
+        p->Set(NVSDK_NGX_Parameter_Height, created ? ch : rh);
         p->Set(NVSDK_NGX_Parameter_OutWidth, ow);
         p->Set(NVSDK_NGX_Parameter_OutHeight, oh);
         p->Set(NVSDK_NGX_Parameter_PerfQualityValue, (int) NVSDK_NGX_PerfQuality_Value_MaxQuality);
@@ -362,9 +373,11 @@ int main(int argc, char** argv)
                 p->Set(NVSDK_NGX_Parameter_Jitter_Offset_Y, 0.0f);
                 p->Set(NVSDK_NGX_Parameter_MV_Scale_X, 1.0f);
                 p->Set(NVSDK_NGX_Parameter_MV_Scale_Y, 1.0f);
-                p->Set(NVSDK_NGX_Parameter_Reset, sf == 0 ? 1 : 0);
-                p->Set(NVSDK_NGX_Parameter_DLSS_Render_Subrect_Dimensions_Width, rw);
-                p->Set(NVSDK_NGX_Parameter_DLSS_Render_Subrect_Dimensions_Height, rh);
+                p->Set(NVSDK_NGX_Parameter_Reset, sf == 0 || drs.starts(sf) ? 1 : 0);
+                uint32_t sw = rw, sh = rh;
+                drs.at(sf, rw, rh, sw, sh);
+                p->Set(NVSDK_NGX_Parameter_DLSS_Render_Subrect_Dimensions_Width, sw);
+                p->Set(NVSDK_NGX_Parameter_DLSS_Render_Subrect_Dimensions_Height, sh);
                 p->Set(NVSDK_NGX_Parameter_DLSS_Pre_Exposure, 1.0f);
                 p->Set(NVSDK_NGX_Parameter_DLSS_Exposure_Scale, 1.0f);
                 ngx(evaluate(cl, handle, p, nullptr), "EvaluateFeature");
