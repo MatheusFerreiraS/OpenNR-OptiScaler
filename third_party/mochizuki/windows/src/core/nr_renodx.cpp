@@ -1666,7 +1666,7 @@ Stage::Stage(const HostDevice& host, const StageConfig& cfg) : impl_(std::make_u
             VkFormatProperties fp{}; vkGetPhysicalDeviceFormatProperties(host.physical, f, &fp);
             return (fp.optimalTilingFeatures & bit) != 0;
         };
-        m.first_ok = has(m.decoded.format, VK_FORMAT_FEATURE_BLIT_SRC_BIT) && has(cfg.first_format, VK_FORMAT_FEATURE_BLIT_DST_BIT);
+        m.first_ok = has(m.decoded_fmt, VK_FORMAT_FEATURE_BLIT_SRC_BIT) && has(cfg.first_format, VK_FORMAT_FEATURE_BLIT_DST_BIT);
         m.first_bypass_ok = m.first_ok && has(cfg.frame_format, VK_FORMAT_FEATURE_BLIT_SRC_BIT);
     }
 }
@@ -2399,27 +2399,25 @@ uint32_t Stage::record_impl(VkCommandBuffer cmd, const StageFrame& fr_in, const 
         if (k == 1 && fr.first && m.first_ok) {
             const Image* first = &m.stack_out(0);
             if (m.hdr) {
-                if (!m.first_out.handle) {
-                    m.first_out = m.make_image(W, H, m.decoded.format, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT);
-                    m.init_fresh(cmd);
-                }
+                m.ensure(cmd, m.first_out, m.capW, m.capH, m.decoded_fmt,
+                         VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT);
                 if (frame_pedestal_removal(s, m.hdr, m.units)) {
                     const V6Constants red = make_v6(s, m.f6, W, H, W, H, NW, NH, NW, NH, final_transfer, final_color,
                                                     s.chroma_clamp_stops, m.ratio_resolve);
                     const VkDescriptorSet set = final_shaped
-                        ? m.S(Impl::kReduce6Unshaped, {{0, m.work0.view}, {1, m.proxy.view}, {2, m.neural.view},
+                        ? m.S(Impl::kReduce6Unshaped, {{0, w0.view}, {1, m.proxy.view}, {2, m.neural.view},
                                                        {3, m.scale_or_work0()}, {4, m.block_mean.view}})
-                        : m.S(Impl::kReduce6, {{0, first->view}, {1, m.work0.view}, {2, m.scale_or_work0()},
-                                               {3, m.work0.view}, {4, m.block_mean.view}});
+                        : m.S(Impl::kReduce6, {{0, first->view}, {1, w0.view}, {2, m.scale_or_work0()},
+                                               {3, w0.view}, {4, m.block_mean.view}});
                     m.dispatch(cmd, final_shaped ? Impl::kReduce6Unshaped : Impl::kReduce6, set, &red, sizeof red,
                                (W + 31) / 32, (H + 31) / 32);
                 }
                 const V6Constants com = make_v6(s, m.f6, W, H, W, H, W, H, W, H, final_transfer, final_color, 0.f);
                 const Impl::P commit = !m.units.absolute && m.feed != kFeedV1 ? Impl::kCommitExposure : Impl::kCommit6;
                 m.dispatch(cmd, commit,
-                           m.S(commit, {{0, first->view}, {1, m.work0.view},
+                           m.S(commit, {{0, first->view}, {1, w0.view},
                                         {2, commit == Impl::kCommitExposure ? m.scale.view : m.scale_or_work0()},
-                                        {3, m.work0.view}, {4, m.first_out.view}, {5, m.block_mean.view}}),
+                                        {3, w0.view}, {4, m.first_out.view}, {5, m.block_mean.view}}),
                            &com, sizeof com, gx, gy);
                 first = &m.first_out;
             }

@@ -190,6 +190,7 @@ float Snap(float x){float r=round(x);return abs(x-r)<2e-3?r:x;}
 
 // Back on the full frame: the game's pixel plus the network's change around its working position, joint bilateral
 // on the warped input's luminance against this pixel's. In the centre the position is a texel and this is the answer.
+// Outside it the texel is an average: its change goes to the pixel in proportion, or a dark pixel takes a bright one's.
 float L(float3 c){float y=max(dot(c,float3(.2126,.7152,.0722)),0);return y/(1+y);}
 [numthreads(8,8,1)]void UnwarpResult(uint3 id:SV_DispatchThreadID){
  if(any(id.xy>=full))return;
@@ -200,6 +201,7 @@ float L(float3 c){float y=max(dot(c,float3(.2126,.7152,.0722)),0);return y/(1+y)
  [unroll]for(int j=0;j<4;++j){int2 o=int2(j&1,j>>1),q=clamp(b+o,0,asint(work-1));
   float wb=(o.x?f.x:1-f.x)*(o.y?f.y:1-f.y);if(wb<=0)continue;
   float4 w=warped.Load(int3(q,0)),d=result.Load(int3(q,0))-w;
+  d.rgb*=min((max(c.rgb,0)+.01)/(max(w.rgb,0)+.01),2);
   float r=(L(w.rgb)-y)/sigma,wr=wb*exp(-r*r);
   sum+=wr*d;total+=wr;plain+=wb*d;}
  output[id.xy]=c+(total>1e-4?sum/total:plain);}
