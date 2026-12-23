@@ -350,8 +350,9 @@ bool Bridged(IDXGISwapChain* swap, UINT interval, UINT flags)
     if (FAILED(swap->GetDevice(IID_PPV_ARGS(&device))) || FAILED(swap->GetDesc(&desc)) ||
         (desc.Flags & DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT))
         return false;
-    // A new swap chain at the address of one the game released: the copy belongs to the old device.
-    if (bridge.stage.owner && bridge.stage.owner.Get() != device.Get())
+    // A new swap chain at the address of one the game released: the copy belongs to the old device. Another window's
+    // swap chain, on a device of its own, leaves the copy alone.
+    if (swap == bridge.device && bridge.stage.owner && bridge.stage.owner.Get() != device.Get())
         bridge.Drop();
     ComPtr<IDXGISurface> back;
     if (FAILED(swap->GetBuffer(0, IID_PPV_ARGS(&back))))
