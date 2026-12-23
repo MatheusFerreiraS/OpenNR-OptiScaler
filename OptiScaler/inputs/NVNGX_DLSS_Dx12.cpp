@@ -34,6 +34,7 @@
 #include "detours/detours.h"
 #include <ankerl/unordered_dense.h>
 #include <misc/IdentifyGpu.h>
+#include <misc/DeferredRelease.h>
 
 // Never destroyed: at the process's exit the driver can no longer release what a live feature holds.
 static auto& Dx12Contexts = *new ankerl::unordered_dense::map<unsigned int, ContextData<IFeature_Dx12>>;
@@ -1059,7 +1060,15 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_ReleaseFeature(NVSDK_NGX_Handle* 
             if (deviceContext == State::Instance().currentFeature)
                 State::Instance().currentFeature = nullptr;
 
-            // Erase from map (smart pointer reset is implicit on erase)
+            // Streamline before 2.9 releases on a resize with the last frames still on the GPU. A real NGX feature
+            // goes now, before the game can shut NGX down.
+            const auto type = deviceContext->GetUpscalerType();
+            if (!shutdown && type != Upscaler::DLSS && type != Upscaler::DLSSD)
+            {
+                deviceContext->ReleaseMenu();
+                DeferredRelease::Enqueue([feature = entry.feature.release()]() { delete feature; });
+            }
+
             Dx12Contexts.erase(it);
             if (!shutdown)
                 DlssNr::AmdBridge::TraceContextRelease(handleId, true);
