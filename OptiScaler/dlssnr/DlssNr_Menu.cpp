@@ -610,7 +610,7 @@ static void ResetMochizuki(Config* c)
           c->MochizukiPreprocessBias, c->MochizukiPreprocessCurve, c->MochizukiPreprocessContrast,
           c->MochizukiPreprocessSaturation, c->MochizukiLayerMode, c->MochizukiNoiseEveryFrame,
           c->MochizukiStyleGrade, c->MochizukiStyleGradeAcceleration, c->MochizukiHistoryPrecision,
-          c->MochizukiPreprocessInverse);
+          c->MochizukiPreprocessInverse, c->NrFoveation);
 #define MZR_F(name, def, lo, hi, group, label, member, help) Unset(c->name);
 #define MZR_U MZR_F
 #define MZR_B MZR_F
@@ -628,7 +628,7 @@ static void ResetDaniel(Config* c)
     Unset(c->AmdEffectStrength, c->AmdEncoding, c->AmdEveryFrame, c->AmdFixedSeed, c->AmdGraphicsWait, c->AmdSlots,
           c->AmdNrScale, c->AmdDynamicScale, c->AmdDynamicTargetFps, c->AmdQuality, c->AmdStyle, c->AmdToneCurve,
           c->AmdToneLift, c->AmdUseGameExposure, c->AmdNeuralLighting, c->AmdNeuralLightingStrength,
-          c->AmdStabilizerStrength, c->AmdStabilizerThreshold);
+          c->AmdStabilizerStrength, c->AmdStabilizerThreshold, c->NrFoveation);
     Unset(c->AmdLookEnabled, c->AmdLookAppearance, c->AmdLookMix, c->AmdLookMaterialDetail, c->AmdLookShapeDefinition,
           c->AmdLookLocalLighting, c->AmdLookSkinDetail, c->AmdLookSkinSoftness, c->AmdLookDetectSkin,
           c->AmdLookSpecularControl, c->AmdLookHighlightRollOff, c->AmdLookColourSeparation, c->AmdLookShadowDepth,
@@ -1503,6 +1503,7 @@ void RenderMenu(Config* config, float menuResScale)
                         config->MochizukiPreprocessCurve = 3u;
                         config->MochizukiPreprocessContrast = 1.0f;
                         config->MochizukiPreprocessSaturation = 1.0f;
+                        config->MochizukiPreprocessInverse = true;
                     }
                     ImGui::TreePop();
                 }
