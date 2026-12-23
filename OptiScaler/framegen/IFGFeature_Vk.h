@@ -54,6 +54,8 @@ class IFGFeature_Vk : public virtual IFGFeature
     std::vector<uint32_t> _gameQueuesAsked;
     std::vector<uint32_t> _gameQueuesLeft;
 
+    void DestroyCopies();
+
     // Flips the copied depth or velocity of Unity games into a storage image, points the resource to it
     bool FlipResource(VkCommandBuffer cmdBuffer, VkFGResource& resource, int fIndex);
 
@@ -132,6 +134,8 @@ class IFGFeature_Vk : public virtual IFGFeature
     // Called around vkCreateDevice to add what the output needs, like the extra queues, to the game's device
     virtual void PrepareDevice(VkPhysicalDevice physicalDevice, VkDeviceCreateInfo& createInfo);
     virtual void OnDeviceCreated(VkDevice device);
+    // Before vkDestroyDevice, takes down everything the output made on the device
+    void OnDeviceDestroyed(VkDevice device);
 
     bool HasSwapchain() const { return _swapchain != VK_NULL_HANDLE; }
     VkFormat SwapchainFormat() const { return _swapchainFormat; }

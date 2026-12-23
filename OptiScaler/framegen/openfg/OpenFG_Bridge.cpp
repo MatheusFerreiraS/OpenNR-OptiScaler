@@ -902,6 +902,7 @@ struct VkSide
 VkSide s_vk;                                    // under s_mutex
 std::atomic<uint64_t> s_vkBuildId { 0 };
 std::atomic<VkDevice> s_vkDevice { VK_NULL_HANDLE }; // made with the runtime's additions
+std::thread& s_vkBuild = *new std::thread(); // under s_mutex; never destroyed: it can still run at the exit
 std::atomic<bool> s_vkUsed { false };           // the menu / timing lines speak of the Vulkan side
 std::string s_nativeOff;                        // under s_mutex: why the native route gave way to the D3D12 window
 
@@ -960,9 +961,10 @@ void StartBuildVk(VkPhysicalDevice physicalDevice, VkDevice device, PFN_vkGetDev
             shaderDir = dir.wstring();
     }
 
-    std::thread(
+    s_vkBuild = std::thread(
         [physicalDevice, device, getDeviceProcAddr, width, height, format, dlssg, id, shaderDir, preset = s_vk.preset,
-         guard = s_vk.guard, hdr10, sharp = s_vk.sharp, uiRecompose = s_vk.uiRecompose]()
+         guard = s_vk.guard, hdr10, sharp = s_vk.sharp, uiRecompose = s_vk.uiRecompose,
+         previous = std::move(s_vkBuild)]() mutable
         {
             OfgCreateInfo ci {};
             ci.size = sizeof(ci);
@@ -992,7 +994,7 @@ void StartBuildVk(VkPhysicalDevice physicalDevice, VkDevice device, PFN_vkGetDev
                 result = s_createVk(&ci, &vd, &ctx);
             }
 
-            std::lock_guard<std::mutex> lock(s_mutex);
+            std::unique_lock<std::mutex> lock(s_mutex);
 
             if (id != s_vkBuildId.load() || result != OFG_OK)
             {
@@ -1012,8 +1014,13 @@ void StartBuildVk(VkPhysicalDevice physicalDevice, VkDevice device, PFN_vkGetDev
                 s_vk.phase = Phase::Ready;
                 LOG_INFO("OpenFG Vulkan: running");
             }
-        })
-        .detach();
+
+            lock.unlock();
+
+            // ForgetVkDevice waits for the last thread only
+            if (previous.joinable())
+                previous.join();
+        });
 }
 
 // Caller holds s_mutex: a failure turns the Vulkan side off until its setup changes
@@ -1297,6 +1304,24 @@ void ShutdownVk()
     s_vk.ctx = nullptr;
     s_vk.phase = Phase::Idle;
     s_vk.width = 0;
+}
+
+void ForgetVkDevice(VkDevice device)
+{
+    std::thread build;
+
+    {
+        std::lock_guard<std::mutex> lock(s_mutex);
+
+        // A context still being made compiles its pipelines on the device
+        if (device != VK_NULL_HANDLE && device == s_vk.device)
+            build = std::move(s_vkBuild);
+    }
+
+    if (build.joinable())
+        build.join();
+
+    s_vkDevice.compare_exchange_strong(device, VK_NULL_HANDLE);
 }
 
 } // namespace OpenFG

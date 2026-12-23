@@ -21,6 +21,11 @@ class FSRFG_Vk : public virtual IFGFeature_Vk
     ffxContext _swapChainContext = nullptr;
     ffxContext _fgContext = nullptr;
 
+    // Only from the game's second device on, see CopyToSwapchain
+    ffxContext _presentContext = nullptr;
+    bool _madeSwapchain = false;
+    bool _anotherDevice = false;
+
     // SDK or driver, picked at swapchain creation as FG needs the swapchain from the same place
     FfxModule* _ffxSwapchain = nullptr;
     FfxModule* _ffx = nullptr;
@@ -40,7 +45,7 @@ class FSRFG_Vk : public virtual IFGFeature_Vk
     VkSurfaceKHR _surface = VK_NULL_HANDLE;
 
     // Game destroys its old swapchain after creating the new one, the context took it with it already
-    VkSwapchainKHR _retiredSwapchain = VK_NULL_HANDLE;
+    std::vector<VkSwapchainKHR> _retiredSwapchains;
 
     // FFX SDK 2.x swapchains outlive their context, they get destroyed with it here
     const VkAllocationCallbacks* _swapchainAllocator = nullptr;
@@ -85,6 +90,9 @@ class FSRFG_Vk : public virtual IFGFeature_Vk
     // See also FfxCreateImage
     VkFormat FfxFormat() const;
     void ReleaseSwapchainContext();
+    bool CreatePresentContext(VkFormat format);
+    void DestroyPresentContext();
+    void PresentWithoutFG();
     ffxReturnCode_t ConfigureEnabled(bool enabled);
     void ConfigureFramePaceTuning();
 
@@ -120,7 +128,7 @@ class FSRFG_Vk : public virtual IFGFeature_Vk
                           const VkAllocationCallbacks* pAllocator) override final;
     bool IsRetiredSwapchain(VkSwapchainKHR swapchain) const override final
     {
-        return swapchain != VK_NULL_HANDLE && swapchain == _retiredSwapchain;
+        return std::ranges::find(_retiredSwapchains, swapchain) != _retiredSwapchains.end();
     }
     VkResult GetSwapchainImages(VkDevice device, VkSwapchainKHR swapchain, uint32_t* pSwapchainImageCount,
                                 VkImage* pSwapchainImages) override final;

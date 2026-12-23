@@ -137,5 +137,7 @@ uint32_t GenerateVk(VkCommandBuffer cmd, uint32_t slot, const VkImageIn& backbuf
                     uint32_t count);
 // After the FG swapchain is gone (FFX waited for its queues): the context is released now
 void ShutdownVk();
+// Before vkDestroyDevice
+void ForgetVkDevice(VkDevice device);
 
 } // namespace OpenFG

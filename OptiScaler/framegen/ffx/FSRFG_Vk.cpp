@@ -222,6 +222,7 @@ const char* FSRFG_Vk::Name() { return OpenFG::VkEnabled(_device) ? "OpenFG" : "F
 void FSRFG_Vk::OnDeviceCreated(VkDevice device)
 {
     IFGFeature_Vk::OnDeviceCreated(device);
+    _anotherDevice |= _madeSwapchain;
 
     if (_extraQueues.size() > OpenFGCopyQueue)
     {
@@ -244,6 +245,13 @@ bool FSRFG_Vk::CreateSwapchain(VkDevice device, const VkSwapchainCreateInfoKHR* 
     if (_nativeOff)
         return false;
 
+    // FFX handles a single swapchain, taking another window's would destroy the one the game still renders to
+    if (_swapchain != VK_NULL_HANDLE && pCreateInfo->surface != _surface)
+    {
+        LOG_INFO("Swapchain is for another surface, leaving it to the game");
+        return false;
+    }
+
     if (device != _device || _gameQueue == VK_NULL_HANDLE || presentQueue.queue == VK_NULL_HANDLE ||
         acquireQueue.queue == VK_NULL_HANDLE)
     {
@@ -261,17 +269,10 @@ bool FSRFG_Vk::CreateSwapchain(VkDevice device, const VkSwapchainCreateInfoKHR* 
     if (GetEnvironmentVariableA("OPENFG_TEST_SWAPCHAIN_FAIL", nullptr, 0) != 0)
         return Refuse("FG swapchain failure forced by OPENFG_TEST_SWAPCHAIN_FAIL");
 
-    // FFX handles a single swapchain, taking another window's would destroy the one the game still renders to
-    if (_swapchain != VK_NULL_HANDLE && pCreateInfo->surface != _surface)
-    {
-        LOG_INFO("Swapchain is for another surface, leaving it to the game");
-        return false;
-    }
-
     // Only one swapchain can exist for a window
     if (_swapchain != VK_NULL_HANDLE)
     {
-        _retiredSwapchain = _swapchain;
+        _retiredSwapchains.push_back(_swapchain);
         ReleaseSwapchainContext();
     }
 
@@ -378,6 +379,9 @@ bool FSRFG_Vk::CreateSwapchain(VkDevice device, const VkSwapchainCreateInfoKHR* 
         }
     }
 
+    if (_anotherDevice && !UsesDriver() && !CreatePresentContext(pCreateInfo->imageFormat))
+        return Refuse("FFX's context for the presents was not made");
+
     auto result = _ffxSwapchain->CreateContext(&_swapChainContext, &desc.header, nullptr);
     LOG_INFO("Swapchain context creation result: {}", FfxApiProxy::ReturnCodeToString(result));
 
@@ -385,6 +389,7 @@ bool FSRFG_Vk::CreateSwapchain(VkDevice device, const VkSwapchainCreateInfoKHR* 
     {
         _swapChainContext = nullptr;
         _swapchain = VK_NULL_HANDLE;
+        DestroyPresentContext();
         return Refuse("FFX's swapchain context was not made");
     }
 
@@ -398,6 +403,8 @@ bool FSRFG_Vk::CreateSwapchain(VkDevice device, const VkSwapchainCreateInfoKHR* 
     _swapchainColorSpace = pCreateInfo->imageColorSpace;
     _swapchainExtent = pCreateInfo->imageExtent;
     *pSwapchain = _swapchain;
+    _madeSwapchain = true;
+    PresentWithoutFG();
 
     // OpenFG 3X+: the SDK swapchain's presenter only
     if (OpenFG::VkMultiReady() && !UsesDriver())
@@ -425,9 +432,9 @@ bool FSRFG_Vk::DestroySwapchain(VkDevice device, VkSwapchainKHR swapchain, const
         return false;
 
     // The new FFX swapchain can get the old one's address, so check this first
-    if (swapchain == _retiredSwapchain)
+    if (auto retired = std::ranges::find(_retiredSwapchains, swapchain); retired != _retiredSwapchains.end())
     {
-        _retiredSwapchain = VK_NULL_HANDLE;
+        _retiredSwapchains.erase(retired);
         return true;
     }
 
@@ -545,6 +552,8 @@ void FSRFG_Vk::ReleaseSwapchainContext()
             LOG_WARN("The swapchain's IAmdExtFlipMeter is still alive, its window may stay in use");
     }
 
+    DestroyPresentContext();
+
     // OpenFG's recordings ran on the game's queue, which FFX waited for above
     OpenFG::VkMultiRelease(false);
     OpenFG::ShutdownVk();
@@ -585,6 +594,7 @@ bool FSRFG_Vk::Shutdown()
 
     _hudCopy.reset();
     _hudlessCompare.reset();
+    _retiredSwapchains.clear();
 
     return true;
 }
@@ -806,10 +816,118 @@ void FSRFG_Vk::DestroyFGContext()
 
     // Our prepare commands use the context's resources
     WaitForCommandBuffers();
+    PresentWithoutFG();
 
     auto result = _ffx->DestroyContext(&_fgContext, nullptr);
     LOG_INFO("Destroy FG context result: {}", FfxApiProxy::ReturnCodeToString(result));
     _fgContext = nullptr;
+}
+
+// What FFX's own callback does without a UI texture. That one keeps its device and objects in statics of the dll and
+// goes on using them after the game has made another device.
+static ffxReturnCode_t CopyToSwapchain(ffxCallbackDescFrameGenerationPresent* params, void*)
+{
+    auto cmdBuffer = (VkCommandBuffer) params->commandList;
+    const auto& source = params->currentBackBuffer;
+    const auto& target = params->outputSwapChainBuffer;
+
+    if (source.description.width != target.description.width || source.description.height != target.description.height)
+        return FFX_API_RETURN_ERROR_PARAMETER;
+
+    const FfxApiResource* resources[] = { &source, &target };
+    const VkImageLayout layouts[] = { VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL };
+    const VkAccessFlags accesses[] = { VK_ACCESS_TRANSFER_READ_BIT, VK_ACCESS_TRANSFER_WRITE_BIT };
+
+    auto barriers = [&](bool before)
+    {
+        VkImageMemoryBarrier barrier[2] {};
+        uint32_t count = 0;
+
+        for (int i = 0; i < 2; i++)
+        {
+            const auto layout = FSRFG_Vk::GetLayout(resources[i]->state);
+
+            if (layout == layouts[i])
+                continue;
+
+            auto& b = barrier[count++];
+            b.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+            b.srcAccessMask = before ? VK_ACCESS_MEMORY_WRITE_BIT : accesses[i];
+            b.dstAccessMask = before ? accesses[i] : VK_ACCESS_MEMORY_READ_BIT;
+            b.oldLayout = before ? layout : layouts[i];
+            b.newLayout = before ? layouts[i] : layout;
+            b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            b.image = (VkImage) resources[i]->resource;
+            b.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
+        }
+
+        if (count > 0)
+            vkCmdPipelineBarrier(cmdBuffer,
+                                 before ? VK_PIPELINE_STAGE_ALL_COMMANDS_BIT : VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                 before ? VK_PIPELINE_STAGE_TRANSFER_BIT : VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0,
+                                 nullptr, 0, nullptr, count, barrier);
+    };
+
+    VkImageCopy region {};
+    region.srcSubresource = region.dstSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 };
+    region.extent = { source.description.width, source.description.height, 1 };
+
+    barriers(true);
+    vkCmdCopyImage(cmdBuffer, (VkImage) source.resource, layouts[0], (VkImage) target.resource, layouts[1], 1, &region);
+    barriers(false);
+
+    return FFX_API_RETURN_OK;
+}
+
+// Holds CopyToSwapchain for the presents before and after the FG context's life, FFX's own callback runs otherwise
+bool FSRFG_Vk::CreatePresentContext(VkFormat format)
+{
+    ffxCreateBackendVKDesc backendDesc {};
+    backendDesc.header.type = FfxApiProxy::VkBackendType(_ffxSwapchain);
+    backendDesc.vkDevice = _device;
+    backendDesc.vkPhysicalDevice = _physicalDevice;
+    backendDesc.vkDeviceProcAddr = &VulkanHooks::GetDeviceProcAddr;
+
+    ffxCreateContextDescFrameGeneration createFg {};
+    createFg.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_FRAMEGENERATION;
+    createFg.header.pNext = &backendDesc.header;
+    createFg.displaySize = createFg.maxRenderSize = { 256, 256 };
+    createFg.backBufferFormat = ffxApiGetSurfaceFormatVK(WithoutSrgb(format));
+
+    ScopedSkipSpoofingGlobal skipSpoofingGlobal {};
+    auto result = _ffxSwapchain->CreateContext(&_presentContext, &createFg.header, nullptr);
+    LOG_INFO("Another device, context for the presents: {}", FfxApiProxy::ReturnCodeToString(result));
+
+    if (result != FFX_API_RETURN_OK)
+        _presentContext = nullptr;
+
+    return _presentContext != nullptr;
+}
+
+void FSRFG_Vk::DestroyPresentContext()
+{
+    if (_presentContext != nullptr)
+        _ffxSwapchain->DestroyContext(&_presentContext, nullptr);
+
+    _presentContext = nullptr;
+}
+
+void FSRFG_Vk::PresentWithoutFG()
+{
+    if (_presentContext == nullptr || _swapchain == VK_NULL_HANDLE)
+        return;
+
+    ffxConfigureDescFrameGeneration fgConfig {};
+    fgConfig.header.type = FFX_API_CONFIGURE_DESC_TYPE_FRAMEGENERATION;
+    fgConfig.swapChain = _swapchain;
+    fgConfig.presentCallback = CopyToSwapchain;
+
+    // FFX doesn't take a callback's new context alone, it would go on with the FG context destroyed next. Any change of
+    // the flags makes it, this one draws nothing without FG
+    fgConfig.flags = FFX_FRAMEGENERATION_FLAG_DRAW_DEBUG_RESET_INDICATORS;
+
+    auto result = _ffxSwapchain->Configure(&_presentContext, &fgConfig.header);
+    LOG_DEBUG("Result: {}", FfxApiProxy::ReturnCodeToString(result));
 }
 
 ffxReturnCode_t FSRFG_Vk::ConfigureEnabled(bool enabled)
@@ -818,6 +936,7 @@ ffxReturnCode_t FSRFG_Vk::ConfigureEnabled(bool enabled)
     fgConfig.header.type = FFX_API_CONFIGURE_DESC_TYPE_FRAMEGENERATION;
     fgConfig.frameGenerationEnabled = enabled;
     fgConfig.swapChain = _swapchain;
+    fgConfig.presentCallback = _presentContext != nullptr ? CopyToSwapchain : nullptr;
 
     auto result = _ffx->Configure(&_fgContext, &fgConfig.header);
     LOG_INFO("Enabled: {}, result: {}", enabled, FfxApiProxy::ReturnCodeToString(result));
@@ -1044,6 +1163,7 @@ VkSemaphore FSRFG_Vk::Dispatch(const VkPresentInfoKHR* pPresentInfo)
     fgConfig.generationRect.width = config->FGRectWidth.value_or(rectWidth);
     fgConfig.generationRect.height = config->FGRectHeight.value_or(rectHeight);
 
+    fgConfig.presentCallback = _presentContext != nullptr ? CopyToSwapchain : nullptr;
     fgConfig.frameGenerationCallbackUserContext = this;
     fgConfig.frameGenerationCallback = [](ffxDispatchDescFrameGeneration* params, void* pUserCtx) -> ffxReturnCode_t
     { return reinterpret_cast<FSRFG_Vk*>(pUserCtx)->DispatchCallback(params); };
