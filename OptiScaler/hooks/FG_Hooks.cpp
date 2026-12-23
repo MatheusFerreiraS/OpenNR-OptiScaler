@@ -1707,6 +1707,13 @@ HRESULT FGHooks::FGPresent(IDXGISwapChain* This, UINT SyncInterval, UINT Flags,
         InputCommon::mark_present_start(device);
     }
 
+    // Before OptiScaler's own lists reach the backbuffer
+    const UINT64 shownFrame = willPresent && state.activeFgInput == FGInput::Upscaler &&
+                                      state.swapchainInteropApi == SwapchainInteropApi::None
+                                  ? UpscalerInputsDx12::ShownFrame(This)
+                                  : 0;
+    const UpscalerInputsDx12::PresentScope presentScope;
+
     // Final-image NR on the game's frame and XeFG's inputs, before anything below reads FG state
     if (willPresent && (config->DlssNrPresent.value_or_default() ||
                         DlssNr::Backend::MochizukiPlacementNow() == DlssNr::Backend::MochizukiPlace::Present))
@@ -1829,15 +1836,45 @@ HRESULT FGHooks::FGPresent(IDXGISwapChain* This, UINT SyncInterval, UINT Flags,
             FSR3FG::ffxPresentCallback();
         else if (state.activeFgInput == FGInput::Upscaler && state.swapchainInteropApi == SwapchainInteropApi::None)
         {
-            // Only where the newest frame would be taken: within Frame Ahead the frames go in order. DLSSG's present
-            // marker above carries the newest frame's id.
-            const bool newest =
-                fg->FrameCount() - fg->LastDispatchedFrame() > (UINT64) config->FGAllowedFrameAhead.value_or_default();
-            fg->SetPresentFrame(newest && state.activeFgOutput != FGOutput::DLSSG ? UpscalerInputsDx12::SubmittedFrame()
-                                                                                  : 0);
+            // With more than one frame waiting, the one this present shows. While that isn't known, the last one
+            // submitted, only where the newest would be taken: within Frame Ahead the frames go in order. DLSSG's
+            // present marker above carries the newest frame's id.
+            const UINT64 waiting = fg->FrameCount() - fg->LastDispatchedFrame();
+            UINT64 frame = 0;
+
+            if (state.activeFgOutput != FGOutput::DLSSG)
+            {
+                static bool caughtUp = false;
+
+                if (waiting > 1)
+                    UpscalerInputsDx12::WatchPresents();
+
+                if (shownFrame > fg->LastDispatchedFrame())
+                {
+                    frame = shownFrame;
+                    caughtUp = false;
+                }
+                else if (shownFrame != 0 && shownFrame == fg->LastDispatchedFrame() && !caughtUp)
+                {
+                    // Taken before its present: without one present left out every later one stays a frame ahead.
+                    // Once, in case the shown frame is read a frame late.
+                    frame = shownFrame;
+                    caughtUp = true;
+                }
+                else if (waiting > (UINT64) config->FGAllowedFrameAhead.value_or_default())
+                {
+                    frame = UpscalerInputsDx12::SubmittedFrame();
+                }
+            }
+
+            fg->SetPresentFrame(frame);
         }
 
         fg->Present();
+
+        // Read outside the present too, for the next frame's resources
+        if (state.activeFgInput == FGInput::Upscaler)
+            fg->SetPresentFrame(0);
     }
     else if (willPresent && fg != nullptr)
     {

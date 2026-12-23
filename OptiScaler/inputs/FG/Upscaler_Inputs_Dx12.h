@@ -18,4 +18,13 @@ class UpscalerInputsDx12
 
     // FG frame of the last upscaler call whose command list reached a queue, 0 = unknown
     static UINT64 SubmittedFrame();
+    // FG frame whose lists left the swapchain's buffer ready to present, 0 = unknown. Read once per present.
+    static UINT64 ShownFrame(IDXGISwapChain* swapchain);
+    static void WatchPresents();
+    // This thread's lists are OptiScaler's or the frame generation's, not the game's
+    struct PresentScope
+    {
+        PresentScope();
+        ~PresentScope();
+    };
 };

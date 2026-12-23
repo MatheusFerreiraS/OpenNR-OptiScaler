@@ -119,6 +119,10 @@ int IFGFeature::GetDispatchIndex(UINT64& willDispatchFrame)
 
     willDispatchFrame = NextDispatchFrame();
 
+    // The present shows a frame already generated from
+    if (willDispatchFrame == _lastDispatchedFrame)
+        return -1;
+
     _lastDispatchedFrame = willDispatchFrame;
     _lastFGFrame = State::Instance().fgLastFrame;
 
@@ -129,6 +133,10 @@ int IFGFeature::GetDispatchIndex(UINT64& willDispatchFrame)
 UINT64 IFGFeature::NextDispatchFrame()
 {
     if (_presentFrame > _lastDispatchedFrame && _presentFrame <= _frameCount)
+        return _presentFrame;
+
+    if (_presentFrame != 0 && _presentFrame == _lastDispatchedFrame &&
+        State::Instance().activeFgInput == FGInput::Upscaler)
         return _presentFrame;
 
     // Nothing dispatched since (re)activation: +1 would be frame 1, XeFG needs it to match the tagged frame id
