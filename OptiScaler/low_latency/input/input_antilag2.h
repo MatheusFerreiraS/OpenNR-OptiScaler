@@ -22,6 +22,7 @@ struct AmdExtAntiLagApi : public AMD::AntiLag2DX12::IAmdExtAntiLagApi
 
     ID3D12Device* device = nullptr;
     uint64_t pseudoFrameId = 0;
+    std::atomic<bool> active = true;
 
     HRESULT STDMETHODCALLTYPE UpdateAntiLagState(VOID* pData) override;
 
@@ -39,10 +40,13 @@ class InputAntiLag2
     } data;
 
     inline static AntiLag2Data antiLag2DataForFG {};
+    inline static AmdExtAntiLagApi& fsrFgApi = *new AmdExtAntiLagApi; // never destroyed, FSR FG keeps it
     inline static const GUID IID_IFfxAntiLag2Data = {
         0x5083ae5b, 0x8070, 0x4fca, { 0x8e, 0xe5, 0x35, 0x82, 0xdd, 0x36, 0x7d, 0x13 }
     };
 
   public:
-    static void injectAl2Context(IDXGISwapChain* pSwapChain, bool fg_state);
+    static void attachToFsrFg(IDXGISwapChain* swapChain);
+    static void setFsrFgActive(bool active);
+    static bool dropsPrivateData(REFGUID name, UINT size, const void* data);
 };

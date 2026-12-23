@@ -671,7 +671,7 @@ static HRESULT LocalPresent(IDXGISwapChain* pSwapChain, UINT SyncInterval, UINT 
         if (State::Instance().activeFgOutput == FGOutput::FSRFG || State::Instance().activeFgOutput == FGOutput::XeFG)
         {
             auto fgIsActive = fg != nullptr && fg->IsActive() && !fg->IsPaused();
-            InputAntiLag2::injectAl2Context(pSwapChain, fgIsActive);
+            InputAntiLag2::setFsrFgActive(fgIsActive);
 
             // For the Reflex output (and AntiLag 2 with XeFG), the generated and real frames' presents as DLSSG
             // reports them
@@ -1353,6 +1353,9 @@ ULONG STDMETHODCALLTYPE WrappedIDXGISwapChain4::Release()
 //
 HRESULT STDMETHODCALLTYPE WrappedIDXGISwapChain4::SetPrivateData(REFGUID Name, UINT DataSize, const void* pData)
 {
+    if (InputAntiLag2::dropsPrivateData(Name, DataSize, pData))
+        return S_OK;
+
     return _real->SetPrivateData(Name, DataSize, pData);
 }
 

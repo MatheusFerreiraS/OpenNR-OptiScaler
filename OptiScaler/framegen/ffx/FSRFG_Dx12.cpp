@@ -10,6 +10,8 @@
 #include <hudfix/Hudfix_Dx11.h>
 #include <hudfix/Hudfix_Dx12.h>
 
+#include <low_latency/input/input_antilag2.h>
+
 #include <menu/menu_overlay_dx.h>
 #include <misc/DeferredRelease.h>
 
@@ -1286,6 +1288,7 @@ bool FSRFG_Dx12::CreateSwapchainInternal(IDXGIFactory* factory, ID3D12CommandQue
     if (result == FFX_API_RETURN_OK)
     {
         ConfigureFramePaceTuning();
+        InputAntiLag2::attachToFsrFg(*swapChain);
 
         _gameCommandQueue = realQueue;
         _swapChain = *swapChain;
@@ -1339,6 +1342,7 @@ bool FSRFG_Dx12::CreateSwapchain1Internal(IDXGIFactory* factory, ID3D12CommandQu
     if (result == FFX_API_RETURN_OK)
     {
         ConfigureFramePaceTuning();
+        InputAntiLag2::attachToFsrFg(*swapChain);
 
         _gameCommandQueue = realQueue;
         _swapChain = *swapChain;

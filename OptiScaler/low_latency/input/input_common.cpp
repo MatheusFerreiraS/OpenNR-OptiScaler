@@ -1208,7 +1208,7 @@ void InputCommon::fg_output_present(ID3D12CommandQueue* presentQueue, bool prese
 
     // XeFG marks its batches itself (xefg_marker), each of its presents carries the frame id of its batch. The out of
     // band presents also give AntiLag 2 the frame type, FSR-FG tells AntiLag 2 itself
-    // (InputAntiLag2::injectAl2Context).
+    // (InputAntiLag2::attachToFsrFg).
     if (State::Instance().activeFgOutput == FGOutput::XeFG)
     {
         if (presentQueue == nullptr)

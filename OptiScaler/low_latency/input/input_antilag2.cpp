@@ -5,6 +5,9 @@
 
 HRESULT STDMETHODCALLTYPE AmdExtAntiLagApi::UpdateAntiLagState(VOID* pData)
 {
+    if (!active)
+        return S_OK;
+
     // AntiLag 2 never passes its device, without one the output can't start
     if (device == nullptr)
         device = State::Instance().currentD3D12Device;
@@ -148,39 +151,35 @@ HRESULT STDMETHODCALLTYPE AmdExtAntiLagApi::UpdateAntiLagState(VOID* pData)
     return E_INVALIDARG;
 }
 
-// Inform AntiLag 2 when present of interpolated frames starts
-void InputAntiLag2::injectAl2Context(IDXGISwapChain* pSwapChain, bool fg_state)
+// Starting with FSR 3.1.1 FSR FG calls SetFrameGenFrameType for us, through the AntiLag 2 context in the private data
+// of its swapchain. It reads that before each present, while DXGI frees the previous block on every write without a
+// lock: so it's written once, before the first present. No fallbacks for older versions.
+void InputAntiLag2::attachToFsrFg(IDXGISwapChain* swapChain)
 {
-    if (State::Instance().activeFgOutput != FGOutput::FSRFG)
+    if (FfxApiProxy::VersionDx12() < feature_version { 3, 1, 1 })
         return;
 
-    if (fg_state)
+    if (!antiLag2DataForFG.context)
     {
-        // Starting with FSR 3.1.1 we can provide an AntiLag 2 context to FSR FG
-        // and it will call SetFrameGenFrameType for us
-        auto static ffxApiVersion = FfxApiProxy::VersionDx12();
-        constexpr feature_version requiredVersion = { 3, 1, 1 };
-        if (ffxApiVersion >= requiredVersion)
-        {
-            if (!antiLag2DataForFG.context)
-                antiLag2DataForFG.context = new AMD::AntiLag2DX12::Context();
-
-            if (antiLag2DataForFG.context && !antiLag2DataForFG.context->m_pAntiLagAPI)
-            {
-                AmdExtAntiLagApi* context = new AmdExtAntiLagApi();
-                context->inputContext.localContext = true;
-
-                antiLag2DataForFG.context->m_pAntiLagAPI = context;
-                antiLag2DataForFG.enabled = true; // Should be fine?
-            }
-
-            pSwapChain->SetPrivateData(IID_IFfxAntiLag2Data, sizeof(antiLag2DataForFG), &antiLag2DataForFG);
-        }
-        // No fallbacks for older versions
+        fsrFgApi.inputContext.localContext = true;
+        antiLag2DataForFG.context = new AMD::AntiLag2DX12::Context();
+        antiLag2DataForFG.context->m_pAntiLagAPI = &fsrFgApi;
+        antiLag2DataForFG.enabled = true; // Should be fine?
     }
-    else
-    {
-        // Remove it or other FG mods won't work with AL2
-        pSwapChain->SetPrivateData(IID_IFfxAntiLag2Data, 0, nullptr);
-    }
+
+    auto result = swapChain->SetPrivateData(IID_IFfxAntiLag2Data, sizeof(antiLag2DataForFG), &antiLag2DataForFG);
+    LOG_DEBUG("Result: {:X}", (UINT) result);
+}
+
+// Without FG its calls are ignored, or other FG mods won't work with AL2
+void InputAntiLag2::setFsrFgActive(bool active) { fsrFgApi.active = active; }
+
+// The game's own write (AMD's sample does one per present) must not replace ours
+bool InputAntiLag2::dropsPrivateData(REFGUID name, UINT size, const void* data)
+{
+    if (name != IID_IFfxAntiLag2Data || State::Instance().activeFgOutput != FGOutput::FSRFG)
+        return false;
+
+    return size != sizeof(AntiLag2Data) || data == nullptr ||
+           static_cast<const AntiLag2Data*>(data)->context != antiLag2DataForFG.context;
 }
