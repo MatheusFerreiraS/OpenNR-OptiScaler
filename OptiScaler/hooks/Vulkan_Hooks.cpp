@@ -62,7 +62,25 @@ static VkDevice _device = VK_NULL_HANDLE;
 static VkInstance _instance = VK_NULL_HANDLE;
 static VkPhysicalDevice _PD = VK_NULL_HANDLE;
 static HWND _hwnd = nullptr;
-static uint32_t _nrGraphicsFamily = UINT32_MAX;
+
+// Kept for each device, a game can make instances and devices only to look at the GPU
+struct DeviceOwner
+{
+    VkInstance instance = VK_NULL_HANDLE;
+    VkPhysicalDevice physicalDevice = VK_NULL_HANDLE;
+    uint32_t graphicsFamily = UINT32_MAX;
+};
+
+static std::mutex _deviceOwnersMutex;
+static std::unordered_map<VkDevice, DeviceOwner> _deviceOwners;
+
+static DeviceOwner OwnerOf(VkDevice device)
+{
+    std::scoped_lock lock(_deviceOwnersMutex);
+
+    auto it = _deviceOwners.find(device);
+    return it != _deviceOwners.end() ? it->second : DeviceOwner {};
+}
 
 // Devices created while hooked, their destroy goes through the hook too
 static std::mutex _hookedDevicesMutex;
@@ -943,7 +961,9 @@ static void hkvkDestroyInstance(VkInstance instance, const VkAllocationCallbacks
     if (instance != VK_NULL_HANDLE && State::Instance().VulkanInstance == instance)
     {
         LOG_DEBUG("Clearing destroyed State::Instance().VulkanInstance: {0:X}", (UINT64) instance);
-        State::Instance().VulkanInstance = VK_NULL_HANDLE;
+
+        const auto owner = OwnerOf(_device).instance;
+        State::Instance().VulkanInstance = owner != instance ? owner : VK_NULL_HANDLE;
     }
     if (instance != VK_NULL_HANDLE && _instance == instance)
         _instance = VK_NULL_HANDLE;
@@ -976,13 +996,25 @@ static void hkvkDestroyDevice(VkDevice device, const VkAllocationCallbacks* pAll
         }
         // Its swapchains are already destroyed, the low latency output must not use one
         if (device == _lowLatency2Device)
+        {
             VulkanHooks::ForgetLowLatencySwapchain(VulkanHooks::LowLatencySwapchain());
+            _lowLatency2Device = VK_NULL_HANDLE;
+        }
 
         if (device == _fifoLatestReadyDevice)
             _fifoLatestReadyDevice = VK_NULL_HANDLE;
 
         if (device == _device)
+        {
             _device = VK_NULL_HANDLE;
+            _PD = VK_NULL_HANDLE;
+            _gameSwapchain = VK_NULL_HANDLE;
+        }
+
+        {
+            std::scoped_lock lock(_deviceOwnersMutex);
+            _deviceOwners.erase(device);
+        }
 
         ReflexHooks::deviceDestroyed(device);
         InputCommon::vk_device_destroyed(device);
@@ -1307,9 +1339,7 @@ static VkResult hkvkCreateDevice(VkPhysicalDevice physicalDevice, const VkDevice
     if (result == VK_SUCCESS && !State::Instance().vulkanSkipHooks &&
         (Config::Instance()->OverlayMenu.value_or_default() || Config::Instance()->DlssNrPresent.value_or_default()))
     {
-        _PD = physicalDevice;
-        _device = *pDevice;
-        _nrGraphicsFamily = UINT32_MAX;
+        DeviceOwner owner { physicalDeviceInstance, physicalDevice };
         uint32_t count = 0;
         vkGetPhysicalDeviceQueueFamilyProperties(physicalDevice, &count, nullptr);
         std::vector<VkQueueFamilyProperties> families(count);
@@ -1320,11 +1350,25 @@ static VkResult hkvkCreateDevice(VkPhysicalDevice physicalDevice, const VkDevice
             if (family < count && families[family].queueFlags & VK_QUEUE_GRAPHICS_BIT &&
                 pCreateInfo->pQueueCreateInfos[i].queueCount)
             {
-                _nrGraphicsFamily = family;
+                owner.graphicsFamily = family;
                 break;
             }
         }
-        HookDevice(_device);
+
+        {
+            std::scoped_lock lock(_deviceOwnersMutex);
+            _deviceOwners[*pDevice] = owner;
+        }
+
+        // The one with the game's swapchain stays
+        if (_gameSwapchain == VK_NULL_HANDLE)
+        {
+            _PD = physicalDevice;
+            _device = *pDevice;
+            LOG_DEBUG("_device captured: {0:X}", (UINT64) _device);
+        }
+
+        HookDevice(*pDevice);
     }
 
     if (Config::Instance()->DlssNrEnabled.value_or_default())
@@ -1342,13 +1386,9 @@ static VkResult hkvkCreateDevice(VkPhysicalDevice physicalDevice, const VkDevice
 
             if (!State::Instance().creatingD3DDevice)
             {
-                _PD = physicalDevice;
-                LOG_DEBUG("_PD captured: {0:X}", (UINT64) _PD);
-                _device = *pDevice;
-                LOG_DEBUG("_device captured: {0:X}", (UINT64) _device);
                 // the queues as made, FG's included
                 ScopedFGCall fgCall {};
-                MenuOverlayVk::DeviceCreated(_device, &localCreateInfo);
+                MenuOverlayVk::DeviceCreated(*pDevice, &localCreateInfo);
             }
         }
 
@@ -1583,16 +1623,18 @@ static VkResult hkvkCreateSwapchainKHR(VkDevice device, const VkSwapchainCreateI
     if (!pCreateInfo)
         return o_CreateSwapchainKHR(device, pCreateInfo, pAllocator, pSwapchain);
 
+    const auto owner = OwnerOf(device);
     VkSwapchainCreateInfoKHR requested = *pCreateInfo;
     // Final-image NR copies the image in and out, so its swapchains need transfer usage. The screenshot key
     // copies it out.
     const bool screenshots =
         Config::Instance()->OverlayMenu.value_or_default() && Config::Instance()->ScreenshotKey.value_or_default() > 0;
     if ((Config::Instance()->DlssNrPresent.value_or_default() || screenshots) && !State::Instance().vulkanSkipHooks &&
-        _PD)
+        owner.physicalDevice != VK_NULL_HANDLE)
     {
         VkSurfaceCapabilitiesKHR capabilities {};
-        if (vkGetPhysicalDeviceSurfaceCapabilitiesKHR(_PD, pCreateInfo->surface, &capabilities) == VK_SUCCESS)
+        if (vkGetPhysicalDeviceSurfaceCapabilitiesKHR(owner.physicalDevice, pCreateInfo->surface, &capabilities) ==
+            VK_SUCCESS)
         {
             constexpr auto transfers = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
             if (!Config::Instance()->DlssNrPresent.value_or_default())
@@ -1637,11 +1679,12 @@ static VkResult hkvkCreateSwapchainKHR(VkDevice device, const VkSwapchainCreateI
     // Menu blur copies the swapchain image
     VkSwapchainCreateInfoKHR localCreateInfo {};
     if (pCreateInfo != nullptr && Config::Instance()->OverlayMenu.value_or_default() &&
-        !State::Instance().vulkanSkipHooks && !dxgiBacked && _PD != VK_NULL_HANDLE &&
+        !State::Instance().vulkanSkipHooks && !dxgiBacked && owner.physicalDevice != VK_NULL_HANDLE &&
         (pCreateInfo->imageUsage & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) == 0)
     {
         VkSurfaceCapabilitiesKHR surfaceCaps {};
-        if (vkGetPhysicalDeviceSurfaceCapabilitiesKHR(_PD, pCreateInfo->surface, &surfaceCaps) == VK_SUCCESS &&
+        if (vkGetPhysicalDeviceSurfaceCapabilitiesKHR(owner.physicalDevice, pCreateInfo->surface, &surfaceCaps) ==
+                VK_SUCCESS &&
             (surfaceCaps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) != 0)
         {
             localCreateInfo = *pCreateInfo;
@@ -1651,7 +1694,8 @@ static VkResult hkvkCreateSwapchainKHR(VkDevice device, const VkSwapchainCreateI
     }
 
     // Present mode override, the FG outputs create their swapchains from this create info too
-    if (pCreateInfo != nullptr && !State::Instance().vulkanSkipHooks && !dxgiBacked && _PD != VK_NULL_HANDLE)
+    if (pCreateInfo != nullptr && !State::Instance().vulkanSkipHooks && !dxgiBacked &&
+        owner.physicalDevice != VK_NULL_HANDLE)
     {
         auto& state = State::Instance();
         state.vkGamePresentMode = pCreateInfo->presentMode;
@@ -1659,10 +1703,12 @@ static VkResult hkvkCreateSwapchainKHR(VkDevice device, const VkSwapchainCreateI
         uint32_t count = 0;
         std::vector<VkPresentModeKHR> supported;
 
-        if (vkGetPhysicalDeviceSurfacePresentModesKHR(_PD, pCreateInfo->surface, &count, nullptr) == VK_SUCCESS)
+        if (vkGetPhysicalDeviceSurfacePresentModesKHR(owner.physicalDevice, pCreateInfo->surface, &count, nullptr) ==
+            VK_SUCCESS)
         {
             supported.resize(count);
-            vkGetPhysicalDeviceSurfacePresentModesKHR(_PD, pCreateInfo->surface, &count, supported.data());
+            vkGetPhysicalDeviceSurfacePresentModesKHR(owner.physicalDevice, pCreateInfo->surface, &count,
+                                                      supported.data());
             supported.resize(count);
         }
 
@@ -1843,6 +1889,7 @@ static VkResult hkvkCreateSwapchainKHR(VkDevice device, const VkSwapchainCreateI
                   "VK_NULL_HANDLE)");
 
         _device = device;
+        _PD = owner.physicalDevice;
         LOG_DEBUG("_device captured: {0:X}", (UINT64) _device);
 
         _gameSwapchain = *pSwapchain;
@@ -1852,11 +1899,15 @@ static VkResult hkvkCreateSwapchainKHR(VkDevice device, const VkSwapchainCreateI
         if (hwnd == nullptr)
             hwnd = _hwnd;
 
+        const auto instance = owner.instance != VK_NULL_HANDLE ? owner.instance : _instance;
+
         if (Config::Instance()->DlssNrPresent.value_or_default())
-            AmdVkPresent::Created(_instance, _PD, device, hwnd, _nrGraphicsFamily, *pSwapchain, *pCreateInfo);
+            AmdVkPresent::Created(instance, owner.physicalDevice, device, hwnd, owner.graphicsFamily, *pSwapchain,
+                                  *pCreateInfo);
 
         if (Config::Instance()->OverlayMenu.value_or_default())
-            MenuOverlayVk::CreateSwapchain(device, _PD, _instance, hwnd, pCreateInfo, pAllocator, pSwapchain);
+            MenuOverlayVk::CreateSwapchain(device, owner.physicalDevice, instance, hwnd, pCreateInfo, pAllocator,
+                                           pSwapchain);
     }
 
     LOG_FUNC_RESULT(result);
