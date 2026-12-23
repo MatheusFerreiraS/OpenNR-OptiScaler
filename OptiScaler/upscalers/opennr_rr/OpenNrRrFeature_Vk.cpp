@@ -502,6 +502,14 @@ bool OpenNrRrFeatureVk::FillFrame(const NVSDK_NGX_Parameter& params, OnrRrFrame&
         return false;
     }
 
+    // the runtime makes its buffers larger by itself
+    if (const auto* color = static_cast<const OnrRrVkImage*>(frame.color.resource);
+        PastCreateSize(&params, _maxRenderWidth, _maxRenderHeight, _targetWidth, _targetHeight, color->width, color->height))
+    {
+        frame.render_width = width;
+        frame.render_height = height;
+    }
+
     static bool guidesLogged = false;
     if (!guidesLogged)
     {
