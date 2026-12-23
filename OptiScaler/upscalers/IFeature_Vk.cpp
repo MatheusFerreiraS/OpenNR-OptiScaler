@@ -7,6 +7,7 @@
 #include "IFeature_Vk.h"
 #include "FeatureProvider_Vk.h"
 #include "State.h"
+#include <Util.h>
 #include "nvsdk_ngx_vk.h"
 #include <dlssnr/DlssNrFeature_Vk.h>
 
@@ -295,7 +296,7 @@ bool IFeature_Vk::Init(VkInstance InInstance, VkPhysicalDevice InPD, VkDevice In
     GIPA = InGIPA;
     GDPA = InGDPA;
 
-    auto result = InitInternal(InCmdBuffer, InParameters);
+    auto result = Util::RunWithStackHeadroom([&] { return InitInternal(InCmdBuffer, InParameters); });
 
     if (result)
     {
