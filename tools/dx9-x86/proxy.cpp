@@ -334,6 +334,21 @@ UINT Prepare(D3DPRESENT_PARAMETERS* params, bool& borderless)
     }
     return interval;
 }
+// What Prepare changed goes back into the game's struct after the call: a game that resets with the same struct (a lost
+// device, a new option) would otherwise ask for a window at interval one from then on.
+struct Asked
+{
+    D3DPRESENT_PARAMETERS* const params;
+    const D3DPRESENT_PARAMETERS before = params ? *params : D3DPRESENT_PARAMETERS {};
+    ~Asked()
+    {
+        if (!params)
+            return;
+        params->Windowed = before.Windowed;
+        params->FullScreen_RefreshRateInHz = before.FullScreen_RefreshRateInHz;
+        params->PresentationInterval = before.PresentationInterval;
+    }
+};
 // The copy of the back buffer belongs to the device the host serves and goes before that device resets.
 void PrepareReset(IDirect3DDevice9* device, D3DPRESENT_PARAMETERS* params)
 {
@@ -364,11 +379,13 @@ template <class Call> HRESULT KeepHooks(IDirect3DDevice9* device, Call call)
 }
 HRESULT STDMETHODCALLTYPE HookReset(IDirect3DDevice9* device, D3DPRESENT_PARAMETERS* params)
 {
+    const Asked asked { params };
     PrepareReset(device, params);
     return KeepHooks(device, [&] { return reset9(device, params); });
 }
 HRESULT STDMETHODCALLTYPE HookResetEx(IDirect3DDevice9Ex* device, D3DPRESENT_PARAMETERS* params, D3DDISPLAYMODEEX* mode)
 {
+    const Asked asked { params };
     PrepareReset(device, params);
     return KeepHooks(device, [&] { return reset9Ex(device, params, params && params->Windowed ? nullptr : mode); });
 }
@@ -411,6 +428,7 @@ void Created(IDirect3DDevice9* device, UINT interval, bool borderless, HWND focu
 HRESULT STDMETHODCALLTYPE HookCreate(IDirect3D9* api, UINT adapter, D3DDEVTYPE type, HWND window, DWORD flags,
                                      D3DPRESENT_PARAMETERS* params, IDirect3DDevice9** out)
 {
+    const Asked asked { params };
     bool borderless = false;
     const UINT interval = Prepare(params, borderless);
     const auto result = create9(api, adapter, type, window, flags, params, out);
@@ -421,6 +439,7 @@ HRESULT STDMETHODCALLTYPE HookCreate(IDirect3D9* api, UINT adapter, D3DDEVTYPE t
 HRESULT STDMETHODCALLTYPE HookCreateEx(IDirect3D9Ex* api, UINT adapter, D3DDEVTYPE type, HWND window, DWORD flags,
                                        D3DPRESENT_PARAMETERS* params, D3DDISPLAYMODEEX* mode, IDirect3DDevice9Ex** out)
 {
+    const Asked asked { params };
     bool borderless = false;
     const UINT interval = Prepare(params, borderless);
     const auto result =
