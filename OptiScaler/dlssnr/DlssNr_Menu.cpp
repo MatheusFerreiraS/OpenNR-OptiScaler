@@ -1447,7 +1447,8 @@ void RenderMenu(Config* config, float menuResScale)
             if (auto section = ScopedCollapsingHeader("Person protection##mzsection"); section.IsHeaderOpen())
             {
                 ScopedIndent indent {};
-                PersonProtectionControls(config, UINT(std::clamp(renoPasses, 1u, 30u)));
+                const bool fast = config->MochizukiRenoPassesMode.value_or_default() != 0;
+                PersonProtectionControls(config, fast ? 1u : UINT(std::clamp(renoPasses, 1u, 30u)));
             }
             if (auto section = ScopedCollapsingHeader("Encoding and exposure##mzsection"); section.IsHeaderOpen())
             {
