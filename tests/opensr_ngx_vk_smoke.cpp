@@ -16,17 +16,22 @@
 // submit on the game's queue before each reading. --probe: after each round's reading, one more frame and a second
 // reading. After the last round or cycle, a reading every second for 8 s: AMD's Windows Vulkan driver keeps the commit
 // of freed memory for up to ~6 s after vkFreeMemory, so a reading right after a release can show memory already freed.
+// --scaling W H: with the ini's [OutputScaling] and OptiScaler.pdb beside the DLL, the size OpenSR has to write; over the
+// output size, Output Scaling is then switched off in the config with the feature running and OpenSR has to go on at the
+// output size.
 //
 // The folder holds OptiScaler.dll, OptiScaler.ini ([OpenSR] Enabled=true), OpenSrRuntime.dll and opensr\ (kernels and
 // an nvngx_dlss*.dll). Exit code 0 when the feature ran on OpenSR on the game's device and every check passed.
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <dbghelp.h>
 #include <psapi.h>
 #include <vulkan/vulkan.h>
 
 #include <nvsdk_ngx_vk.h>
 #include <nvsdk_ngx_defs.h>
+#include "opti_config.h"
 
 #include <cstdio>
 #include <cstring>
@@ -34,6 +39,8 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
+
+#pragma comment(lib, "dbghelp.lib")
 
 namespace
 {
@@ -223,10 +230,13 @@ int main(int argc, char** argv)
         int rounds = 0, cycles = 0, settle = 0, pairA = kFFX, pairB = kOpenSR;
         bool flush = false, probe = false;
         int loop = 0;
+        uint32_t tw = 0, th = 0;
         for (int i = 9; i < argc; ++i)
         {
             if (!strcmp(argv[i], "--loop") && i + 1 < argc)
                 loop = atoi(argv[++i]);
+            else if (!strcmp(argv[i], "--scaling") && i + 2 < argc)
+                tw = atoi(argv[i + 1]), th = atoi(argv[i + 2]), i += 2;
             else if (!strcmp(argv[i], "--d32"))
                 d32 = true;
             else if (!strcmp(argv[i], "--switch") && i + 1 < argc)
@@ -459,6 +469,21 @@ int main(int argc, char** argv)
             const size_t at = after.rfind("OpenSR: ready on");
             if (at != std::string::npos)
                 printf("%s\n", after.substr(at, after.find('\n', at) - at).c_str());
+        }
+
+        if (tw)
+        {
+            const auto size = [](uint32_t w, uint32_t h)
+            { return " -> output " + std::to_string(w) + "x" + std::to_string(h) + " (display"; };
+            memory("with Output Scaling");
+            check(count(read_log(), size(tw, th).c_str()) == 1, "OpenSR was made to write the --scaling size");
+            if (tw > ow)
+            {
+                SetOptiConfig(opti, L"OutputScalingEnabled", false);
+                for (int i = 0; i < 60; ++i)
+                    frame(nf - 1, false, false, false);
+                check(count(read_log(), size(ow, oh).c_str()) == 1, "Output Scaling switched off: OpenSR made again at the output size");
+            }
         }
 
         if (rounds)
