@@ -67,7 +67,10 @@ static ID3D12Device* resizeFenceDevice = nullptr;
 static UINT64 resizeFenceValue = 0;
 static HANDLE resizeFenceEvent = nullptr;
 
-static void UpdateOutputColorSpace(DXGI_COLOR_SPACE_TYPE colorSpace)
+// The swapchain the output color space came from
+static IDXGISwapChain* colorSpaceOwner = nullptr;
+
+static void UpdateOutputColorSpace(IDXGISwapChain* owner, DXGI_COLOR_SPACE_TYPE colorSpace)
 {
     auto& state = State::Instance();
 
@@ -180,6 +183,7 @@ static void UpdateOutputColorSpace(DXGI_COLOR_SPACE_TYPE colorSpace)
     }
 
     state.outputColorSpace = info;
+    colorSpaceOwner = owner;
 
     LOG_INFO("Output color space updated: DXGI: {}, Transfer: {}, Primaries: {}, Range: {}, Model: {}, Valid: {}",
              magic_enum::enum_name(info.dxgiColorSpace), magic_enum::enum_name(info.transfer),
@@ -1250,6 +1254,13 @@ ULONG STDMETHODCALLTYPE WrappedIDXGISwapChain4::Release()
                 AmdPresentExperimental::BeforeResize();
             }
 
+            // The next one starts in its default color space
+            if (colorSpaceOwner == this)
+            {
+                colorSpaceOwner = nullptr;
+                State::Instance().outputColorSpace = {};
+            }
+
             if (State::Instance().currentSwapchain == this)
                 State::Instance().currentSwapchain = nullptr;
 
@@ -1880,7 +1891,7 @@ HRESULT STDMETHODCALLTYPE WrappedIDXGISwapChain4::SetColorSpace1(DXGI_COLOR_SPAC
 
     if (SUCCEEDED(result) && IsGameOutput(this, _handle))
     {
-        UpdateOutputColorSpace(ColorSpace);
+        UpdateOutputColorSpace(this, ColorSpace);
 
         CheckForHdrOutput();
 

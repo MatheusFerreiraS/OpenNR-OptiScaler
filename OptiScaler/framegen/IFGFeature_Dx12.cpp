@@ -709,6 +709,21 @@ bool IFGFeature_Dx12::CopyResource(ID3D12GraphicsCommandList* cmdList, ID3D12Res
     return result;
 }
 
+// The game expects a new swapchain, the reused one still has the color space and HDR metadata set on it before
+static void ResetColorSpace(IDXGISwapChain* swapChain, DXGI_FORMAT format)
+{
+    IDXGISwapChain4* sc4 = nullptr;
+    if (swapChain->QueryInterface(IID_PPV_ARGS(&sc4)) != S_OK)
+        return;
+
+    auto result = sc4->SetColorSpace1(format == DXGI_FORMAT_R16G16B16A16_FLOAT ? DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709
+                                                                              : DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709);
+    LOG_DEBUG("SetColorSpace1 result: {:X}", (UINT) result);
+
+    sc4->SetHDRMetaData(DXGI_HDR_METADATA_TYPE_NONE, 0, nullptr);
+    sc4->Release();
+}
+
 bool IFGFeature_Dx12::CreateSwapchain(IDXGIFactory* factory, ID3D12CommandQueue* cmdQueue, DXGI_SWAP_CHAIN_DESC* desc,
                                       IDXGISwapChain** swapChain, bool readyToRelease)
 {
@@ -723,6 +738,8 @@ bool IFGFeature_Dx12::CreateSwapchain(IDXGIFactory* factory, ID3D12CommandQueue*
 
             if (!result)
                 return false;
+
+            ResetColorSpace(State::Instance().currentFGSwapchain, desc->BufferDesc.Format);
 
             *swapChain = State::Instance().currentFGSwapchain;
             (*swapChain)->AddRef();
@@ -761,6 +778,8 @@ bool IFGFeature_Dx12::CreateSwapchain1(IDXGIFactory* factory, ID3D12CommandQueue
 
             if (!result)
                 return false;
+
+            ResetColorSpace(State::Instance().currentFGSwapchain, desc->Format);
 
             *swapChain = (IDXGISwapChain1*) State::Instance().currentFGSwapchain;
             (*swapChain)->AddRef();
