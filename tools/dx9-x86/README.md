@@ -40,8 +40,8 @@ them. This folder holds a pair that brings the 64-bit OptiScaler to such a game 
 A game that asks for fullscreen (either API) stays windowed, since an exclusive fullscreen swap chain owns the
 display and the host's would never show: its window becomes a borderless one over its monitor, made on the
 window's own thread, and a DXGI game is told it is fullscreen (`ForceWindowed=0` in `[Dx9X86]` or `[DxgiX86]`
-opts out). While the menu is open, DirectInput 8 devices read as untouched as well (state zeroed, buffered data
-keeps only releases), for games that read the mouse there. `tools\test-dx10-x86.cmd` and
+opts out). While the menu is open, DirectInput 8 devices read as untouched as well (state zeroed, or for a joystick
+or wheel as the game last saw it, and buffered data keeps only releases), for games that read the mouse there. `tools\test-dx10-x86.cmd` and
 `tools\test-dx11-x86.cmd` run it end to end. An OpenGL game that goes fullscreen through a mode change or a popup
 window over its monitor is followed like any resize (the child window takes the new client area).
 

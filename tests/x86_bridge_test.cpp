@@ -1,5 +1,5 @@
 // The 32-bit proxies' own logic with fake devices (no GPU, no host): the game's D3DPRESENT_PARAMETERS after a create or
-// a reset. Built for x86 with the D3D9
+// a reset, and a joystick read while the menu is open. Built for x86 with the D3D9
 // proxy inside. The windows are on a desktop of their own, so nothing shows. tools\test-x86-bridge.cmd runs it.
 #include "../tools/dx9-x86/proxy.cpp"
 
@@ -83,6 +83,73 @@ void Parameters()
     DestroyWindow(window);
 }
 
+BYTE type = DI8DEVTYPE_JOYSTICK;
+DIJOYSTATE pad {};
+DIDEVICEOBJECTDATA queued[4] {};
+HRESULT STDMETHODCALLTYPE Capabilities(void*, LPDIDEVCAPS caps)
+{
+    caps->dwDevType = type;
+    return DI_OK;
+}
+HRESULT STDMETHODCALLTYPE Property(void*, REFGUID, LPDIPROPHEADER header)
+{
+    // As a wheel: an x axis of 0 to 65535, nothing else.
+    if (header->dwObj != DIJOFS_X)
+        return DIERR_OBJECTNOTFOUND;
+    auto range = reinterpret_cast<DIPROPRANGE*>(header);
+    range->lMin = 0;
+    range->lMax = 65535;
+    return DI_OK;
+}
+HRESULT STDMETHODCALLTYPE State(IDirectInputDevice8W*, DWORD size, LPVOID data)
+{
+    std::memcpy(data, &pad, size);
+    return DI_OK;
+}
+HRESULT STDMETHODCALLTYPE Data(IDirectInputDevice8W*, DWORD, LPDIDEVICEOBJECTDATA items, LPDWORD count, DWORD)
+{
+    std::copy(std::begin(queued), std::end(queued), items);
+    *count = 4;
+    return DI_OK;
+}
+void Joystick()
+{
+    void* table[32] {};
+    table[3] = reinterpret_cast<void*>(Capabilities);
+    table[5] = reinterpret_cast<void*>(Property);
+    FakeCom wheel { table }, other { table }, mouse { table };
+    const auto device = [](FakeCom& fake) { return reinterpret_cast<IDirectInputDevice8W*>(&fake); };
+    realDeviceState[1] = State;
+    realDeviceData[1] = Data;
+    pad.lX = 32000;
+    pad.rgdwPOV[0] = DWORD(-1);
+    DIJOYSTATE read {};
+    HeldDeviceState<1>(device(wheel), sizeof(read), &read);
+    pad.lX = 100;
+    pad.rgbButtons[2] = 0x80;
+    menuOpen = true;
+    HeldDeviceState<1>(device(wheel), sizeof(read), &read);
+    Expect(read.lX == 32000 && read.rgdwPOV[0] == DWORD(-1) && !read.rgbButtons[2],
+           "menu open: a joystick reads as the game last saw it");
+    HeldDeviceState<1>(device(other), sizeof(read), &read);
+    Expect(read.lX == 32767 && read.rgdwPOV[0] == DWORD(-1) && !read.rgbButtons[2],
+           "menu open: a joystick never read before is centred, its hat too");
+    queued[0].dwOfs = DIJOFS_X;
+    queued[0].dwData = 0x7F00;
+    queued[1].dwOfs = DIJOFS_BUTTON(3);
+    queued[1].dwData = 0x80;
+    queued[2].dwOfs = DIJOFS_BUTTON(3);
+    queued[3].dwOfs = DIJOFS_POV(0);
+    DIDEVICEOBJECTDATA items[4] {};
+    DWORD count = 4;
+    HeldDeviceData<1>(device(wheel), sizeof(items[0]), items, &count, 0);
+    Expect(count == 1 && items[0].dwOfs == DWORD(DIJOFS_BUTTON(3)) && !items[0].dwData,
+           "menu open: of a joystick's events only a button's release passes");
+    type = DI8DEVTYPE_MOUSE;
+    HeldDeviceState<1>(device(mouse), sizeof(DIMOUSESTATE), &read);
+    Expect(!read.lX, "menu open: a mouse reads as still");
+    menuOpen = false;
+}
 } // namespace
 
 int main()
@@ -92,5 +159,6 @@ int main()
     for (void*& slot : resetTable)
         slot = reinterpret_cast<void*>(FakeReset);
     Parameters();
+    Joystick();
     return failures;
 }
