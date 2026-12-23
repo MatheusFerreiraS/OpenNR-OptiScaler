@@ -168,7 +168,9 @@ The new passes are in both `build_network.py` `RUNTIME` lists.
     `MochizukiRenoHaloFilter`, off by default): with 2 or more passes, the outline the passes after the first add beside
     strong edges is taken out of the last answer before the resolve. The first answer is kept through the stack, and the
     surfaces' reference follows the frame's motion vectors (without them, or on a reset, this frame's alone); without
-    `renodx_halo_filter.spv` the filter alone is off (logged). One pass and Passes (fast) never reach it. Written here.
+    `renodx_halo_filter.spv` the filter alone is off (logged). One pass and Passes (fast) never reach it.
+    Live: its pipelines are made with the stage, its images on a thread when it is first switched on, and they go 300
+    frames after it is switched off. Written here.
 
 ### Sync to v0.1.1-alpha-hotfix (2026-12-11)
 
