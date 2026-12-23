@@ -1028,20 +1028,31 @@ void RenderBasicMenu(Config* config)
         HelpMarker("Legacy: the network runs once for every pass, each on the last one's result."
                    "\nFast: the network runs once a frame and its change is pushed as far as the passes"
                    "\nwould take it (Extrapolation), for about the cost of one pass.");
+        // Fast: the count of the method picked under Advanced; Edit strength has none.
+        const uint32_t method = mode == 1 ? config->MochizukiRenoFastMethod.value_or_default() : 0u;
+        auto& fastPasses = method == 1   ? config->MochizukiRenoFastFeedbackPasses
+                           : method == 2 ? config->MochizukiRenoFastHybridPasses
+                                         : config->MochizukiRenoFastExtrapolationPasses;
         static int shown = 1;
         static bool editing = false;
         if (!editing)
-            shown = mode == 1 ? int(config->MochizukiRenoFastExtrapolationPasses.value_or_default() + 0.5f)
-                              : int(config->MochizukiRenoPasses.value_or_default());
+            shown = mode != 1     ? int(config->MochizukiRenoPasses.value_or_default())
+                    : method == 4 ? int(config->MochizukiRenoFastInterleavedPasses.value_or_default())
+                                  : int(fastPasses.value_or_default() + 0.5f);
         shown = std::clamp(shown, 1, 4);
+        ImGui::BeginDisabled(method == 3);
         ImGui::SliderInt("Passes", &shown, 1, 4);
         editing = ImGui::IsItemActive();
         // Committed on release: a Legacy pass count rebuilds the network.
         if (ImGui::IsItemDeactivatedAfterEdit())
         {
             config->MochizukiRenoPasses = uint32_t(shown);
-            config->MochizukiRenoFastExtrapolationPasses = float(shown);
+            if (method == 4)
+                config->MochizukiRenoFastInterleavedPasses = uint32_t(std::max(shown, 2));
+            else
+                fastPasses = float(shown);
         }
+        ImGui::EndDisabled();
         HelpMarker("How many times the network's change is applied. More passes, a stronger effect;"
                    "\nin Legacy each one costs another run of the network.");
     }
