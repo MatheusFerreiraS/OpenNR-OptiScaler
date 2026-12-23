@@ -1071,7 +1071,12 @@ static VkResult hkvkCreateDevice(VkPhysicalDevice physicalDevice, const VkDevice
         getPhysicalDeviceFeatures2 != nullptr && !IsDxgiBackedCaller(_ReturnAddress()) &&
         (fg = CreateFGFeature()) != nullptr)
     {
-        if (fgFeatures.EnableTimelineSemaphores(physicalDevice))
+        if (fg->HasSwapchain())
+        {
+            LOG_INFO("FG stays with the device its swapchain is on");
+            fg = nullptr;
+        }
+        else if (fgFeatures.EnableTimelineSemaphores(physicalDevice))
         {
             fg->PrepareDevice(physicalDevice, localCreateInfo);
         }

@@ -244,6 +244,13 @@ bool FSRFG_Vk::CreateSwapchain(VkDevice device, const VkSwapchainCreateInfoKHR* 
     if (_nativeOff)
         return false;
 
+    // FFX handles a single swapchain, taking another window's would destroy the one the game still renders to
+    if (_swapchain != VK_NULL_HANDLE && pCreateInfo->surface != _surface)
+    {
+        LOG_INFO("Swapchain is for another surface, leaving it to the game");
+        return false;
+    }
+
     if (device != _device || _gameQueue == VK_NULL_HANDLE || presentQueue.queue == VK_NULL_HANDLE ||
         acquireQueue.queue == VK_NULL_HANDLE)
     {
@@ -260,13 +267,6 @@ bool FSRFG_Vk::CreateSwapchain(VkDevice device, const VkSwapchainCreateInfoKHR* 
     // the final image smoke ("failswap") proves the native route's fall back with it
     if (GetEnvironmentVariableA("OPENFG_TEST_SWAPCHAIN_FAIL", nullptr, 0) != 0)
         return Refuse("FG swapchain failure forced by OPENFG_TEST_SWAPCHAIN_FAIL");
-
-    // FFX handles a single swapchain, taking another window's would destroy the one the game still renders to
-    if (_swapchain != VK_NULL_HANDLE && pCreateInfo->surface != _surface)
-    {
-        LOG_INFO("Swapchain is for another surface, leaving it to the game");
-        return false;
-    }
 
     // Only one swapchain can exist for a window
     if (_swapchain != VK_NULL_HANDLE)
