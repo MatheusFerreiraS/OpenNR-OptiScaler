@@ -39,7 +39,7 @@ extern "C" {
 #endif
 
 #define OFG_ABI_VERSION 2u
-#define OFG_RUNTIME_VERSION "0.1.2"
+#define OFG_RUNTIME_VERSION "0.1.3"
 #define OFG_SLOTS 4u
 #define OFG_MAX_GENERATED 5u   /* up to 6X */
 
