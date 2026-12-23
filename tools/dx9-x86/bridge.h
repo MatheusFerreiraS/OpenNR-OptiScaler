@@ -179,10 +179,13 @@ struct Restyled
     LONG_PTR ourStyle = 0;
     RECT ourRect {};
 } restyled;
+// The client size DXGI's ResizeTarget last gave the window, for the style the window had then.
+std::atomic<LPARAM> targetSize = 0;
 void RestyleNow(HWND window, bool borderless)
 {
     if (borderless)
     {
+        targetSize = 0;
         if (restyled.window != window)
         {
             restyled = { window, GetWindowLongPtrW(window, GWL_STYLE), GetWindowLongPtrW(window, GWL_EXSTYLE) };
@@ -211,6 +214,8 @@ void RestyleNow(HWND window, bool borderless)
         RECT now {};
         GetWindowRect(window, &now);
         const bool placed = IsIconic(window) || EqualRect(&now, &restyled.ourRect);
+        RECT client {};
+        GetClientRect(window, &client);
         if (!((style ^ restyled.ourStyle) & ~(State | WS_MINIMIZE)))
         {
             SetWindowLongPtrW(window, GWL_STYLE, (restyled.style & ~State) | (style & State));
@@ -218,8 +223,15 @@ void RestyleNow(HWND window, bool borderless)
         }
         const RECT& r = restyled.rect;
         SetWindowPos(window, nullptr, r.left, r.top, r.right - r.left, r.bottom - r.top,
-                     SWP_FRAMECHANGED | SWP_NOZORDER | SWP_NOACTIVATE |
-                         (placed ? 0 : SWP_NOMOVE | SWP_NOSIZE));
+                     SWP_FRAMECHANGED | SWP_NOZORDER | SWP_NOACTIVATE | (placed ? 0 : SWP_NOMOVE | SWP_NOSIZE));
+        // Sized by ResizeTarget while still borderless: the frame goes around that size, not into it.
+        if (!placed && targetSize == MAKELPARAM(client.right, client.bottom))
+        {
+            AdjustWindowRectEx(&client, static_cast<DWORD>(GetWindowLongPtrW(window, GWL_STYLE)),
+                               GetMenu(window) != nullptr, static_cast<DWORD>(GetWindowLongPtrW(window, GWL_EXSTYLE)));
+            SetWindowPos(window, nullptr, 0, 0, client.right - client.left, client.bottom - client.top,
+                         SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+        }
         restyled = {};
         Log("window %p is back to its own style for windowed mode", window);
     }

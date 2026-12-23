@@ -441,6 +441,8 @@ HRESULT STDMETHODCALLTYPE HookResizeTarget(IDXGISwapChain* swap, const DXGI_MODE
         if (borderlessFor && borderlessFor == WindowOf(swap))
             return S_OK;
     }
+    if (mode)
+        targetSize = MAKELPARAM(mode->Width, mode->Height);
     return resizeTarget(swap, mode);
 }
 // The copy follows the back buffer's size on its own; one the host has is dropped before the buffers go.
