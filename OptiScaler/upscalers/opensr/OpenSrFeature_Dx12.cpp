@@ -598,6 +598,22 @@ void OpenSrFeatureDx12::FallBack(const std::string& why)
     State::Instance().RequestBackend(Handle()->Id, Upscaler::FFX);
 }
 
+// ScaledOutput rounds and limits the target, the base's display x multiplier would never match it: made again only when
+// the game's own upscaleSize changes
+bool OpenSrFeatureDx12::UpdateOutputResolution(const NVSDK_NGX_Parameter* InParameters)
+{
+    unsigned int width = 0, height = 0;
+    InParameters->Get("FSR.upscaleSize.width", &width);
+    InParameters->Get("FSR.upscaleSize.height", &height);
+
+    if (width == 0 || height == 0 || (width == _displayWidth && height == _displayHeight))
+        return false;
+
+    _displayWidth = _targetWidth = width;
+    _displayHeight = _targetHeight = height;
+    return true;
+}
+
 bool OpenSrFeatureDx12::EvaluateInternal(ID3D12GraphicsCommandList* InCommandList, NVSDK_NGX_Parameter* InParameters)
 {
     if (!IsInited() || _context == nullptr || _fellBack)

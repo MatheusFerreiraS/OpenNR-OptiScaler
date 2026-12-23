@@ -18,7 +18,9 @@
 // --scaling W H: with the ini's [OutputScaling] and OptiScaler.pdb beside the DLL, the size OpenSR has to write; over the
 // output size, Output Scaling is then switched off in the config with the feature running and OpenSR has to go on at the
 // output size. --loop N: N more frames on the last inputs before that, then the video memory in use (the GPU time is in
-// opensr.log every 120 frames).
+// opensr.log every 120 frames). --upscalesize: the output size also comes as FSR 3.1's upscaleSize, as OptiScaler's FFX
+// inputs give it: OpenSR is made once, and again only when it changes. --then M W H: Output Scaling's multiplier is M when
+// it is made again, and W H the size to write then.
 //
 // The folder holds OptiScaler.dll, OptiScaler.ini ([OpenSR] Enabled=true, sharpening and output scaling off),
 // OpenSrRuntime.dll and opensr\ (kernels and an nvngx_dlss*.dll). Exit code 0 when every frame ran through OpenSR.
@@ -119,9 +121,10 @@ int main(int argc, char** argv)
         const int nf = atoi(argv[6]);
         int flags = NVSDK_NGX_DLSS_Feature_Flags_IsHDR | NVSDK_NGX_DLSS_Feature_Flags_MVLowRes |
                     NVSDK_NGX_DLSS_Feature_Flags_DepthInverted;
-        uint32_t sw = rw, sh = rh, tw = 0, th = 0;
+        uint32_t sw = rw, sh = rh, tw = 0, th = 0, thenW = 0, thenH = 0;
+        float thenMult = 0;
         int loop = 0;
-        bool ldr = false, mvhi = false, nodepth = false, debug = false, rtuav = false, unreal = false;
+        bool upscaleSize = false, ldr = false, mvhi = false, nodepth = false, debug = false, rtuav = false, unreal = false;
         D3D12_RESOURCE_STATES outState = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
         for (int i = 9; i < argc; ++i)
         {
@@ -145,6 +148,10 @@ int main(int argc, char** argv)
                 unreal = true;
             else if (!strcmp(argv[i], "--scaling") && i + 2 < argc)
                 tw = atoi(argv[i + 1]), th = atoi(argv[i + 2]), i += 2;
+            else if (!strcmp(argv[i], "--upscalesize"))
+                upscaleSize = true;
+            else if (!strcmp(argv[i], "--then") && i + 3 < argc)
+                thenMult = float(atof(argv[i + 1])), thenW = atoi(argv[i + 2]), thenH = atoi(argv[i + 3]), i += 3;
             else if (!strcmp(argv[i], "--loop") && i + 1 < argc)
                 loop = atoi(argv[++i]);
         }
@@ -296,6 +303,14 @@ int main(int argc, char** argv)
         submit();
         printf("feature created\n");
 
+        auto setUpscaleSize = [&](uint32_t w, uint32_t h)
+        {
+            p->Set("FSR.upscaleSize.width", w);
+            p->Set("FSR.upscaleSize.height", h);
+        };
+        if (upscaleSize)
+            setUpscaleSize(ow, oh);
+
         for (int fi = 0; fi < nf; ++fi)
         {
             char n[32];
@@ -376,12 +391,12 @@ int main(int argc, char** argv)
             for (int i = 0; i < frames; ++i)
                 ngx(evaluate(cl, handle, p, nullptr), "EvaluateFeature"), submit();
         };
-        // how many times OpenSR was made to write w x h
-        auto made = [](uint32_t w, uint32_t h)
+        // how many times OpenSR was made to write w x h, or for that display size
+        auto made = [](uint32_t w, uint32_t h, bool display = false)
         {
             const auto log = read_file("OptiScaler.log");
             const std::string text(log.begin(), log.end());
-            const std::string size = " -> output " + std::to_string(w) + "x" + std::to_string(h) + " (display";
+            const std::string size = (display ? " (display " : " -> output ") + std::to_string(w) + "x" + std::to_string(h) + (display ? ")" : " (display");
             int n = 0;
             for (size_t at = text.find(size); at != std::string::npos; at = text.find(size, at + 1))
                 ++n;
@@ -399,6 +414,23 @@ int main(int argc, char** argv)
         }
         if (tw && made(tw, th) != 1)
             throw std::runtime_error("OpenSR was not made to write the --scaling size");
+        if (upscaleSize)
+        {
+            const uint32_t w = rw + (ow - rw) / 2, h = rh + (oh - rh) / 2;
+            setUpscaleSize(w, h);
+            again(60);
+            if (made(w, h, true) != 1)
+                throw std::runtime_error("upscaleSize changed: OpenSR was not made again once");
+            if (thenW)
+                SetOptiConfig(opti, L"OutputScalingMultiplier", thenMult);
+            setUpscaleSize(ow, oh);
+            again(60);
+            if (thenW && made(thenW, thenH) != 1)
+                throw std::runtime_error("OpenSR was not made to write the --then size");
+            if (made(ow, oh, true) != 2)
+                throw std::runtime_error("upscaleSize back: OpenSR was not made again once");
+            printf("upscaleSize %ux%u and back: OpenSR made once each\n", w, h);
+        }
         if (tw > ow)
         {
             SetOptiConfig(opti, L"OutputScalingEnabled", false);
