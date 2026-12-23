@@ -5168,7 +5168,10 @@ struct Session
     // pass used its history.
     bool RecordReno(VkCommandBuffer c, nr::EngineFrame& frame)
     {
-        const nr::renodx::Settings& rs = job.reno;
+        // This network's units: a new Source encoding builds another one while this one serves, and a stage refuses them.
+        nr::renodx::Settings rs = job.reno;
+        rs.source_encoding = net.sourceEncoding;
+        rs.linear_unit_nits = net.linearNits;
         const uint32_t count = nr::renodx::stack_passes(rs);
         for (uint32_t k = count; k < runtime->renoPasses; ++k)
             runtime->release_feature(k + 1);
