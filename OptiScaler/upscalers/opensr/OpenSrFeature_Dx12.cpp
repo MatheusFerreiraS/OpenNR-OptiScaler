@@ -535,10 +535,13 @@ bool OpenSrFeatureDx12::InitInternal(ID3D12GraphicsCommandList* InCommandList, N
         {
             LOG_WARN("OpenSR: Create at {}x{} rc={}: {}; made without Output Scaling", TargetWidth(), TargetHeight(), rc,
                      RuntimeError());
-            Config::Instance()->OutputScalingEnabled.set_volatile_value(false);
             info.output_width = _targetWidth = DisplayWidth();
             info.output_height = _targetHeight = DisplayHeight();
             rc = s_api.Create(&info, &_context);
+
+            // FSR in its place keeps the option
+            if (rc == OSR_OK)
+                Config::Instance()->OutputScalingEnabled.set_volatile_value(false);
         }
     }
 

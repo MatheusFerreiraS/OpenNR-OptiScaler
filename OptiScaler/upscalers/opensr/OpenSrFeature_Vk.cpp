@@ -389,10 +389,13 @@ bool OpenSrFeatureVk::InitInternal(VkCommandBuffer InCmdBuffer, NVSDK_NGX_Parame
         {
             LOG_WARN("OpenSR Vulkan: Create at {}x{} rc={}: {}; made without Output Scaling", TargetWidth(), TargetHeight(),
                      rc, OpenSr::LastError());
-            Config::Instance()->OutputScalingEnabled.set_volatile_value(false);
             info.output_width = _targetWidth = DisplayWidth();
             info.output_height = _targetHeight = DisplayHeight();
             rc = OpenSr::Api2()->v1.Create(&info, &_context);
+
+            // FSR in its place keeps the option
+            if (rc == OSR_OK)
+                Config::Instance()->OutputScalingEnabled.set_volatile_value(false);
         }
     }
 
