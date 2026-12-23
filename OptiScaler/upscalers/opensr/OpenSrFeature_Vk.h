@@ -32,7 +32,7 @@ class OpenSrFeatureVk : public IFeature_Vk
     OpenSrFeatureVk(unsigned int InHandleId, NVSDK_NGX_Parameter* InParameters);
     ~OpenSrFeatureVk();
 
-    feature_version Version() override { return { 0, 1, 4 }; } // OSR_RUNTIME_VERSION
+    feature_version Version() override { return { 0, 1, 5 }; } // OSR_RUNTIME_VERSION
     Upscaler GetUpscalerType() const override { return Upscaler::OpenSr; }
     bool IsWithDx12() final { return false; }
 

@@ -15,7 +15,7 @@ extern "C" {
 
 #define OSR_ABI_VERSION 1      // OsrApi: D3D12
 #define OSR_ABI_VERSION_VK 2   // OsrApi2: OsrApi + the Vulkan host's device setup
-#define OSR_RUNTIME_VERSION "0.1.4"
+#define OSR_RUNTIME_VERSION "0.1.5"
 
 enum OsrResult {
     OSR_OK = 0,
