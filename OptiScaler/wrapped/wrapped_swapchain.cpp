@@ -67,7 +67,10 @@ static ID3D12Device* resizeFenceDevice = nullptr;
 static UINT64 resizeFenceValue = 0;
 static HANDLE resizeFenceEvent = nullptr;
 
-static void UpdateOutputColorSpace(DXGI_COLOR_SPACE_TYPE colorSpace)
+// The swapchain the output color space came from
+static IDXGISwapChain* colorSpaceOwner = nullptr;
+
+static void UpdateOutputColorSpace(IDXGISwapChain* owner, DXGI_COLOR_SPACE_TYPE colorSpace)
 {
     auto& state = State::Instance();
 
@@ -180,6 +183,7 @@ static void UpdateOutputColorSpace(DXGI_COLOR_SPACE_TYPE colorSpace)
     }
 
     state.outputColorSpace = info;
+    colorSpaceOwner = owner;
 
     LOG_INFO("Output color space updated: DXGI: {}, Transfer: {}, Primaries: {}, Range: {}, Model: {}, Valid: {}",
              magic_enum::enum_name(info.dxgiColorSpace), magic_enum::enum_name(info.transfer),
@@ -982,7 +986,7 @@ static void ForceHDRFormat(IUnknown* device, DXGI_FORMAT& format)
                                                              : DXGI_FORMAT_R16G16B16A16_FLOAT;
 }
 
-static void SetForcedHDRColorSpace(IDXGISwapChain3* swapchain)
+static void SetForcedHDRColorSpace(IDXGISwapChain* owner, IDXGISwapChain3* swapchain)
 {
     LOG_INFO("Force HDR on");
 
@@ -1011,6 +1015,9 @@ static void SetForcedHDRColorSpace(IDXGISwapChain3* swapchain)
             LOG_ERROR("SetColorSpace1 error: {:X}", (UINT) result);
             return;
         }
+
+        UpdateOutputColorSpace(owner, hdrCS);
+        MenuOverlayDx::ApplyThemeStyle();
     }
 
     LOG_INFO("HDR color space is set");
@@ -1248,6 +1255,13 @@ ULONG STDMETHODCALLTYPE WrappedIDXGISwapChain4::Release()
             {
                 // NR without upscaling still lets go of the backbuffer it holds, as on any resize
                 AmdPresentExperimental::BeforeResize();
+            }
+
+            // The next one starts in its default color space
+            if (colorSpaceOwner == this)
+            {
+                colorSpaceOwner = nullptr;
+                State::Instance().outputColorSpace = {};
             }
 
             if (State::Instance().currentSwapchain == this)
@@ -1660,7 +1674,7 @@ HRESULT STDMETHODCALLTYPE WrappedIDXGISwapChain4::ResizeBuffers(UINT BufferCount
     // Crude implementation of EndlesslyFlowering's AutoHDR-ReShade
     // https://github.com/EndlesslyFlowering/AutoHDR-ReShade
     if (SUCCEEDED(result) && UseForceHDR() && IsGameOutput(this, _handle))
-        SetForcedHDRColorSpace(_real3);
+        SetForcedHDRColorSpace(this, _real3);
 
     if (SUCCEEDED(result) && UseForceHDR() && IsCurrentSwapchain(this))
         UpdateSCBuffers(_real, _real1, BufferCount);
@@ -1883,7 +1897,7 @@ HRESULT STDMETHODCALLTYPE WrappedIDXGISwapChain4::SetColorSpace1(DXGI_COLOR_SPAC
 
     if (SUCCEEDED(result) && IsGameOutput(this, _handle))
     {
-        UpdateOutputColorSpace(ColorSpace);
+        UpdateOutputColorSpace(this, ColorSpace);
 
         CheckForHdrOutput();
 
@@ -2112,7 +2126,7 @@ HRESULT STDMETHODCALLTYPE WrappedIDXGISwapChain4::ResizeBuffers1(UINT BufferCoun
     // Crude implementation of EndlesslyFlowering's AutoHDR-ReShade
     // https://github.com/EndlesslyFlowering/AutoHDR-ReShade
     if (SUCCEEDED(result) && UseForceHDR() && IsGameOutput(this, _handle))
-        SetForcedHDRColorSpace(_real3);
+        SetForcedHDRColorSpace(this, _real3);
 
     if (SUCCEEDED(result) && UseForceHDR() && IsCurrentSwapchain(this))
         UpdateSCBuffers(_real, _real1, BufferCount);
