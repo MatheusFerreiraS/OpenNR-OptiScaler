@@ -11,7 +11,11 @@
 // compiler 2) and New the ACO ones.
 //
 //   openrr_compiler_smoke.exe <scene dir> <out dir> [frames after ready = 8] [max frames a phase = 600]
-//                             [switches = 2] [resizes = 0] [modes = 0] [end = 0] [nr = 0]
+//                             [switches = 2] [resizes = 0] [modes = 0] [end = 0] [nr = 0] [scaling = -]
+//
+// scaling: the size OpenRR has to write with the ini's [OutputScaling], as WxH. Then, over the output size, it is switched off in
+// the config with the feature running, as the menu does from another thread, and OpenRR has to go on at the scene's
+// output size.
 //
 // end: a phase shows the scene's first frame, with Reset, until the kernels run, then <end> frames of the scene, so
 // two runs end on the same picture whatever time the kernels took. The scene starts a multiple of 8 frames after the
@@ -34,6 +38,7 @@
 #include <nvsdk_ngx_defs_dlssd.h>
 
 #include "../OptiScaler/upscalers/opennr_rr/opennr_rr_api.h"
+#include "opti_config.h"
 
 #include <algorithm>
 #include <chrono>
@@ -126,6 +131,8 @@ int main(int argc, char** argv)
         const int modes = argc > 7 ? atoi(argv[7]) : 0;
         const uint32_t end = argc > 8 ? atoi(argv[8]) : 0;
         const bool nr = argc > 9 && atoi(argv[9]) != 0;
+        uint32_t tw = 0, th = 0;
+        const bool scaling = argc > 10 && sscanf_s(argv[10], "%ux%u", &tw, &th) == 2;
         // the scene's sizes and frame count, from sequence.json (no JSON parser needed for three numbers)
         const std::string seq(reinterpret_cast<const char*>(read_file(scene + "/sequence.json").data()));
         auto pair = [&](const char* key, uint32_t& a, uint32_t& b)
@@ -427,6 +434,9 @@ int main(int argc, char** argv)
                     rb->Unmap(0, nullptr);
                     printf("%s: OK at frame %u, output hash %016llx (scene frame %u), %ux%u, process VRAM %.0f MB\n", phase,
                            frame, (unsigned long long) hash, sf, ow, oh, vramMb());
+                    if (scaling)
+                        printf("%s: OpenRR writes %ux%u, GPU %.3f ms\n", phase, in.output_width, in.output_height,
+                               in.gpu_ms_average);
                     ++frame;
                     return true;
                 }
@@ -439,6 +449,16 @@ int main(int argc, char** argv)
         // ACO is the default when its files are there
         uint32_t want = acoMissing().empty() ? 1 : 0;
         bool ok = run(want ? "aco" : "llpc", want);
+        if (scaling)
+        {
+            OnrRrInfo in {};
+            if (!info(in) || in.output_width != tw || in.output_height != th)
+                printf("FAIL: OpenRR writes %ux%u, not %ux%u\n", in.output_width, in.output_height, tw, th), ok = false;
+            if (tw > ow)
+                SetOptiConfig(opti, L"OutputScalingEnabled", false), ok = run("scaling_off", want) && ok;
+            if (tw > ow && (!info(in) || in.output_width != ow || in.output_height != oh))
+                printf("FAIL: OpenRR writes %ux%u, not %ux%u\n", in.output_width, in.output_height, ow, oh), ok = false;
+        }
         const double vram0 = vramMb();
         double vramMax = vram0;
         char phase[32];
