@@ -25,7 +25,9 @@ Discord: <https://discord.gg/2Tvt9KNWTt>
 - **Arquivos do DLSS**: como no Windows, os módulos leem as redes dos arquivos de DLSS do seu próprio jogo.
 - **Para o instalador**: uma sessão de desktop (X11 ou XWayland) com libX11, libICE, libSM e fontconfig. Qualquer
   distribuição de desktop já tem; aberto sem uma delas, o instalador diz qual falta. Ele não precisa da biblioteca ICU do
-  sistema.
+  sistema. Precisa, sim, do **OpenSSL 3** (`libssl.so.3`): num sistema só com o OpenSSL 4, como o Fedora 45, ele fecha ao
+  abrir com "No usable version of libssl was found". Instale o OpenSSL 3 ao lado (Fedora: `sudo dnf install
+  openssl3-libs`); nada mais muda. Obrigado ao the Baron por achar isso.
 
 Confira o seu driver com:
 
