@@ -795,7 +795,7 @@ bool DropOutputScaling(IFeature* feature, const std::string& why)
     if (feature->TargetWidth() <= feature->DisplayWidth())
         return false;
 
-    LOG_WARN("OpenRR: {}; made again without Output Scaling", why);
+    LOG_WARN("{}: {}; made again without Output Scaling", feature->Name(), why);
     Config::Instance()->OutputScalingEnabled.set_volatile_value(false);
     State::Instance().changeBackend[feature->Handle()->Id] = true;
     return true;

@@ -18,6 +18,9 @@ std::string Reason();
 void Block(const std::string& why);
 // Why a feature with these DLSS create flags and sizes cannot run it; empty when it can.
 std::string Refusal(int createFlags, unsigned renderWidth, unsigned renderHeight, unsigned outWidth, unsigned outHeight);
+// Output Scaling's target with OpenSR: never under the render size, nor over the 8192 the runtime takes.
+void ScaledOutput(float ratio, unsigned renderWidth, unsigned renderHeight, unsigned displayWidth, unsigned displayHeight,
+                  unsigned& width, unsigned& height);
 // The running context's state, for the menu. False without one.
 bool Info(OsrInfo& info);
 // The nvngx_dlss.dll the weights come from.
@@ -44,6 +47,7 @@ class OpenSrFeatureDx12 : public IFeature_Dx12
     feature_version Version() override { return { 0, 1, 4 }; } // OSR_RUNTIME_VERSION
     Upscaler GetUpscalerType() const override { return Upscaler::OpenSr; }
     bool IsWithDx12() final { return false; }
+    bool UpdateOutputResolution(const NVSDK_NGX_Parameter* InParameters) override;
 
   protected:
     bool InitInternal(ID3D12GraphicsCommandList* InCommandList, NVSDK_NGX_Parameter* InParameters) override;

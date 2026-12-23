@@ -5,6 +5,7 @@
 #include <Util.h>
 #include <NVNGX_Parameter.h>
 #include <misc/IdentifyGpu.h>
+#include <upscalers/opennr_rr/OpenNrRrFeature_Dx12.h>
 #include <imgui/ImGuiNotify.hpp>
 #include <dlssnr/amd/AmdBridge.h>
 #include <dlssnr/submission/InteropList.h>
@@ -336,6 +337,24 @@ std::string Refusal(int createFlags, unsigned renderWidth, unsigned renderHeight
     return {};
 }
 
+void ScaledOutput(float ratio, unsigned renderWidth, unsigned renderHeight, unsigned displayWidth, unsigned displayHeight,
+                  unsigned& width, unsigned& height)
+{
+    width = displayWidth;
+    height = displayHeight;
+
+    constexpr float maxSide = 8192.0f;
+    const float w = float(displayWidth), h = float(displayHeight);
+
+    if (w > maxSide || h > maxSide || renderWidth > displayWidth || renderHeight > displayHeight)
+        return;
+
+    ratio = std::max({ std::clamp(ratio, 0.5f, 3.0f), renderWidth / w, renderHeight / h });
+    ratio = std::min({ ratio, maxSide / w, maxSide / h });
+    width = unsigned(std::lround(w * ratio));
+    height = unsigned(std::lround(h * ratio));
+}
+
 bool Info(OsrInfo& info)
 {
     std::lock_guard lock(s_mutex);
@@ -448,6 +467,11 @@ bool OpenSrFeatureDx12::InitInternal(ID3D12GraphicsCommandList* InCommandList, N
         return false;
     }
 
+    // display-size motion vectors have to be the size of the output: no scaling then
+    if (Config::Instance()->OutputScalingEnabled.value_or_default() && LowResMV())
+        OpenSr::ScaledOutput(Config::Instance()->OutputScalingMultiplier.value_or_default(), RenderWidth(), RenderHeight(),
+                             DisplayWidth(), DisplayHeight(), _targetWidth, _targetHeight);
+
     // The feature's own flags, after OptiScaler's [InitFlags] overrides
     const int flags = (IsHdr() ? NVSDK_NGX_DLSS_Feature_Flags_IsHDR : 0) |
                       (LowResMV() ? NVSDK_NGX_DLSS_Feature_Flags_MVLowRes : 0);
@@ -505,6 +529,17 @@ bool OpenSrFeatureDx12::InitInternal(ID3D12GraphicsCommandList* InCommandList, N
                      DlssNr::Backend::SubmissionHooksWanted());
         }
         rc = s_api.Create(&info, &_context);
+
+        // Output Scaling's target may not fit in memory: the display's size then
+        if (rc != OSR_OK && TargetWidth() > DisplayWidth() && SUCCEEDED(Device->GetDeviceRemovedReason()))
+        {
+            LOG_WARN("OpenSR: Create at {}x{} rc={}: {}; made without Output Scaling", TargetWidth(), TargetHeight(), rc,
+                     RuntimeError());
+            Config::Instance()->OutputScalingEnabled.set_volatile_value(false);
+            info.output_width = _targetWidth = DisplayWidth();
+            info.output_height = _targetHeight = DisplayHeight();
+            rc = s_api.Create(&info, &_context);
+        }
     }
 
     if (rc != OSR_OK || _context == nullptr)
@@ -563,6 +598,22 @@ void OpenSrFeatureDx12::FallBack(const std::string& why)
     State::Instance().RequestBackend(Handle()->Id, Upscaler::FFX);
 }
 
+// ScaledOutput rounds and limits the target, the base's display x multiplier would never match it: made again only when
+// the game's own upscaleSize changes
+bool OpenSrFeatureDx12::UpdateOutputResolution(const NVSDK_NGX_Parameter* InParameters)
+{
+    unsigned int width = 0, height = 0;
+    InParameters->Get("FSR.upscaleSize.width", &width);
+    InParameters->Get("FSR.upscaleSize.height", &height);
+
+    if (width == 0 || height == 0 || (width == _displayWidth && height == _displayHeight))
+        return false;
+
+    _displayWidth = _targetWidth = width;
+    _displayHeight = _targetHeight = height;
+    return true;
+}
+
 bool OpenSrFeatureDx12::EvaluateInternal(ID3D12GraphicsCommandList* InCommandList, NVSDK_NGX_Parameter* InParameters)
 {
     if (!IsInited() || _context == nullptr || _fellBack)
@@ -587,7 +638,12 @@ bool OpenSrFeatureDx12::EvaluateInternal(ID3D12GraphicsCommandList* InCommandLis
 
             if (info.state == OSR_STATE_FAILED)
             {
-                FallBack(std::format("the runtime failed: {}", info.message));
+                const auto why = std::format("the runtime failed: {}", info.message);
+
+                if (SUCCEEDED(Device->GetDeviceRemovedReason()) && OpenNrRr::DropOutputScaling(this, why))
+                    return true;
+
+                FallBack(why);
                 return false;
             }
         }
@@ -708,7 +764,12 @@ bool OpenSrFeatureDx12::EvaluateInternal(ID3D12GraphicsCommandList* InCommandLis
 
     if (rc != OSR_OK)
     {
-        FallBack(std::format("Evaluate rc={}: {}", rc, RuntimeError()));
+        const auto why = std::format("Evaluate rc={}: {}", rc, RuntimeError());
+
+        if (SUCCEEDED(Device->GetDeviceRemovedReason()) && OpenNrRr::DropOutputScaling(this, why))
+            return true;
+
+        FallBack(why);
         return false;
     }
 
