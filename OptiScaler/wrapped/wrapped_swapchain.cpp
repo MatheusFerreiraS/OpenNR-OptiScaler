@@ -986,7 +986,7 @@ static void ForceHDRFormat(IUnknown* device, DXGI_FORMAT& format)
                                                              : DXGI_FORMAT_R16G16B16A16_FLOAT;
 }
 
-static void SetForcedHDRColorSpace(IDXGISwapChain3* swapchain)
+static void SetForcedHDRColorSpace(IDXGISwapChain* owner, IDXGISwapChain3* swapchain)
 {
     LOG_INFO("Force HDR on");
 
@@ -1015,6 +1015,9 @@ static void SetForcedHDRColorSpace(IDXGISwapChain3* swapchain)
             LOG_ERROR("SetColorSpace1 error: {:X}", (UINT) result);
             return;
         }
+
+        UpdateOutputColorSpace(owner, hdrCS);
+        MenuOverlayDx::ApplyThemeStyle();
     }
 
     LOG_INFO("HDR color space is set");
@@ -1668,7 +1671,7 @@ HRESULT STDMETHODCALLTYPE WrappedIDXGISwapChain4::ResizeBuffers(UINT BufferCount
     // Crude implementation of EndlesslyFlowering's AutoHDR-ReShade
     // https://github.com/EndlesslyFlowering/AutoHDR-ReShade
     if (SUCCEEDED(result) && UseForceHDR() && IsGameOutput(this, _handle))
-        SetForcedHDRColorSpace(_real3);
+        SetForcedHDRColorSpace(this, _real3);
 
     if (SUCCEEDED(result) && UseForceHDR() && IsCurrentSwapchain(this))
         UpdateSCBuffers(_real, _real1, BufferCount);
@@ -2120,7 +2123,7 @@ HRESULT STDMETHODCALLTYPE WrappedIDXGISwapChain4::ResizeBuffers1(UINT BufferCoun
     // Crude implementation of EndlesslyFlowering's AutoHDR-ReShade
     // https://github.com/EndlesslyFlowering/AutoHDR-ReShade
     if (SUCCEEDED(result) && UseForceHDR() && IsGameOutput(this, _handle))
-        SetForcedHDRColorSpace(_real3);
+        SetForcedHDRColorSpace(this, _real3);
 
     if (SUCCEEDED(result) && UseForceHDR() && IsCurrentSwapchain(this))
         UpdateSCBuffers(_real, _real1, BufferCount);
