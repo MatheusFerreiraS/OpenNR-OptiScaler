@@ -960,6 +960,14 @@ static void hkvkDestroyDevice(VkDevice device, const VkAllocationCallbacks* pAll
     if (device != VK_NULL_HANDLE)
     {
         MenuOverlayVk::ReleaseDevice(device);
+
+        if (auto fg = State::Instance().currentVkFG; fg != nullptr && !State::Instance().isShuttingDown)
+        {
+            ScopedFGCall fgCall {};
+            fg->OnDeviceDestroyed(device);
+        }
+
+        OpenFG::ForgetVkDevice(device);
         DeferredRelease::ReleaseOwner((uint64_t) device);
 
         {

@@ -585,6 +585,7 @@ bool FSRFG_Vk::Shutdown()
 
     _hudCopy.reset();
     _hudlessCompare.reset();
+    _retiredSwapchains.clear();
 
     return true;
 }

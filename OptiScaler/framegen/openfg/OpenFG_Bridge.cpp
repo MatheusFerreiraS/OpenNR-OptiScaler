@@ -1299,4 +1299,9 @@ void ShutdownVk()
     s_vk.width = 0;
 }
 
+void ForgetVkDevice(VkDevice device)
+{
+    s_vkDevice.compare_exchange_strong(device, VK_NULL_HANDLE);
+}
+
 } // namespace OpenFG

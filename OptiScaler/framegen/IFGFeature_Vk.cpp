@@ -238,6 +238,9 @@ void IFGFeature_Vk::PrepareDevice(VkPhysicalDevice physicalDevice, VkDeviceCreat
 
 void IFGFeature_Vk::OnDeviceCreated(VkDevice device)
 {
+    // The game went on to another device without destroying the last one
+    OnDeviceDestroyed(_device);
+
     _device = device;
 
     if (_gameQueueFamily != UINT32_MAX)
@@ -248,6 +251,34 @@ void IFGFeature_Vk::OnDeviceCreated(VkDevice device)
         if (queue.family != UINT32_MAX)
             vkGetDeviceQueue(device, queue.family, queue.index, &queue.queue);
     }
+}
+
+void IFGFeature_Vk::OnDeviceDestroyed(VkDevice device)
+{
+    if (device == VK_NULL_HANDLE || device != _device)
+        return;
+
+    LOG_DEBUG("{:X}", (size_t) device);
+
+    Shutdown();
+    DestroyCommandBuffers();
+    DestroyCopies();
+
+    _uiUnblend.reset();
+    _depthFlip.reset();
+    _mvFlip.reset();
+
+    for (size_t i = 0; i < BUFFER_COUNT; i++)
+    {
+        std::unique_lock lock(_resourceMutex[i]);
+        _frameResources[i].clear();
+    }
+
+    for (auto& queue : _extraQueues)
+        queue.queue = VK_NULL_HANDLE;
+
+    _gameQueue = VK_NULL_HANDLE;
+    _device = VK_NULL_HANDLE;
 }
 
 bool IFGFeature_Vk::GameQueueIndex(VkDevice device, uint32_t family, uint32_t& index) const
@@ -782,11 +813,8 @@ void IFGFeature_Vk::NewFrame()
     _lastFGFramePresentId = _fgFramePresentId;
 }
 
-IFGFeature_Vk::~IFGFeature_Vk()
+void IFGFeature_Vk::DestroyCopies()
 {
-    if (_device == VK_NULL_HANDLE)
-        return;
-
     for (auto& frameCopies : _copies)
     {
         for (auto& copy : frameCopies)
@@ -798,4 +826,10 @@ IFGFeature_Vk::~IFGFeature_Vk()
         for (auto& copy : frameCopies)
             DestroyCopy(copy);
     }
+}
+
+IFGFeature_Vk::~IFGFeature_Vk()
+{
+    if (_device != VK_NULL_HANDLE)
+        DestroyCopies();
 }
