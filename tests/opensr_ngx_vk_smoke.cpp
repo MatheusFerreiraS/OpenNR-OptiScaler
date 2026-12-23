@@ -17,6 +17,8 @@
 // reading. After the last round or cycle, a reading every second for 8 s: AMD's Windows Vulkan driver keeps the commit
 // of freed memory for up to ~6 s after vkFreeMemory, so a reading right after a release can show memory already freed.
 //
+// --drs W H N, --create W H: as in opensr_ngx_smoke.
+//
 // The folder holds OptiScaler.dll, OptiScaler.ini ([OpenSR] Enabled=true), OpenSrRuntime.dll and opensr\ (kernels and
 // an nvngx_dlss*.dll). Exit code 0 when the feature ran on OpenSR on the game's device and every check passed.
 #define NOMINMAX
@@ -27,6 +29,8 @@
 
 #include <nvsdk_ngx_vk.h>
 #include <nvsdk_ngx_defs.h>
+
+#include "drs_sizes.h"
 
 #include <cstdio>
 #include <cstring>
@@ -219,6 +223,8 @@ int main(int argc, char** argv)
         const std::string kit = argv[1], outdir = argv[8];
         const uint32_t rw = atoi(argv[2]), rh = atoi(argv[3]), ow = atoi(argv[4]), oh = atoi(argv[5]);
         const int nf = atoi(argv[6]);
+        uint32_t cw = rw, ch = rh;
+        DrsSizes drs;
         bool d32 = false;
         int rounds = 0, cycles = 0, settle = 0, pairA = kFFX, pairB = kOpenSR;
         bool flush = false, probe = false;
@@ -233,6 +239,10 @@ int main(int argc, char** argv)
                 rounds = atoi(argv[++i]);
             else if (!strcmp(argv[i], "--cycle") && i + 1 < argc)
                 cycles = atoi(argv[++i]);
+            else if (!strcmp(argv[i], "--drs") && i + 3 < argc)
+                drs = { (uint32_t) atoi(argv[i + 1]), (uint32_t) atoi(argv[i + 2]), atoi(argv[i + 3]) }, i += 3;
+            else if (!strcmp(argv[i], "--create") && i + 2 < argc)
+                cw = atoi(argv[i + 1]), ch = atoi(argv[i + 2]), i += 2;
             else if (!strcmp(argv[i], "--flush"))
                 flush = true;
             else if (!strcmp(argv[i], "--probe"))
@@ -341,8 +351,8 @@ int main(int argc, char** argv)
         ngx(init(0x5e5e, here, g.instance, g.physical, g.device, NVSDK_NGX_Version_API), "NVSDK_NGX_VULKAN_Init");
         NVSDK_NGX_Parameter* p = nullptr;
         ngx(capability(&p), "GetCapabilityParameters");
-        p->Set(NVSDK_NGX_Parameter_Width, rw);
-        p->Set(NVSDK_NGX_Parameter_Height, rh);
+        p->Set(NVSDK_NGX_Parameter_Width, cw);
+        p->Set(NVSDK_NGX_Parameter_Height, ch);
         p->Set(NVSDK_NGX_Parameter_OutWidth, ow);
         p->Set(NVSDK_NGX_Parameter_OutHeight, oh);
         p->Set(NVSDK_NGX_Parameter_PerfQualityValue, (int) NVSDK_NGX_PerfQuality_Value_MaxQuality);
@@ -392,8 +402,10 @@ int main(int argc, char** argv)
             p->Set(NVSDK_NGX_Parameter_MV_Scale_X, 1.0f);
             p->Set(NVSDK_NGX_Parameter_MV_Scale_Y, 1.0f);
             p->Set(NVSDK_NGX_Parameter_Reset, reset ? 1 : 0);
-            p->Set(NVSDK_NGX_Parameter_DLSS_Render_Subrect_Dimensions_Width, rw);
-            p->Set(NVSDK_NGX_Parameter_DLSS_Render_Subrect_Dimensions_Height, rh);
+            uint32_t sw = rw, sh = rh;
+            drs.at(f, rw, rh, sw, sh);
+            p->Set(NVSDK_NGX_Parameter_DLSS_Render_Subrect_Dimensions_Width, sw);
+            p->Set(NVSDK_NGX_Parameter_DLSS_Render_Subrect_Dimensions_Height, sh);
             p->Set(NVSDK_NGX_Parameter_DLSS_Pre_Exposure, 1.0f);
             p->Set(NVSDK_NGX_Parameter_DLSS_Exposure_Scale, 1.0f);
             p->Set(NVSDK_NGX_Parameter_Sharpness, 0.0f);
@@ -446,7 +458,7 @@ int main(int argc, char** argv)
         };
 
         for (int f = 0; f < nf; ++f)
-            frame(f, f == 0, true);
+            frame(f, f == 0 || drs.starts(f), true);
         const std::string log = read_log();
         check(log.find("OpenSR: first frame") != std::string::npos, "frames evaluated by OpenSR");
         check(log.find("OpenSR stopped") == std::string::npos && log.find("switching to FSR") == std::string::npos,
