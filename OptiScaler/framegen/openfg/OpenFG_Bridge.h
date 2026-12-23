@@ -43,6 +43,7 @@ struct FrameInputs
     const float* prevClipToClip = nullptr;
     bool invertedDepth = true;
     bool reset = false;
+    bool keep = false; // the frames are made next, on the same list, the textures untouched until then: read in place
 };
 
 // Generated frames per real one the runtime can make (6X)

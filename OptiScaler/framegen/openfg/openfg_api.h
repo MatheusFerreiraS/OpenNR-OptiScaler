@@ -125,6 +125,7 @@ typedef struct OfgCreateInfo {
        that come different later still work (their buffers are made then, as without this). */
     struct { uint32_t format, width, height; } inputs[4];
     uint32_t render_width, render_height;
+    uint32_t inputs_keep;        /* 1: OfgFrameInputs.keep will be 1 (no copies of those inputs made here that it saves) */
 } OfgCreateInfo;
 
 typedef struct OfgFrameInputs {
@@ -139,6 +140,10 @@ typedef struct OfgFrameInputs {
     float prev_clip_to_clip[16]; /* its inverse as the game gives it (Streamline); all zero = inverted here */
     uint32_t depth_inverted;     /* 1: near = 1 (reverse Z) */
     uint32_t reset;              /* 1: camera cut, no history */
+    uint32_t keep;               /* optional (in `size`, added 2026-12): 1 = OfgRecordGenerate / Indexed index 1 of this slot
+                                    comes next on the same recording of command_list and nothing before it writes these
+                                    textures or changes their states: they are read there, in place where their format
+                                    and flags allow it, and nothing is recorded here. 0 = copied here */
 } OfgFrameInputs;
 
 typedef struct OfgGenerateDesc {
