@@ -20,6 +20,7 @@
 #include <filesystem>
 #include <mutex>
 #include <string>
+#include <unordered_map>
 #include <vector>
 #include "dx9_wire.h"
 
@@ -174,6 +175,9 @@ struct Restyled
     HWND window = nullptr;
     LONG_PTR style = 0, exStyle = 0;
     RECT rect {};
+    // The style and place it was given.
+    LONG_PTR ourStyle = 0;
+    RECT ourRect {};
 } restyled;
 void RestyleNow(HWND window, bool borderless)
 {
@@ -193,16 +197,29 @@ void RestyleNow(HWND window, bool borderless)
                               ~(WS_EX_DLGMODALFRAME | WS_EX_WINDOWEDGE | WS_EX_CLIENTEDGE | WS_EX_STATICEDGE));
         SetWindowPos(window, HWND_TOP, r.left, r.top, r.right - r.left, r.bottom - r.top,
                      SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+        restyled.ourStyle = GetWindowLongPtrW(window, GWL_STYLE);
+        GetWindowRect(window, &restyled.ourRect);
         Log("window %p is borderless over its monitor (%ldx%ld) for the fullscreen the game asked for", window,
             r.right - r.left, r.bottom - r.top);
     }
     else if (restyled.window == window)
     {
-        SetWindowLongPtrW(window, GWL_STYLE, restyled.style);
-        SetWindowLongPtrW(window, GWL_EXSTYLE, restyled.exStyle);
+        // The request comes from the queue: the game may have given its window a style or a size of its own since, and
+        // those stay. A window shown since keeps being shown.
+        constexpr LONG_PTR State = WS_VISIBLE | WS_DISABLED;
+        const LONG_PTR style = GetWindowLongPtrW(window, GWL_STYLE);
+        RECT now {};
+        GetWindowRect(window, &now);
+        const bool placed = IsIconic(window) || EqualRect(&now, &restyled.ourRect);
+        if (!((style ^ restyled.ourStyle) & ~(State | WS_MINIMIZE)))
+        {
+            SetWindowLongPtrW(window, GWL_STYLE, (restyled.style & ~State) | (style & State));
+            SetWindowLongPtrW(window, GWL_EXSTYLE, restyled.exStyle);
+        }
         const RECT& r = restyled.rect;
         SetWindowPos(window, nullptr, r.left, r.top, r.right - r.left, r.bottom - r.top,
-                     SWP_FRAMECHANGED | SWP_NOZORDER | SWP_NOACTIVATE);
+                     SWP_FRAMECHANGED | SWP_NOZORDER | SWP_NOACTIVATE |
+                         (placed ? 0 : SWP_NOMOVE | SWP_NOSIZE));
         restyled = {};
         Log("window %p is back to its own style for windowed mode", window);
     }
@@ -442,16 +459,57 @@ void PatchImports(HMODULE module)
 }
 // DirectInput 8 (Just Cause 2 reads the mouse there): while the menu is open a device's state reads as nothing
 // pressed and nothing moved, and its buffered data keeps only releases, so no key or button stays held in the game.
-// The ANSI and wide devices have tables of their own; every device of a kind shares one.
+// A joystick or wheel instead keeps reading as the game last saw it, or centred: zero is full left and up for an axis
+// and north for a hat. The ANSI and wide devices have tables of their own; every device of a kind shares one.
 using DeviceState = HRESULT(STDMETHODCALLTYPE*)(IDirectInputDevice8W*, DWORD, LPVOID);
 using DeviceData = HRESULT(STDMETHODCALLTYPE*)(IDirectInputDevice8W*, DWORD, LPDIDEVICEOBJECTDATA, LPDWORD, DWORD);
 DeviceState realDeviceState[2] {};
 DeviceData realDeviceData[2] {};
+std::mutex statesLock;
+std::unordered_map<void*, std::vector<BYTE>> states;
+BYTE DeviceType(IDirectInputDevice8W* device)
+{
+    DIDEVCAPS caps { sizeof(caps) };
+    return SUCCEEDED(device->GetCapabilities(&caps)) ? GET_DIDEVICE_TYPE(caps.dwDevType) : BYTE(0);
+}
+void CentreJoystick(IDirectInputDevice8W* device, DIJOYSTATE& state)
+{
+    std::memset(state.rgdwPOV, 0xFF, sizeof(state.rgdwPOV));
+    // lX to lRz and the two sliders are consecutive LONGs.
+    for (DWORD offset = 0; offset < offsetof(DIJOYSTATE, rgdwPOV); offset += sizeof(LONG))
+    {
+        DIPROPRANGE range { { sizeof(DIPROPRANGE), sizeof(DIPROPHEADER), offset, DIPH_BYOFFSET } };
+        if (SUCCEEDED(device->GetProperty(DIPROP_RANGE, &range.diph)))
+            *reinterpret_cast<LONG*>(reinterpret_cast<BYTE*>(&state) + offset) =
+                range.lMin + (range.lMax - range.lMin) / 2;
+    }
+}
 template <int Kind> HRESULT STDMETHODCALLTYPE HeldDeviceState(IDirectInputDevice8W* device, DWORD size, LPVOID data)
 {
     const HRESULT result = realDeviceState[Kind](device, size, data);
-    if (menuOpen && SUCCEEDED(result) && data)
-        std::memset(data, 0, size);
+    if (FAILED(result) || !data)
+        return result;
+    const auto bytes = static_cast<BYTE*>(data);
+    if (!menuOpen)
+    {
+        std::lock_guard guard(statesLock);
+        states[device].assign(bytes, bytes + size);
+        return result;
+    }
+    const BYTE type = DeviceType(device);
+    if (type != DI8DEVTYPE_KEYBOARD && type != DI8DEVTYPE_MOUSE)
+    {
+        std::lock_guard guard(statesLock);
+        if (const auto& last = states[device]; last.size() == size)
+        {
+            std::memcpy(data, last.data(), size);
+            return result;
+        }
+    }
+    std::memset(data, 0, size);
+    if (type != DI8DEVTYPE_KEYBOARD && type != DI8DEVTYPE_MOUSE &&
+        (size == sizeof(DIJOYSTATE) || size == sizeof(DIJOYSTATE2)))
+        CentreJoystick(device, *static_cast<DIJOYSTATE*>(data));
     return result;
 }
 template <int Kind>
@@ -461,17 +519,21 @@ HRESULT STDMETHODCALLTYPE HeldDeviceData(IDirectInputDevice8W* device, DWORD str
     const HRESULT result = realDeviceData[Kind](device, stride, items, count, flags);
     if (!menuOpen || FAILED(result) || !items || !count || (flags & DIGDD_PEEK) || stride < sizeof(DIDEVICEOBJECTDATA))
         return result;
-    DIDEVCAPS caps { sizeof(caps) };
-    const bool mouse =
-        SUCCEEDED(device->GetCapabilities(&caps)) && GET_DIDEVICE_TYPE(caps.dwDevType) == DI8DEVTYPE_MOUSE;
+    const BYTE type = DeviceType(device);
+    const auto isButton = [&](DWORD offset)
+    {
+        if (type == DI8DEVTYPE_KEYBOARD)
+            return true;
+        return type == DI8DEVTYPE_MOUSE ? offset >= DIMOFS_BUTTON0 && offset <= DIMOFS_BUTTON7
+                                        : offset >= DIJOFS_BUTTON0 && offset <= DIJOFS_BUTTON(127);
+    };
     auto at = [&](DWORD i)
     { return reinterpret_cast<DIDEVICEOBJECTDATA*>(reinterpret_cast<BYTE*>(items) + i * stride); };
     DWORD kept = 0;
     for (DWORD i = 0; i < *count; ++i)
     {
         const DIDEVICEOBJECTDATA* item = at(i);
-        const bool button = !mouse || (item->dwOfs >= DIMOFS_BUTTON0 && item->dwOfs <= DIMOFS_BUTTON7);
-        if (button && !(item->dwData & 0x80))
+        if (isButton(item->dwOfs) && !(item->dwData & 0x80))
             std::memmove(at(kept++), item, stride);
     }
     *count = kept;
@@ -905,7 +967,7 @@ template <class Api> struct Bridge
         request.width = stage.width;
         request.height = stage.height;
         request.format = stage.wire;
-        request.pitch = stage.width * 4;
+        request.pitch = stage.width * TexelBytes(stage.wire);
         if (stage.shared)
         {
             request.transport = Transport::SharedTexture;

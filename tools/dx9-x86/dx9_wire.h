@@ -68,6 +68,10 @@ struct Build
     Transport transport = Transport::SharedTexture;
     uint32_t window = 0;
 };
+// format is a DXGI_FORMAT: a 32-bit one the host's swap chain takes, or R16G16B16A16_FLOAT with an SDR picture in linear
+// light (scRGB), which the host encodes into a 10-bit one.
+constexpr uint32_t HalfFormat = 10;
+constexpr uint32_t TexelBytes(uint32_t format) { return format == HalfFormat ? 8 : 4; }
 // text: characters typed into the game's window while the menu is open, for OptiScaler's text fields.
 struct Frame
 {

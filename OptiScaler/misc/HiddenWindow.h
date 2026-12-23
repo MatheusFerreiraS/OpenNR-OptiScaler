@@ -12,7 +12,8 @@ inline static LRESULT CALLBACK HiddenSwapchainWindowProc(HWND hwnd, UINT msg, WP
 
 inline HWND CreateHiddenSwapchainWindow()
 {
-    if (g_hiddenSwapchainWindow != nullptr)
+    // It goes with the thread that made it, and a game may remake its swapchain on another one
+    if (g_hiddenSwapchainWindow != nullptr && IsWindow(g_hiddenSwapchainWindow))
         return g_hiddenSwapchainWindow;
 
     WNDCLASSEXW wc = {};

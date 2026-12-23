@@ -25,7 +25,9 @@ them. This folder holds a pair that brings the 64-bit OptiScaler to such a game 
   chain creation and the Present of swap chains on a D3D10 or D3D11 device, and hands the back buffer
   (resolved first when multisampled) to the same host through a texture shared by handle, copied on the
   game's own device (for D3D11, on its immediate context). Swap chains of other devices (a D3D12 queue's) and
-  swap chains with a frame latency waitable object are presented natively.
+  swap chains with a frame latency waitable object are presented natively. Half float back buffers (scRGB) cross as
+  they are and the host encodes them to a 10-bit sRGB picture, on a display without HDR only: there Windows clips them
+  to SDR white too. On an HDR display they are presented natively.
 - `proxy_gl.cpp` builds a 32-bit `opengl32.dll` for OpenGL games (`exports\gl-x86`), forwarding every
   export (`exports_opengl32.inc`) to the system one. Its `wglSwapBuffers` (gdi32's `SwapBuffers` reaches it
   too) and `wglSwapLayerBuffers` hand the default framebuffer to the same host. The frame crosses through a
@@ -34,14 +36,14 @@ them. This folder holds a pair that brings the 64-bit OptiScaler to such a game 
   (resolved first when multisampled), then `glFinish`. AMD drivers expose both that extension and
   `WGL_NV_DX_interop2` in 32-bit processes (measured on an RX 9070 XT, Adrenalin 26.9.2); the memory object
   needs no lock per frame. A context without it, or `SharedMemory=true`, sends the rows through memory
-  (`glReadPixels`). A swap from another context than the one the copy was made in makes a new copy, and
+  (`glReadPixels`). A swap of the same window from another context than the one the copy was made in makes a new copy, and
   while the host presents the game's swap is skipped, as its Present is in D3D.
 
 A game that asks for fullscreen (either API) stays windowed, since an exclusive fullscreen swap chain owns the
 display and the host's would never show: its window becomes a borderless one over its monitor, made on the
 window's own thread, and a DXGI game is told it is fullscreen (`ForceWindowed=0` in `[Dx9X86]` or `[DxgiX86]`
-opts out). While the menu is open, DirectInput 8 devices read as untouched as well (state zeroed, buffered data
-keeps only releases), for games that read the mouse there. `tools\test-dx10-x86.cmd` and
+opts out). While the menu is open, DirectInput 8 devices read as untouched as well (state zeroed, or for a joystick
+or wheel as the game last saw it, and buffered data keeps only releases), for games that read the mouse there. `tools\test-dx10-x86.cmd` and
 `tools\test-dx11-x86.cmd` run it end to end. An OpenGL game that goes fullscreen through a mode change or a popup
 window over its monitor is followed like any resize (the child window takes the new client area).
 

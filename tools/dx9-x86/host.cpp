@@ -6,6 +6,7 @@
 //   OptiScalerDx9Host.exe <pipe name> <game pid>
 #include <windows.h>
 #include <d3d11.h>
+#include <d3dcompiler.h>
 #include <dxgi1_6.h>
 #include <psapi.h>
 #include <tlhelp32.h>
@@ -87,6 +88,10 @@ struct Host
     bool tearing = false;
     ComPtr<ID3D11Texture2D> shared;
     ComPtr<ID3D11Query> copied;
+    ComPtr<ID3D11VertexShader> triangle;
+    ComPtr<ID3D11PixelShader> encode;
+    ComPtr<ID3D11Texture2D> half;
+    ComPtr<ID3D11ShaderResourceView> halfView;
     Handle section;
     const void* view = nullptr;
     Build build {};
@@ -101,6 +106,62 @@ struct Host
             UnmapViewOfFile(view);
         view = nullptr;
         section.reset();
+        half.Reset();
+        halfView.Reset();
+    }
+
+    // The game's half float frame, for the encoding draw: the shared texture, or one filled from memory.
+    bool MakeHalf()
+    {
+        if (!encode)
+        {
+            static constexpr char code[] = R"(Texture2D<float4> frame : register(t0);
+float4 vs(uint id : SV_VertexID) : SV_Position { return float4(id == 1 ? 3 : -1, id == 2 ? -3 : 1, 0, 1); }
+float4 ps(float4 at : SV_Position) : SV_Target
+{
+    const float3 c = saturate(frame.Load(int3(at.xy, 0)).rgb);
+    return float4(c <= 0.0031308 ? c * 12.92 : 1.055 * pow(c, 1 / 2.4) - 0.055, 1);
+})";
+            const HMODULE compiler = LoadLibraryW(L"d3dcompiler_47.dll");
+            const auto compile = reinterpret_cast<decltype(&D3DCompile)>(GetProcAddress(compiler, "D3DCompile"));
+            ComPtr<ID3DBlob> vertex, pixel;
+            if (!compile ||
+                FAILED(compile(code, sizeof(code) - 1, nullptr, nullptr, nullptr, "vs", "vs_5_0", 0, 0, &vertex,
+                               nullptr)) ||
+                FAILED(compile(code, sizeof(code) - 1, nullptr, nullptr, nullptr, "ps", "ps_5_0", 0, 0, &pixel,
+                               nullptr)) ||
+                FAILED(device->CreateVertexShader(vertex->GetBufferPointer(), vertex->GetBufferSize(), nullptr,
+                                                  &triangle)) ||
+                FAILED(device->CreatePixelShader(pixel->GetBufferPointer(), pixel->GetBufferSize(), nullptr, &encode)))
+                return false;
+        }
+        half = shared;
+        if (!half)
+        {
+            const CD3D11_TEXTURE2D_DESC desc(DXGI_FORMAT_R16G16B16A16_FLOAT, build.width, build.height, 1, 1);
+            if (FAILED(device->CreateTexture2D(&desc, nullptr, &half)))
+                return false;
+        }
+        return SUCCEEDED(device->CreateShaderResourceView(half.Get(), nullptr, &halfView));
+    }
+    bool Encode(ID3D11Texture2D* back)
+    {
+        ComPtr<ID3D11RenderTargetView> target;
+        if (FAILED(device->CreateRenderTargetView(back, nullptr, &target)))
+            return false;
+        if (view)
+            context->UpdateSubresource(half.Get(), 0, nullptr, view, build.pitch, 0);
+        const CD3D11_VIEWPORT viewport(0.f, 0.f, float(build.width), float(build.height));
+        context->ClearState();
+        context->RSSetViewports(1, &viewport);
+        context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        context->VSSetShader(triangle.Get(), nullptr, 0);
+        context->PSSetShader(encode.Get(), nullptr, 0);
+        context->PSSetShaderResources(0, 1, halfView.GetAddressOf());
+        context->OMSetRenderTargets(1, target.GetAddressOf(), nullptr);
+        context->Draw(3, 0);
+        context->ClearState();
+        return true;
     }
 
     bool Reply(Kind kind, Result result, uint32_t error = 0, uint64_t frame = 0, uint32_t state = 0)
@@ -193,12 +254,22 @@ struct Host
             if (!view)
                 return Result::Failed;
         }
+        auto format = static_cast<DXGI_FORMAT>(request.format);
+        if (request.format == HalfFormat)
+        {
+            format = DXGI_FORMAT_R10G10B10A2_UNORM;
+            if (!MakeHalf())
+            {
+                Log("stage %llu: no texture or shader for half floats", request.generation);
+                return Result::Failed;
+            }
+        }
         if (!swap)
         {
             DXGI_SWAP_CHAIN_DESC1 desc {};
             desc.Width = request.width;
             desc.Height = request.height;
-            desc.Format = static_cast<DXGI_FORMAT>(request.format);
+            desc.Format = format;
             desc.SampleDesc.Count = 1;
             desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
             desc.BufferCount = 2;
@@ -237,10 +308,9 @@ struct Host
         {
             DXGI_SWAP_CHAIN_DESC1 desc {};
             swap->GetDesc1(&desc);
-            if (desc.Width != request.width || desc.Height != request.height)
+            if (desc.Width != request.width || desc.Height != request.height || desc.Format != format)
             {
-                const HRESULT hr =
-                    swap->ResizeBuffers(0, request.width, request.height, DXGI_FORMAT_UNKNOWN, desc.Flags);
+                const HRESULT hr = swap->ResizeBuffers(0, request.width, request.height, format, desc.Flags);
                 if (FAILED(hr))
                 {
                     Log("ResizeBuffers failed %08lX", hr);
@@ -265,7 +335,12 @@ struct Host
             ComPtr<ID3D11Texture2D> back;
             if (FAILED(swap->GetBuffer(0, IID_PPV_ARGS(&back))))
                 return Reply(Kind::Frame, Result::Failed, 0, frame.id);
-            if (shared)
+            if (half)
+            {
+                if (!Encode(back.Get()))
+                    return Reply(Kind::Frame, Result::Failed, 0, frame.id);
+            }
+            else if (shared)
                 context->CopyResource(back.Get(), shared.Get());
             else
                 context->UpdateSubresource(back.Get(), 0, nullptr, view, build.pitch, 0);

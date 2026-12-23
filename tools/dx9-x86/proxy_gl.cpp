@@ -506,8 +506,9 @@ bool Bridged(HDC dc)
     if (!context || !window)
         return false;
     gl.LoadFor(context);
-    // A stage made in another context: its GL objects are that context's.
-    if (bridge.stage.context && bridge.stage.context != context)
+    // A stage made in another context: its GL objects are that context's. Another window's swap, with a context of its
+    // own, leaves the stage alone.
+    if (window == bridge.device && bridge.stage.context && bridge.stage.context != context)
         bridge.Drop();
     // Adaptive vsync (a negative interval) is presented at 1.
     const int interval = gl.getSwapInterval ? gl.getSwapInterval() : 1;

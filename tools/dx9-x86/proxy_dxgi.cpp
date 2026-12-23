@@ -7,7 +7,7 @@
 #include <windows.h>
 #include <d3d10_1.h>
 #include <d3d11.h>
-#include <dxgi1_2.h>
+#include <dxgi1_6.h>
 
 namespace
 {
@@ -81,8 +81,8 @@ ResizeChain resizeBuffers = nullptr;
 GetFullscreen getFullscreen = nullptr;
 ResizeTarget resizeTarget = nullptr;
 
-// The UNORM twin of a back buffer format the host's flip swap chain takes; 0 for the formats it does not. A frame
-// crosses at four bytes a texel (Build's pitch).
+// The UNORM twin of a back buffer format the host's flip swap chain takes, or half floats, which it encodes; 0 for the
+// formats it does not.
 uint32_t Wire(uint32_t format)
 {
     switch (format)
@@ -95,8 +95,20 @@ uint32_t Wire(uint32_t format)
         return DXGI_FORMAT_B8G8R8A8_UNORM;
     case DXGI_FORMAT_R10G10B10A2_UNORM:
         return DXGI_FORMAT_R10G10B10A2_UNORM;
+    case DXGI_FORMAT_R16G16B16A16_FLOAT:
+        return HalfFormat;
     }
     return 0;
+}
+// Whether the display the swap chain's window is on shows HDR. On one that does not, Windows shows a half float back
+// buffer clipped to SDR white, as the host does; on one that does, the host would lose the light above it.
+bool HdrDisplay(IDXGISwapChain* swap)
+{
+    ComPtr<IDXGIOutput> output;
+    ComPtr<IDXGIOutput6> output6;
+    DXGI_OUTPUT_DESC1 desc {};
+    return SUCCEEDED(swap->GetContainingOutput(&output)) && SUCCEEDED(output.As(&output6)) &&
+           SUCCEEDED(output6->GetDesc1(&desc)) && desc.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;
 }
 
 // The DXGI side of the bridge (bridge.h), for D3D10 and D3D11 devices. The swap chain stands for the device: it names
@@ -189,7 +201,7 @@ struct Dxgi
 
         bool Section(UINT w, UINT h)
         {
-            const DWORD bytes = w * h * 4;
+            const DWORD bytes = w * h * TexelBytes(wire);
             section.reset(CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, bytes, nullptr));
             view = section ? MapViewOfFile(section.value, FILE_MAP_WRITE, 0, 0, bytes) : nullptr;
             return view != nullptr;
@@ -259,6 +271,11 @@ struct Dxgi
                 Log("back buffer format %u cannot cross to the host", f);
                 return false;
             }
+            if (wire == HalfFormat && HdrDisplay(swap))
+            {
+                Log("a half float back buffer on an HDR display cannot cross to the host");
+                return false;
+            }
             if (FAILED(swap->GetDevice(IID_PPV_ARGS(&owner))))
                 return false;
             if (SUCCEEDED(owner.As(&d3d11)))
@@ -277,7 +294,7 @@ struct Dxgi
         }
         void Store(const void* from, UINT pitch)
         {
-            const UINT row = width * 4;
+            const UINT row = width * TexelBytes(wire);
             for (UINT y = 0; y < height; ++y)
                 std::memcpy(static_cast<BYTE*>(view) + size_t(y) * row,
                             static_cast<const BYTE*>(from) + size_t(y) * pitch, row);
@@ -350,8 +367,9 @@ bool Bridged(IDXGISwapChain* swap, UINT interval, UINT flags)
     if (FAILED(swap->GetDevice(IID_PPV_ARGS(&device))) || FAILED(swap->GetDesc(&desc)) ||
         (desc.Flags & DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT))
         return false;
-    // A new swap chain at the address of one the game released: the copy belongs to the old device.
-    if (bridge.stage.owner && bridge.stage.owner.Get() != device.Get())
+    // A new swap chain at the address of one the game released: the copy belongs to the old device. Another window's
+    // swap chain, on a device of its own, leaves the copy alone.
+    if (swap == bridge.device && bridge.stage.owner && bridge.stage.owner.Get() != device.Get())
         bridge.Drop();
     ComPtr<IDXGISurface> back;
     if (FAILED(swap->GetBuffer(0, IID_PPV_ARGS(&back))))
