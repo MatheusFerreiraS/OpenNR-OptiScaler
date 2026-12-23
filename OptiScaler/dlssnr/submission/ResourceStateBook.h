@@ -12,7 +12,8 @@ class ResourceStateBook
 {
     // Last known state after barriers on this logical recording.
     std::unordered_map<ID3D12Resource*, D3D12_RESOURCE_STATES> states;
-    bool openSplitBarrier = false;
+    // Split transitions begun (BEGIN_ONLY) and not yet ended (END_ONLY).
+    uint32_t openSplits = 0;
     // Enhanced split barriers begun (SyncAfter SPLIT) and not yet ended (SyncBefore SPLIT).
     uint32_t openEnhancedSplits = 0;
     bool sawUnorderedAccess = false;
@@ -21,7 +22,7 @@ class ResourceStateBook
     void Reset()
     {
         states.clear();
-        openSplitBarrier = false;
+        openSplits = 0;
         openEnhancedSplits = 0;
         sawUnorderedAccess = false;
     }
@@ -47,7 +48,7 @@ class ResourceStateBook
             if (!SurvivesExecute(kv.second))
                 kv.second = D3D12_RESOURCE_STATE_COMMON;
         }
-        openSplitBarrier = false;
+        openSplits = 0;
         openEnhancedSplits = 0;
         // UAV flag is informational; leave sawUnorderedAccess as-is for diagnostics.
     }
@@ -97,16 +98,16 @@ class ResourceStateBook
                 continue;
             const auto flags = bar.Flags;
             if (flags & D3D12_RESOURCE_BARRIER_FLAG_BEGIN_ONLY)
-                openSplitBarrier = true;
+                ++openSplits;
             if (flags & D3D12_RESOURCE_BARRIER_FLAG_END_ONLY)
             {
-                if (!openSplitBarrier)
+                if (!openSplits)
                 {
                     if (reasonOut)
                         *reasonOut = "split_barrier_end_without_begin";
                     return false;
                 }
-                openSplitBarrier = false;
+                --openSplits;
             }
             if (bar.Transition.pResource)
                 states[bar.Transition.pResource] = bar.Transition.StateAfter;
@@ -167,7 +168,7 @@ class ResourceStateBook
     {
         if (reasonOut)
             *reasonOut = nullptr;
-        if (openSplitBarrier)
+        if (openSplits)
         {
             if (reasonOut)
                 *reasonOut = "open_split_barrier";
