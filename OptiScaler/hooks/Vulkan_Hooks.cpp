@@ -1866,15 +1866,21 @@ static void hkvkDestroySwapchainKHR(VkDevice device, VkSwapchainKHR swapchain, c
         return;
     }
 
-    AmdVkPresent::Destroyed(device, swapchain);
+    auto fg = State::Instance().currentVkFG;
 
-    if (swapchain != VK_NULL_HANDLE)
+    // The FG output's new swapchain can have the address of the old one the game destroys here
+    if (fg == nullptr || !fg->IsRetiredSwapchain(swapchain) || !fg->OwnsSwapchain(swapchain))
     {
-        VulkanHooks::ForgetLowLatencySwapchain(swapchain);
-        MenuOverlayVk::DestroySwapchain(device, swapchain);
+        AmdVkPresent::Destroyed(device, swapchain);
+
+        if (swapchain != VK_NULL_HANDLE)
+            VulkanHooks::ForgetLowLatencySwapchain(swapchain);
     }
 
-    if (auto fg = State::Instance().currentVkFG; fg != nullptr)
+    if (swapchain != VK_NULL_HANDLE)
+        MenuOverlayVk::DestroySwapchain(device, swapchain);
+
+    if (fg != nullptr)
     {
         ScopedFGCall fgCall {};
 
