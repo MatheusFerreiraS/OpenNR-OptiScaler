@@ -768,6 +768,39 @@ std::string DenoisedNrStatus()
     std::lock_guard lock(d.mutex);
     return d.status;
 }
+
+void ScaledOutput(float ratio, uint32_t renderWidth, uint32_t renderHeight, uint32_t displayWidth, uint32_t displayHeight,
+                  uint32_t& width, uint32_t& height)
+{
+    width = displayWidth;
+    height = displayHeight;
+
+    // On Vulkan the runtime takes an output under 960 wide for a small secondary view and leaves the network out, and
+    // it keeps the history at 1.5x the output in one image, 16384 at most
+    constexpr float minWidth = 960.0f;
+    constexpr float maxSide = 10922.0f;
+    const float w = float(displayWidth), h = float(displayHeight);
+
+    if (w < minWidth || w > maxSide || h > maxSide)
+        return;
+
+    const float low = std::max({ renderWidth / w, renderHeight / h, minWidth / w });
+    ratio = std::min(std::max(std::clamp(ratio, 0.5f, 3.0f), low), std::min(maxSide / w, maxSide / h));
+    width = uint32_t(std::lround(w * ratio));
+    height = uint32_t(std::lround(h * ratio));
+}
+
+bool DropOutputScaling(IFeature* feature, const std::string& why)
+{
+    if (feature->TargetWidth() <= feature->DisplayWidth())
+        return false;
+
+    LOG_WARN("OpenRR: {}; made again without Output Scaling", why);
+    Config::Instance()->OutputScalingEnabled.set_volatile_value(false);
+    State::Instance().changeBackend[feature->Handle()->Id] = true;
+    return true;
+}
+
 feature_version RuntimeVersion()
 {
     feature_version v;
@@ -882,6 +915,10 @@ bool OpenNrRrFeatureDx12::InitInternal(ID3D12GraphicsCommandList* InCommandList,
     _maxRenderWidth = RenderWidth();
     _maxRenderHeight = RenderHeight();
 
+    if (Config::Instance()->OutputScalingEnabled.value_or_default() && (LowResMV() || RenderWidth() == DisplayWidth()))
+        OpenNrRr::ScaledOutput(Config::Instance()->OutputScalingMultiplier.value_or_default(), RenderWidth(), RenderHeight(),
+                               DisplayWidth(), DisplayHeight(), _targetWidth, _targetHeight);
+
     const auto dataDir = (Util::DllPath().parent_path() / L"opennr-rr").wstring();
     std::wstring dlssd;
     {
@@ -895,8 +932,8 @@ bool OpenNrRrFeatureDx12::InitInternal(ID3D12GraphicsCommandList* InCommandList,
     info.d3d12_device = Device;
     info.max_render_width = _maxRenderWidth;
     info.max_render_height = _maxRenderHeight;
-    info.output_width = DisplayWidth();
-    info.output_height = DisplayHeight();
+    info.output_width = _targetWidth;
+    info.output_height = _targetHeight;
     info.dlssd_path = dlssd.c_str();
     info.data_dir = dataDir.c_str();
     const auto backend = Config::Instance()->OpenNrRrBackend.value_or_default();
@@ -932,7 +969,7 @@ bool OpenNrRrFeatureDx12::InitInternal(ID3D12GraphicsCommandList* InCommandList,
     if (s_getBackend != nullptr)
         s_getBackend(_context, &running);
     LOG_INFO("OpenRR: created, render {}x{} -> output {}x{}, backend {} (asked: {}), weights from {}",
-             _maxRenderWidth, _maxRenderHeight, DisplayWidth(), DisplayHeight(),
+             _maxRenderWidth, _maxRenderHeight, _targetWidth, _targetHeight,
              running == ONR_RR_BACKEND_D3D12 ? "D3D12" : "Vulkan", backend, wstring_to_string(dlssd));
 
     if (!LowResMV())
@@ -1284,7 +1321,12 @@ bool OpenNrRrFeatureDx12::EvaluateInternal(ID3D12GraphicsCommandList* InCommandL
 
             if (info.state == ONR_RR_STATE_FAILED)
             {
-                FallBack(std::format("the runtime failed: {}", info.message));
+                const auto why = std::format("the runtime failed: {}", info.message);
+
+                if (SUCCEEDED(Device->GetDeviceRemovedReason()) && OpenNrRr::DropOutputScaling(this, why))
+                    return true;
+
+                FallBack(why);
                 return false;
             }
         }
@@ -1336,8 +1378,13 @@ bool OpenNrRrFeatureDx12::EvaluateInternal(ID3D12GraphicsCommandList* InCommandL
 
     if (const int32_t rc = s_api.RecordInputs(_context, &frame, list, &job); rc != ONR_RR_OK || job == nullptr)
     {
-        FallBack(std::format("RecordInputs rc={}: {}", rc, RuntimeError()));
+        const auto why = std::format("RecordInputs rc={}: {}", rc, RuntimeError());
         logical->Release();
+
+        if (OpenNrRr::DropOutputScaling(this, why))
+            return true;
+
+        FallBack(why);
         return false;
     }
 
@@ -1433,7 +1480,12 @@ bool OpenNrRrFeatureDx12::EvaluateD3d12(ID3D12GraphicsCommandList* InCommandList
                                     hop != ONR_RR_EDIT_OFF ? &image : nullptr, &job);
         rc != ONR_RR_OK)
     {
-        FallBack(std::format("Record rc={}: {}", rc, RuntimeError()));
+        const auto error = std::format("Record rc={}: {}", rc, RuntimeError());
+
+        if (OpenNrRr::DropOutputScaling(this, error))
+            return true;
+
+        FallBack(error);
         return false;
     }
 
@@ -1984,8 +2036,8 @@ uint32_t OpenNrRrFeatureDx12::RecordDenoisedNr(const NVSDK_NGX_Parameter& params
     {
         picture.colour = static_cast<ID3D12Resource*>(frame.output.resource);
         picture.colourState = D3D12_RESOURCE_STATES(frame.output.state);
-        picture.width = DisplayWidth();
-        picture.height = DisplayHeight();
+        picture.width = _targetWidth;
+        picture.height = _targetHeight;
         try
         {
             if (!d.outputNr)

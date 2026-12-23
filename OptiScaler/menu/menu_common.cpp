@@ -11491,11 +11491,17 @@ void MenuCommon::RenderOutputScalingSettings(RenderMenuContext& ctx)
 
         if (currentFeature != nullptr && !currentFeature->IsFrozen())
         {
+            uint32_t targetWidth = (uint32_t) (currentFeature->DisplayWidth() * _ssRatio);
+            uint32_t targetHeight = (uint32_t) (currentFeature->DisplayHeight() * _ssRatio);
+
+            if (currentFeature->GetUpscalerType() == Upscaler::OpenNrRr)
+                OpenNrRr::ScaledOutput(_ssRatio, currentFeature->RenderWidth(), currentFeature->RenderHeight(),
+                                       currentFeature->DisplayWidth(), currentFeature->DisplayHeight(), targetWidth,
+                                       targetHeight);
+
             ImGui::Text("Output Scaling is %s, Target Res: %dx%d (%.2f)\nJitter Count: %d",
-                        config->OutputScalingEnabled.value_or_default() ? "ENABLED" : "DISABLED",
-                        (uint32_t) (currentFeature->DisplayWidth() * _ssRatio),
-                        (uint32_t) (currentFeature->DisplayHeight() * _ssRatio),
-                        ((float) currentFeature->DisplayWidth() * _ssRatio) / (float) currentFeature->RenderWidth(),
+                        config->OutputScalingEnabled.value_or_default() ? "ENABLED" : "DISABLED", targetWidth, targetHeight,
+                        (float) targetWidth / (float) currentFeature->RenderWidth(),
                         currentFeature->JitterCount());
         }
 
