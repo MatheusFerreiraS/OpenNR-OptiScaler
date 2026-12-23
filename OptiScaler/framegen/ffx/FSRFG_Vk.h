@@ -21,6 +21,11 @@ class FSRFG_Vk : public virtual IFGFeature_Vk
     ffxContext _swapChainContext = nullptr;
     ffxContext _fgContext = nullptr;
 
+    // Only from the game's second device on, see CopyToSwapchain
+    ffxContext _presentContext = nullptr;
+    bool _madeSwapchain = false;
+    bool _anotherDevice = false;
+
     // SDK or driver, picked at swapchain creation as FG needs the swapchain from the same place
     FfxModule* _ffxSwapchain = nullptr;
     FfxModule* _ffx = nullptr;
@@ -85,6 +90,9 @@ class FSRFG_Vk : public virtual IFGFeature_Vk
     // See also FfxCreateImage
     VkFormat FfxFormat() const;
     void ReleaseSwapchainContext();
+    bool CreatePresentContext(VkFormat format);
+    void DestroyPresentContext();
+    void PresentWithoutFG();
     ffxReturnCode_t ConfigureEnabled(bool enabled);
     void ConfigureFramePaceTuning();
 
