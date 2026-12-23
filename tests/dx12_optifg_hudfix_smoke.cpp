@@ -2,6 +2,7 @@
 // PDB. Each frame: a panning scene with depth and motion vectors, the DLSS upscaler through NGX, a tonemap into an RGBA8
 // target (the frame without HUD, what HUDFix looks for), that target drawn on the backbuffer and a static HUD over it.
 //   dx12_optifg_hudfix_smoke.exe <phase,phase,...> [seconds 8] [cap N] [load N] [speed N] [x N] [dump]
+//                                [enhanced] [behind]
 // Phases set the menu's options through the PDB: hudoff (FG on, HUDFix off), hudon (both on), hudalt (HUDFix finds the
 // frame on every other one only), hudgap (misses it on one in 8), hudrun (misses 4 in a row, finds the next 4), hudrc,
 // hudaltrc, hudgaprc, hudrunrc (the same with OpenFG's HUD recompose on), hudrace / offrace (every other frame presented
@@ -10,7 +11,8 @@
 // (none), these with uneven motion; off (FG off). Each prints the real and presented rates and the spacing of the
 // presents; dump compares generated frames with what they should show, from OpenFG's own dump (openfg-dump): the still
 // HUD with the real frame's, the scene (speed * 1.5 / x whole, x OpenFG's multiplier) with the real frame's moved back to
-// the last generated one.
+// the last generated one. enhanced: the backbuffer's barriers through ID3D12GraphicsCommandList7::Barrier.
+// behind: the window under the others.
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -168,6 +170,7 @@ struct App
     ID3D12PipelineState *scene = nullptr, *load = nullptr, *tonemap = nullptr, *copy = nullptr, *hud = nullptr, *thin = nullptr;
     ID3D12CommandAllocator *ca[FRAMES] {}, *ca2[FRAMES] {};
     ID3D12GraphicsCommandList* cl = nullptr;
+    bool enhanced = false, behind = false;
     ID3D12Fence* fence = nullptr;
     HANDLE event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     uint64_t fv = 0, done[FRAMES] {};
@@ -200,6 +203,28 @@ struct App
         D3D12_RESOURCE_BARRIER x { D3D12_RESOURCE_BARRIER_TYPE_TRANSITION };
         x.Transition = { r, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, a, b };
         cl->ResourceBarrier(1, &x);
+    }
+    // The backbuffer, from or to the state it is presented in
+    void BackbufferBarrier(ID3D12Resource* r, bool present)
+    {
+        const auto P = D3D12_RESOURCE_STATE_PRESENT, RT = D3D12_RESOURCE_STATE_RENDER_TARGET;
+        if (!enhanced)
+            return Barrier(r, present ? RT : P, present ? P : RT);
+        D3D12_TEXTURE_BARRIER t {};
+        t.SyncBefore = present ? D3D12_BARRIER_SYNC_RENDER_TARGET : D3D12_BARRIER_SYNC_NONE;
+        t.SyncAfter = present ? D3D12_BARRIER_SYNC_NONE : D3D12_BARRIER_SYNC_RENDER_TARGET;
+        t.AccessBefore = present ? D3D12_BARRIER_ACCESS_RENDER_TARGET : D3D12_BARRIER_ACCESS_NO_ACCESS;
+        t.AccessAfter = present ? D3D12_BARRIER_ACCESS_NO_ACCESS : D3D12_BARRIER_ACCESS_RENDER_TARGET;
+        t.LayoutBefore = present ? D3D12_BARRIER_LAYOUT_RENDER_TARGET : D3D12_BARRIER_LAYOUT_PRESENT;
+        t.LayoutAfter = present ? D3D12_BARRIER_LAYOUT_PRESENT : D3D12_BARRIER_LAYOUT_RENDER_TARGET;
+        t.pResource = r;
+        t.Subresources.IndexOrFirstMipLevel = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+        D3D12_BARRIER_GROUP g { D3D12_BARRIER_TYPE_TEXTURE, 1 };
+        g.pTextureBarriers = &t;
+        ID3D12GraphicsCommandList7* list = nullptr;
+        check(cl->QueryInterface(IID_PPV_ARGS(&list)), "ID3D12GraphicsCommandList7");
+        list->Barrier(1, &g);
+        list->Release();
     }
     ID3DBlob* Compile(const char* entry, const char* target)
     {
@@ -270,7 +295,7 @@ struct App
         RegisterClassW(&wc);
         hwnd = CreateWindowExW(WS_EX_NOACTIVATE, wc.lpszClassName, L"dx12_optifg_hudfix_smoke", WS_POPUP, 0, 0, W, H, nullptr, nullptr, wc.hInstance, nullptr);
         ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-        SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        SetWindowPos(hwnd, behind ? HWND_BOTTOM : HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         DXGI_SWAP_CHAIN_DESC1 sd {};
         sd.Width = W, sd.Height = H, sd.Format = DXGI_FORMAT_R8G8B8A8_UNORM, sd.SampleDesc = { 1, 0 };
         sd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT, sd.BufferCount = BUFFERS, sd.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
@@ -442,11 +467,11 @@ struct App
         Draw(tonemap, BUFFERS, 3, all);
         Barrier(output, PS, UA);
         Barrier(ldr, RT, PS);
-        Barrier(bb[b], D3D12_RESOURCE_STATE_PRESENT, RT);
+        BackbufferBarrier(bb[b], false);
         Draw(copy, b, 4, all);
         Draw(hud, b, 4, { 100, 100, 500, 260 });
         Draw(thin, b, 4, { 1400, 800, 1800, 1000 });
-        Barrier(bb[b], RT, D3D12_RESOURCE_STATE_PRESENT);
+        BackbufferBarrier(bb[b], true);
         Barrier(ldr, PS, RT);
         check(cl->Close(), "close");
         ID3D12CommandList* l = cl;
@@ -580,11 +605,12 @@ struct App
             fs::remove_all("openfg-dump");
             fs::create_directories("openfg-dump");
             std::ofstream("openfg-dump/go") << "1";
-            for (const auto t = Clock::now(); Ms(Clock::now() - t) < 6000;)
+            // OpenFG writes a frame's files (160 MB) inside a present: on a busy disk the rest of them would fall in the
+            // next phase and be measured as its frame rate
+            for (const auto t = Clock::now(); !fs::exists("openfg-dump/run1/f7/meta.txt") && Ms(Clock::now() - t) < 120000;)
                 Frame();
             Hud(name.c_str(), "openfg-dump/run1");
-            fs::remove_all(name + "-dump");
-            fs::rename("openfg-dump", name + "-dump");
+            fs::remove_all("openfg-dump");
         }
         fflush(stdout);
     }
@@ -617,6 +643,10 @@ int main(int argc, char** argv)
             app.speed = float(atof(argv[++i]));
         else if (!strcmp(argv[i], "dump"))
             dump = true;
+        else if (!strcmp(argv[i], "enhanced"))
+            app.enhanced = true;
+        else if (!strcmp(argv[i], "behind"))
+            app.behind = true;
     try
     {
         app.Init();
