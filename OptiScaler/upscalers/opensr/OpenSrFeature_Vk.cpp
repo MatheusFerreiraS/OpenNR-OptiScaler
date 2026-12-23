@@ -8,6 +8,7 @@
 #include <NVNGX_Parameter.h>
 #include <nvsdk_ngx_vk.h>
 #include <misc/IdentifyGpu.h>
+#include <upscalers/opennr_rr/OpenNrRrFeature_Dx12.h>
 #include <imgui/ImGuiNotify.hpp>
 
 #include <detours/detours.h>
@@ -338,6 +339,11 @@ bool OpenSrFeatureVk::InitInternal(VkCommandBuffer InCmdBuffer, NVSDK_NGX_Parame
         return false;
     }
 
+    // display-size motion vectors have to be the size of the output: no scaling then
+    if (Config::Instance()->OutputScalingEnabled.value_or_default() && LowResMV())
+        OpenSr::ScaledOutput(Config::Instance()->OutputScalingMultiplier.value_or_default(), RenderWidth(), RenderHeight(),
+                             DisplayWidth(), DisplayHeight(), _targetWidth, _targetHeight);
+
     const int flags = (IsHdr() ? NVSDK_NGX_DLSS_Feature_Flags_IsHDR : 0) |
                       (LowResMV() ? NVSDK_NGX_DLSS_Feature_Flags_MVLowRes : 0);
     if (const auto why = OpenSr::Refusal(flags, _maxRenderWidth, _maxRenderHeight, TargetWidth(), TargetHeight());
@@ -377,6 +383,20 @@ bool OpenSrFeatureVk::InitInternal(VkCommandBuffer InCmdBuffer, NVSDK_NGX_Parame
         ScopedCreatingD3DDevice creatingDevice {};
         ScopedSkipSpoofingGlobal skipSpoofing {};
         rc = OpenSr::Api2()->v1.Create(&info, &_context);
+
+        // Output Scaling's target may not fit in memory: the display's size then
+        if (rc != OSR_OK && TargetWidth() > DisplayWidth())
+        {
+            LOG_WARN("OpenSR Vulkan: Create at {}x{} rc={}: {}; made without Output Scaling", TargetWidth(), TargetHeight(),
+                     rc, OpenSr::LastError());
+            info.output_width = _targetWidth = DisplayWidth();
+            info.output_height = _targetHeight = DisplayHeight();
+            rc = OpenSr::Api2()->v1.Create(&info, &_context);
+
+            // FSR in its place keeps the option
+            if (rc == OSR_OK)
+                Config::Instance()->OutputScalingEnabled.set_volatile_value(false);
+        }
     }
 
     if (rc != OSR_OK || _context == nullptr)
@@ -449,7 +469,12 @@ bool OpenSrFeatureVk::EvaluateInternal(VkCommandBuffer InCmdBuffer, NVSDK_NGX_Pa
 
             if (info.state == OSR_STATE_FAILED)
             {
-                FallBack(std::format("the runtime failed: {}", info.message));
+                const auto why = std::format("the runtime failed: {}", info.message);
+
+                if (OpenNrRr::DropOutputScaling(this, why))
+                    return true;
+
+                FallBack(why);
                 return false;
             }
         }
@@ -547,7 +572,12 @@ bool OpenSrFeatureVk::EvaluateInternal(VkCommandBuffer InCmdBuffer, NVSDK_NGX_Pa
 
     if (const int32_t rc = api.Evaluate(_context, &frame, InCmdBuffer); rc != OSR_OK)
     {
-        FallBack(std::format("Evaluate rc={}: {}", rc, OpenSr::LastError()));
+        const auto why = std::format("Evaluate rc={}: {}", rc, OpenSr::LastError());
+
+        if (OpenNrRr::DropOutputScaling(this, why))
+            return true;
+
+        FallBack(why);
         return false;
     }
 

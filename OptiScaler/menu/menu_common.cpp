@@ -11498,6 +11498,10 @@ void MenuCommon::RenderOutputScalingSettings(RenderMenuContext& ctx)
                 OpenNrRr::ScaledOutput(_ssRatio, currentFeature->RenderWidth(), currentFeature->RenderHeight(),
                                        currentFeature->DisplayWidth(), currentFeature->DisplayHeight(), targetWidth,
                                        targetHeight);
+            else if (currentFeature->GetUpscalerType() == Upscaler::OpenSr)
+                OpenSr::ScaledOutput(currentFeature->LowResMV() ? _ssRatio : 1.0f, currentFeature->RenderWidth(),
+                                     currentFeature->RenderHeight(), currentFeature->DisplayWidth(),
+                                     currentFeature->DisplayHeight(), targetWidth, targetHeight);
 
             ImGui::Text("Output Scaling is %s, Target Res: %dx%d (%.2f)\nJitter Count: %d",
                         config->OutputScalingEnabled.value_or_default() ? "ENABLED" : "DISABLED", targetWidth, targetHeight,
