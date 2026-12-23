@@ -550,7 +550,7 @@ static void MochizukiNetworkControls(Config* config)
                                                             : nullptr },
     };
     if (choices[current].why)
-        current = 2; // what actually runs when the chosen one can't
+        current = smallModel && !original && !(int4 && aco) ? 0 : 2; // what runs when the chosen one can't
     if (ImGui::BeginCombo("Network", choices[current].name))
     {
         for (int i = 0; i < 4; ++i)
