@@ -405,8 +405,15 @@ static void HookDevice(VkDevice InDevice)
 
         original = (PFN) vkGetDeviceProcAddr(InDevice, name);
 
-        if (original != nullptr)
-            missing.emplace_back(&(PVOID&) original, (PVOID) hook);
+        if (original == nullptr)
+            return;
+
+        // The loader unloads the layers and the driver with the last instance, the hooks would go with them
+        HMODULE owner = nullptr;
+        GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_PIN | GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, (LPCWSTR) original,
+                           &owner);
+
+        missing.emplace_back(&(PVOID&) original, (PVOID) hook);
     };
 
     add(o_CreateSwapchainKHR, "vkCreateSwapchainKHR", hkvkCreateSwapchainKHR);
