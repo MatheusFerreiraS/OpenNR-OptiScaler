@@ -305,6 +305,8 @@ OpenSrFeatureVk::~OpenSrFeatureVk()
 
     // the host waits for the device before releasing a feature (NVSDK_NGX_VULKAN_ReleaseFeature, ChangeFeature)
     OpenSr::ClearInfoContext(_context);
+    if (_oldContext != nullptr)
+        OpenSr::Api2()->v1.Destroy(_oldContext);
     OpenSr::Api2()->v1.Destroy(_context);
     _context = nullptr;
 }
@@ -390,6 +392,12 @@ bool OpenSrFeatureVk::InitInternal(VkCommandBuffer InCmdBuffer, NVSDK_NGX_Parame
         return false;
     }
 
+    _vkDevice = vd;
+    _dlssPath = dlss;
+    _createInfo = info;
+    _createInfo.vk_device = &_vkDevice;
+    _createInfo.dlss_path = _dlssPath.c_str();
+
     OpenSr::SetInfoContext(_context);
     LOG_INFO("OpenSR: created on the game's Vulkan device, preset {}, render {}x{} -> output {}x{} (display {}x{}), "
              "colour {}, depth {}, MV {} {}, exposure {}, weights from {}",
@@ -413,6 +421,42 @@ bool OpenSrFeatureVk::OsrAutoExposure() const
                                         : (GetFeatureFlags() & NVSDK_NGX_DLSS_Feature_Flags_AutoExposure) != 0;
 }
 
+// As on D3D12
+void OpenSrFeatureVk::Grow()
+{
+    OsrCreateInfo info = _createInfo;
+    info.max_render_width = info.output_width;
+    info.max_render_height = info.output_height;
+
+    void* context = nullptr;
+    int32_t rc;
+    {
+        ScopedSkipVulkanHooks skipVulkanHooks {};
+        ScopedNoReShadeLayer noReShadeLayer {};
+        ScopedCreatingD3DDevice creatingDevice {};
+        ScopedSkipSpoofingGlobal skipSpoofing {};
+        rc = OpenSr::Api2()->v1.Create(&info, &context);
+    }
+
+    if (rc != OSR_OK || context == nullptr)
+    {
+        LOG_WARN("OpenSR: render {}x{} past the {}x{} it was created with, and a larger context rc={}: {}", RenderWidth(),
+                 RenderHeight(), _maxRenderWidth, _maxRenderHeight, rc, OpenSr::LastError());
+        _cannotGrow = true;
+        return;
+    }
+
+    LOG_INFO("OpenSR: render {}x{} past the {}x{} it was created with, takes up to {}x{} now", RenderWidth(), RenderHeight(),
+             _maxRenderWidth, _maxRenderHeight, info.max_render_width, info.max_render_height);
+    OpenSr::ClearInfoContext(_context);
+    OpenSr::SetInfoContext(context);
+    _oldContext = _context;
+    _oldSince = GetTickCount64();
+    _context = context;
+    _maxRenderWidth = info.max_render_width;
+    _maxRenderHeight = info.max_render_height;
+}
+
 void OpenSrFeatureVk::FallBack(const std::string& why)
 {
     if (_fellBack)
@@ -432,6 +476,12 @@ bool OpenSrFeatureVk::EvaluateInternal(VkCommandBuffer InCmdBuffer, NVSDK_NGX_Pa
         return false;
 
     const OsrApi& api = OpenSr::Api2()->v1;
+
+    if (_oldContext != nullptr && GetTickCount64() - _oldSince > 2000)
+    {
+        api.Destroy(_oldContext);
+        _oldContext = nullptr;
+    }
 
     if (_frameCount % 30 == 0)
     {
@@ -508,6 +558,9 @@ bool OpenSrFeatureVk::EvaluateInternal(VkCommandBuffer InCmdBuffer, NVSDK_NGX_Pa
     unsigned int width = 0;
     unsigned int height = 0;
     GetRenderResolution(InParameters, &width, &height);
+    if (!_cannotGrow && PastCreateSize(InParameters, _maxRenderWidth, _maxRenderHeight, _createInfo.output_width,
+                                       _createInfo.output_height, _images[0].width, _images[0].height))
+        Grow();
     frame.render_width = std::min<uint32_t>(width, _maxRenderWidth);
     frame.render_height = std::min<uint32_t>(height, _maxRenderHeight);
 

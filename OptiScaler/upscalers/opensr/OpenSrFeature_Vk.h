@@ -42,6 +42,12 @@ class OpenSrFeatureVk : public IFeature_Vk
 
   private:
     void* _context = nullptr;
+    void* _oldContext = nullptr; // Grow's, until the game's recordings with it are done
+    uint64_t _oldSince = 0;
+    OsrVkDevice _vkDevice {};
+    OsrCreateInfo _createInfo {};
+    std::wstring _dlssPath;
+    bool _cannotGrow = false;
     uint32_t _maxRenderWidth = 0;
     uint32_t _maxRenderHeight = 0;
     bool _fellBack = false;
@@ -50,5 +56,6 @@ class OpenSrFeatureVk : public IFeature_Vk
     OsrVkImage _images[5] {};
 
     bool OsrAutoExposure() const;
+    void Grow();
     void FallBack(const std::string& why);
 };

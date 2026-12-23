@@ -1222,6 +1222,14 @@ bool OpenNrRrFeatureDx12::FillFrame(const NVSDK_NGX_Parameter& params, OnrRrFram
         return false;
     }
 
+    // the runtime makes its buffers larger by itself
+    if (const auto desc = static_cast<ID3D12Resource*>(frame.color.resource)->GetDesc();
+        PastCreateSize(&params, _maxRenderWidth, _maxRenderHeight, _targetWidth, _targetHeight, desc.Width, desc.Height))
+    {
+        frame.render_width = width;
+        frame.render_height = height;
+    }
+
     static bool guidesLogged = false;
     if (!guidesLogged)
     {

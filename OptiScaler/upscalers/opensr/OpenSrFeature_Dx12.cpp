@@ -399,6 +399,16 @@ OpenSrFeatureDx12::OpenSrFeatureDx12(unsigned int InHandleId, NVSDK_NGX_Paramete
     _moduleLoaded = Load();
 }
 
+// The game releases a feature without waiting for its lists (and ChangeFeature's DelayedDestroy only holds the feature two
+// seconds): the context goes two seconds after, once the GPU is surely done with its buffers.
+static void DestroyLater(void* context)
+{
+    std::thread([context] {
+        std::this_thread::sleep_for(std::chrono::seconds(2));
+        s_api.Destroy(context);
+    }).detach();
+}
+
 OpenSrFeatureDx12::~OpenSrFeatureDx12()
 {
     if (State::Instance().isShuttingDown || _context == nullptr)
@@ -410,12 +420,7 @@ OpenSrFeatureDx12::~OpenSrFeatureDx12()
             s_infoContext = nullptr;
     }
 
-    // The game releases a feature without waiting for its lists (and ChangeFeature's DelayedDestroy only holds the
-    // feature two seconds): the context goes two seconds after, once the GPU is surely done with its buffers.
-    std::thread([context = _context] {
-        std::this_thread::sleep_for(std::chrono::seconds(2));
-        s_api.Destroy(context);
-    }).detach();
+    DestroyLater(_context);
     _context = nullptr;
 }
 
@@ -518,6 +523,10 @@ bool OpenSrFeatureDx12::InitInternal(ID3D12GraphicsCommandList* InCommandList, N
         return false;
     }
 
+    _dlssPath = dlss;
+    _createInfo = info;
+    _createInfo.dlss_path = _dlssPath.c_str();
+
     {
         std::lock_guard lock(s_mutex);
         s_infoContext = _context;
@@ -545,6 +554,48 @@ bool OpenSrFeatureDx12::OsrAutoExposure() const
     const auto& cfg = *Config::Instance();
     return cfg.AutoExposure.has_value() ? cfg.AutoExposure.value()
                                         : (GetFeatureFlags() & NVSDK_NGX_DLSS_Feature_Flags_AutoExposure) != 0;
+}
+
+// A context that takes every render size up to the output's: made once, so dynamic resolution's next steps cost nothing.
+// Its history starts here.
+void OpenSrFeatureDx12::Grow()
+{
+    OsrCreateInfo info = _createInfo;
+    info.max_render_width = info.output_width;
+    info.max_render_height = info.output_height;
+
+    void* context = nullptr;
+    int32_t rc;
+    {
+        ScopedSkipVulkanHooks skipVulkanHooks {};
+        ScopedNoReShadeLayer noReShadeLayer {};
+        ScopedCreatingD3DDevice creatingDevice {};
+        ScopedSkipSpoofingGlobal skipSpoofing {};
+        std::optional<DlssNr::Submission::SuppressProxyWrap> nativeLists;
+        if (IdentifyGpu::getPrimaryGpu().d3d12IsVkd3dProton)
+            nativeLists.emplace();
+        rc = s_api.Create(&info, &context);
+    }
+
+    if (rc != OSR_OK || context == nullptr)
+    {
+        LOG_WARN("OpenSR: render {}x{} past the {}x{} it was created with, and a larger context rc={}: {}", RenderWidth(),
+                 RenderHeight(), _maxRenderWidth, _maxRenderHeight, rc, RuntimeError());
+        _cannotGrow = true;
+        return;
+    }
+
+    LOG_INFO("OpenSR: render {}x{} past the {}x{} it was created with, takes up to {}x{} now", RenderWidth(), RenderHeight(),
+             _maxRenderWidth, _maxRenderHeight, info.max_render_width, info.max_render_height);
+    {
+        std::lock_guard lock(s_mutex);
+        if (s_infoContext == _context)
+            s_infoContext = context;
+    }
+    DestroyLater(_context);
+    _context = context;
+    _maxRenderWidth = info.max_render_width;
+    _maxRenderHeight = info.max_render_height;
 }
 
 void OpenSrFeatureDx12::FallBack(const std::string& why)
@@ -636,6 +687,10 @@ bool OpenSrFeatureDx12::EvaluateInternal(ID3D12GraphicsCommandList* InCommandLis
     unsigned int width = 0;
     unsigned int height = 0;
     GetRenderResolution(InParameters, &width, &height);
+    if (const auto desc = color->GetDesc();
+        !_cannotGrow && PastCreateSize(InParameters, _maxRenderWidth, _maxRenderHeight, _createInfo.output_width,
+                                       _createInfo.output_height, desc.Width, desc.Height))
+        Grow();
     frame.render_width = std::min<uint32_t>(width, _maxRenderWidth);
     frame.render_height = std::min<uint32_t>(height, _maxRenderHeight);
 
