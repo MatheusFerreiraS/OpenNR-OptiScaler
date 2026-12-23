@@ -34,7 +34,7 @@ them. This folder holds a pair that brings the 64-bit OptiScaler to such a game 
   (resolved first when multisampled), then `glFinish`. AMD drivers expose both that extension and
   `WGL_NV_DX_interop2` in 32-bit processes (measured on an RX 9070 XT, Adrenalin 26.9.2); the memory object
   needs no lock per frame. A context without it, or `SharedMemory=true`, sends the rows through memory
-  (`glReadPixels`). A swap from another context than the one the copy was made in makes a new copy, and
+  (`glReadPixels`). A swap of the same window from another context than the one the copy was made in makes a new copy, and
   while the host presents the game's swap is skipped, as its Present is in D3D.
 
 A game that asks for fullscreen (either API) stays windowed, since an exclusive fullscreen swap chain owns the
