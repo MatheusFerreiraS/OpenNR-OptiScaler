@@ -4,7 +4,9 @@
 // OptiScaler.dll there. Runs itself again on a desktop of its own, so no window shows. Needs a GPU.
 // tools\test-x86-two-windows.cmd builds and runs it.
 //
-//   x86_two_windows_smoke.exe gl|dxgi [seconds]
+// half: the first window presents half floats, which the host encodes (not on an HDR display).
+//
+//   x86_two_windows_smoke.exe gl|dxgi|half [seconds]
 #define NOMINMAX
 #include <windows.h>
 #include <GL/gl.h>
@@ -25,7 +27,7 @@ struct Drawn
     ComPtr<IDXGISwapChain> swap;
     ComPtr<ID3D11RenderTargetView> target;
 };
-bool Make(Drawn& d, bool gl, int x)
+bool Make(Drawn& d, bool gl, int x, DXGI_FORMAT format = DXGI_FORMAT_R8G8B8A8_UNORM)
 {
     WNDCLASSW type {};
     type.style = CS_OWNDC;
@@ -43,7 +45,7 @@ bool Make(Drawn& d, bool gl, int x)
         return SetPixelFormat(d.dc, ChoosePixelFormat(d.dc, &pfd), &pfd) && (d.gl = wglCreateContext(d.dc));
     }
     DXGI_SWAP_CHAIN_DESC desc {};
-    desc.BufferDesc = { 640, 360, {}, DXGI_FORMAT_R8G8B8A8_UNORM };
+    desc.BufferDesc = { 640, 360, {}, format };
     desc.SampleDesc.Count = 1;
     desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
     desc.BufferCount = 1;
@@ -98,7 +100,8 @@ int wmain(int argc, wchar_t** argv)
                      (gl ? L"opengl32-x86.log" : L"dxgi-x86.log");
     DeleteFileW(log.c_str());
     Drawn first, second;
-    if (!Make(first, gl, 0) || !Make(second, gl, 640))
+    const DXGI_FORMAT format = mode == L"half" ? DXGI_FORMAT_R16G16B16A16_FLOAT : DXGI_FORMAT_R8G8B8A8_UNORM;
+    if (!Make(first, gl, 0, format) || !Make(second, gl, 640))
     {
         std::printf("FAIL the windows and their devices\n");
         return 2;

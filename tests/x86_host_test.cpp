@@ -1,5 +1,5 @@
 // The 64-bit host of the 32-bit bridge on a stage in memory: a game that changes its back buffer's format at the same
-// size. On the software adapter (WARP), on a desktop of its own.
+// size, and the colours of a half float one. On the software adapter (WARP), on a desktop of its own.
 // tools\test-x86-bridge.cmd runs it.
 #define wmain HostMain
 #include "../tools/dx9-x86/host.cpp"
@@ -47,5 +47,38 @@ int main()
                     unsigned(desc.Format));
         failures += !ok;
     }
-    return failures;
+    // Half floats in linear light: 0.5, 2 (above SDR white), 0.
+    dx9wire::Build request = host.build;
+    request.generation = ++generation;
+    request.format = HalfFormat;
+    request.pitch = 320 * TexelBytes(HalfFormat);
+    const HANDLE section = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, 320 * 200 * 8, nullptr);
+    auto texels = static_cast<uint64_t*>(MapViewOfFile(section, FILE_MAP_WRITE, 0, 0, 0));
+    std::fill_n(texels, 320 * 200, 0x3C00'0000'4000'3800ull);
+    request.handle = reinterpret_cast<uintptr_t>(section);
+    uint32_t red = 0, green = 0, blue = 1;
+    ComPtr<ID3D11Texture2D> back, copy;
+    if (host.Build(request) == Result::Ready && SUCCEEDED(host.swap->GetBuffer(0, IID_PPV_ARGS(&back))) &&
+        host.Encode(back.Get()))
+    {
+        D3D11_TEXTURE2D_DESC desc {};
+        back->GetDesc(&desc);
+        desc.BindFlags = desc.MiscFlags = 0;
+        desc.Usage = D3D11_USAGE_STAGING;
+        desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        D3D11_MAPPED_SUBRESOURCE map {};
+        host.device->CreateTexture2D(&desc, nullptr, &copy);
+        host.context->CopyResource(copy.Get(), back.Get());
+        if (SUCCEEDED(host.context->Map(copy.Get(), 0, D3D11_MAP_READ, 0, &map)))
+        {
+            const uint32_t texel = static_cast<uint32_t*>(map.pData)[100 * map.RowPitch / 4 + 160];
+            red = texel & 1023;
+            green = texel >> 10 & 1023;
+            blue = texel >> 20 & 1023;
+        }
+    }
+    const bool half = red >= 751 && red <= 753 && green == 1023 && blue == 0;
+    std::printf("%s a half float back buffer of 0.5, 2 and 0: %u, %u and %u of 1023\n", half ? "PASS" : "FAIL", red,
+                green, blue);
+    return failures + !half;
 }

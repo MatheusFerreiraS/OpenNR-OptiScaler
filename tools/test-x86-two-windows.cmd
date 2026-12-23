@@ -1,5 +1,6 @@
 @echo off
-rem A 32-bit game with two windows, each with its own OpenGL context or D3D11 device: builds and runs
+rem A 32-bit game with two windows, each with its own OpenGL context or D3D11 device (half: the first presents half
+rem floats, which stay native on an HDR display): builds and runs
 rem tests\x86_two_windows_smoke.cpp in the proxies' folders, which tools\build-dx9-x86.cmd fills. Needs a GPU; its windows
 rem are on a desktop of their own. An empty DLL stands for OptiScaler, so no NR runs.
 rem   tools\test-x86-two-windows.cmd [seconds]
@@ -21,7 +22,7 @@ call "%VS_ROOT%\VC\Auxiliary\Build\vcvarsall.bat" x86 -vcvars_ver=14.44 >nul || 
 cl /nologo /std:c++20 /EHsc /O2 /MT /W3 /utf-8 /DUNICODE /D_UNICODE tests\x86_two_windows_smoke.cpp /Fe"%OUT%\x86_two_windows_smoke.exe" /Fo"%OUT%\\" /link opengl32.lib d3d11.lib user32.lib gdi32.lib || exit /b 2
 endlocal
 set "FAILED=0"
-for %%M in (gl dxgi) do call :run %%M || set "FAILED=1"
+for %%M in (gl dxgi half) do call :run %%M || set "FAILED=1"
 exit /b %FAILED%
 
 :run
