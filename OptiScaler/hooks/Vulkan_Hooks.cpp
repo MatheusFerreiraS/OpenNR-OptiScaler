@@ -973,6 +973,8 @@ static void hkvkDestroyDevice(VkDevice device, const VkAllocationCallbacks* pAll
         }
 
         OpenFG::ForgetVkDevice(device);
+        FfxApiVkDeviceDestroyed(device);
+        FSR2VkDeviceDestroyed(device);
         DeferredRelease::ReleaseOwner((uint64_t) device);
 
         {
@@ -1006,8 +1008,6 @@ static void hkvkDestroyDevice(VkDevice device, const VkAllocationCallbacks* pAll
         NVNGXVkDeviceDestroyed(device);
         OpenSr::ForgetVkDevice(device);
         OpenNrRr::ForgetVkDevice(device);
-        FfxApiVkDeviceDestroyed(device);
-        FSR2VkDeviceDestroyed(device);
         XeSSVkDeviceDestroyed(device);
 
         std::scoped_lock lock(_passThroughSwapchainsMutex);

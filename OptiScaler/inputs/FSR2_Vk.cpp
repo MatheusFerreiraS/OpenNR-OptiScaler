@@ -91,6 +91,8 @@ static VkImageView mvImageView = nullptr;
 static VkImageView outputImageView = nullptr;
 static VkImageView fsrReactiveView = nullptr;
 static VkImageView fsrTransparencyView = nullptr;
+// The views above are from it, the known device can be its successor already
+static VkDevice _viewsDevice = nullptr;
 static NVSDK_NGX_Resource_VK depthNVRes {};
 static NVSDK_NGX_Resource_VK expNVRes {};
 static NVSDK_NGX_Resource_VK biasNVRes {};
@@ -194,6 +196,37 @@ static VkFormat ResourceVkFormat(const FfxResource& resource)
         return it->second;
 
     return VK_FORMAT_UNDEFINED;
+}
+
+static void ReleaseLastViews()
+{
+    if (_viewsDevice == VK_NULL_HANDLE)
+        return;
+
+    // The GPU can still be using them
+    std::array<VkImageView, 8> lastViews { depthImageView, expImageView,    biasImageView,   colorImageView,
+                                           mvImageView,    outputImageView, fsrReactiveView, fsrTransparencyView };
+
+    DeferredRelease::Enqueue(
+        [device = _viewsDevice, lastViews]()
+        {
+            for (auto view : lastViews)
+            {
+                if (view != VK_NULL_HANDLE)
+                    vkDestroyImageView(device, view, nullptr);
+            }
+        },
+        (uint64_t) _viewsDevice);
+
+    _viewsDevice = VK_NULL_HANDLE;
+    depthImageView = VK_NULL_HANDLE;
+    expImageView = VK_NULL_HANDLE;
+    biasImageView = VK_NULL_HANDLE;
+    colorImageView = VK_NULL_HANDLE;
+    mvImageView = VK_NULL_HANDLE;
+    outputImageView = VK_NULL_HANDLE;
+    fsrReactiveView = VK_NULL_HANDLE;
+    fsrTransparencyView = VK_NULL_HANDLE;
 }
 
 static bool CreateIVandNVRes(FfxResource resource, VkImageView* imageView, NVSDK_NGX_Resource_VK* nvResource,
@@ -503,31 +536,9 @@ static FfxErrorCode ContextDispatch_Vk(PFN_ffxFsr2ContextDispatch original, FfxF
     params->Set(NVSDK_NGX_Parameter_DLSS_Render_Subrect_Dimensions_Width, dispatchDescription->renderSize.width);
     params->Set(NVSDK_NGX_Parameter_DLSS_Render_Subrect_Dimensions_Height, dispatchDescription->renderSize.height);
 
-    // Clear last frames image views
     LOG_DEBUG("Clear last frames image views");
-    // The GPU can still be using them
-    std::array<VkImageView, 8> lastViews { depthImageView, expImageView,    biasImageView,   colorImageView,
-                                           mvImageView,    outputImageView, fsrReactiveView, fsrTransparencyView };
-
-    DeferredRelease::Enqueue(
-        [device = _vkDevice, lastViews]()
-        {
-            for (auto view : lastViews)
-            {
-                if (view != VK_NULL_HANDLE)
-                    vkDestroyImageView(device, view, nullptr);
-            }
-        },
-        (uint64_t) _vkDevice);
-
-    depthImageView = VK_NULL_HANDLE;
-    expImageView = VK_NULL_HANDLE;
-    biasImageView = VK_NULL_HANDLE;
-    colorImageView = VK_NULL_HANDLE;
-    mvImageView = VK_NULL_HANDLE;
-    outputImageView = VK_NULL_HANDLE;
-    fsrReactiveView = VK_NULL_HANDLE;
-    fsrTransparencyView = VK_NULL_HANDLE;
+    ReleaseLastViews();
+    _viewsDevice = _vkDevice;
 
     params->Set(NVSDK_NGX_Parameter_ExposureTexture, (void*) nullptr);
     params->Set(NVSDK_NGX_Parameter_DLSS_Input_Bias_Current_Color_Mask, (void*) nullptr);
@@ -991,6 +1002,9 @@ int32_t FSR2Vk_ContextDestroy(void* original, void* context)
 
 void FSR2VkDeviceDestroyed(VkDevice device)
 {
+    if (_viewsDevice == device)
+        ReleaseLastViews();
+
     VkDevice expected = device;
     _nvngxDevice.compare_exchange_strong(expected, nullptr);
 
