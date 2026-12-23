@@ -988,12 +988,23 @@ void IFeature_Dx12::ReadDetailedGpuTimes(void* commandQueueVoid, std::vector<Det
 
 IFeature_Dx12::IFeature_Dx12(unsigned int InHandleId, NVSDK_NGX_Parameter* InParameters) {}
 
+void IFeature_Dx12::ReleaseMenu()
+{
+    Imgui.reset();
+    _menuReleased = true;
+
+    if (Enlarger != nullptr)
+        Enlarger->ReleaseMenu();
+}
+
 IFeature_Dx12::~IFeature_Dx12()
 {
     if (State::Instance().isShuttingDown)
         return;
 
-    Imgui.reset();
+    if (!_menuReleased)
+        Imgui.reset();
+
     OutputScaler.reset();
     RCAS.reset();
     Bias.reset();
