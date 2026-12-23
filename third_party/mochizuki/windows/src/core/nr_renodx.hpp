@@ -140,6 +140,9 @@ struct Settings {
     float pass_transfer[3] = {1.0f, 1.0f, 1.0f};   // NRPass2Transfer .. NRPass4Transfer 0..1
     float pass_color[3] = {1.0f, 1.0f, 1.0f};      // NRPass2Color .. NRPass4Color 0..1
     bool chained_history = true;        // NRChainedHistory: passes 2+ keep their history (off: they restart every frame)
+    // Local patch: the halo passes 2+ add beside strong edges, taken back before the last resolve (halo_filter.comp).
+    bool halo_filter = false;
+    float halo_filter_strength = 0.7f;
     bool noise_every_frame = true;      // NRNoiseEveryFrame (ours): the network's noise seed moves every frame, as the
                                         // DLL's; off: seed 0 every frame (Controls::seed_fixed)
     bool pre_history = true;            // NRPreHistory (ours): the network's pre block reads its history (Controls::pre_history)

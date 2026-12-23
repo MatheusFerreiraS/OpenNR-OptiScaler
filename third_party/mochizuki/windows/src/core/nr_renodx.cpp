@@ -25,6 +25,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <future>
 #include <map>
 #include <set>
 #include <stdexcept>
@@ -574,6 +575,7 @@ struct Stage::Impl {
              kIl0, kIlPp,   // Interleaved preset 1 (0.0.8.4's method): its own program, its fill's pyramid
              kIlGa, kIl0Ga,   // kIl / kIl0 with the Style grade in closed form ([Network] Style Grade Acceleration)
              kFovGuides,   // NRSpatialCompression: the game's motion vectors and depth on the packed grid
+             kHaloFilter,   // Local patch: Settings::halo_filter (halo_filter.comp)
              kIlCarry16, kIlCarry32, kIlCarryR32,   // (a dynamic resolution) last frame's state into a new size (il_carry.comp)
              kCount };
     Program programs[kCount];
@@ -780,6 +782,78 @@ struct Stage::Impl {
         g.coef = 0u;
         dispatch(cmd, kStBox, S(kStBox, {{0, st_t0.view}, {1, st_t1.view}, {4, outa.view}, {5, outb.view}}), &g, sizeof g, gx, gy);
     }
+    // Local patch, Settings::halo_filter: the first pass's answer kept through the stack (its frame's luminance in alpha)
+    // and the filter's quarter-size work images; the surfaces' reference and the gate, this frame's and the last's.
+    Image halo_keep, halo_cell, halo_edge[2], halo_far[2], halo_side[2];
+    uint32_t halo_cur = 0, halo_w = 0, halo_h = 0;   // (0: the last frame left no history)
+    uint32_t halo_idle = 0;                          // frames since the filter was switched off
+    static constexpr uint32_t kHaloIdle = 300;       // then its images go
+    bool halo_ready = false;
+    // With the stage, not on the frame that switches the filter on (step 0 is the program's own pipeline)
+    void load_halo() {
+        const auto t0 = now_ns();
+        try {
+            load(programs[kHaloFilter], "halo_filter", 40, 0xfe);
+            halo_ready = true;
+            nr::logf("[nr] RenoDX stage: anti-halo filter ready in %.1f ms", double(now_ns() - t0) / 1e6);
+        } catch (const std::exception& e) {   // (an older dlssnr-amd folder) NR runs without the filter
+            nr::logf("[nr] RenoDX stage: no anti-halo filter (%s)", e.what());
+        }
+    }
+    std::array<Image*, 8> halo_images() {
+        return {&halo_keep, &halo_cell, &halo_edge[0], &halo_edge[1], &halo_far[0], &halo_far[1], &halo_side[0], &halo_side[1]};
+    }
+    // The images are made on a thread of their own (some ms); the filter starts on the first frame that finds them. The
+    // stage's first frame waits, so a new network does not show one without the filter.
+    std::future<std::array<Image, 8>> halo_new;
+    void start_halo() {
+        if (!halo_ready || halo_keep.handle || halo_new.valid()) return;
+        halo_new = std::async(std::launch::async, [this] {
+            std::array<Image, 8> made{};
+            try {
+                for (size_t i = 0; i < made.size(); ++i)
+                    build_image(made[i], i ? (capNW + 3) / 4 : capNW, i ? (capNH + 3) / 4 : capNH, VK_FORMAT_R16G16B16A16_SFLOAT,
+                                VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT);
+            } catch (...) {
+                for (Image& im : made) destroy(im);
+                throw;
+            }
+            return made;
+        });
+        if (recordings == 1) halo_new.wait();
+    }
+    void adopt_halo(VkCommandBuffer cmd) {
+        if (!halo_new.valid() || halo_new.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+        try {
+            const auto made = halo_new.get();
+            for (size_t i = 0; i < made.size(); ++i) { *halo_images()[i] = made[i]; fresh.push_back(made[i].handle); }
+            init_fresh(cmd);
+        } catch (const std::exception& e) {
+            nr::logf("[nr] RenoDX stage: no anti-halo filter (%s)", e.what());
+            halo_ready = false;
+        }
+    }
+    void retire_halo() { for (Image* i : halo_images()) retire(*i); }
+    struct HaloMotion { VkImageView view{}; VkDescriptorPool pool{}; uint32_t base[2]{}, grid[2]{}; float scale[2]{}; };
+    // halo_filter.comp's steps [from, to]; `mv` with a grid: the last frame's reference followed along it
+    void halo_steps(VkCommandBuffer cmd, uint32_t nw, uint32_t nh, float strength, const HaloMotion& mv, uint32_t from, uint32_t to) {
+        const struct { uint32_t size[2], radius; float strength; uint32_t base[2], grid[2]; float scale[2]; } pc{
+            {nw, nh}, std::clamp((nh + 90) / 180, 3u, 12u), strength, {mv.base[0], mv.base[1]}, {mv.grid[0], mv.grid[1]}, {mv.scale[0], mv.scale[1]}};
+        const uint32_t c = halo_cur, l = c ^ 1u;
+        const std::map<uint32_t, VkImageView> v{{0, proxy.view}, {1, neural.view}, {2, halo_keep.view}, {3, halo_cell.view},
+            {4, halo_edge[0].view}, {5, halo_edge[1].view}, {6, halo_far[c].view}, {7, halo_side[c].view},
+            {8, halo_far[l].view}, {9, halo_side[l].view}, {10, mv.view ? mv.view : proxy.view}};
+        const VkDescriptorSet set = mv.pool ? set_for(programs[kHaloFilter], v, {}, mv.pool) : S(kHaloFilter, v);
+        static const bool prof_steps = std::getenv("NR_HALO_PROF") != nullptr;
+        for (uint32_t k = from; k <= to; ++k) {
+            const uint32_t div = k <= 1u || k == 7u ? 8u : 32u;
+            if (prof_steps) mark_name = "halo" + std::to_string(k);
+            step_pipeline = programs[kHaloFilter].steps[k];
+            dispatch(cmd, kHaloFilter, set, &pc, sizeof pc, (nw + div - 1) / div, (nh + div - 1) / div);
+            step_pipeline = VK_NULL_HANDLE;
+            mark_name.clear();
+        }
+    }
     Image exposure;                // texel (0,0) of the game's exposure texture, copied
     bool commit_cleared = false;
     bool decoded_storage = false;  // decoded is the output's own format (else RGBA16F + blit)
@@ -804,7 +878,13 @@ struct Stage::Impl {
     bool prep_on = false, ratio_resolve = false;
 
     Image make_image(uint32_t w, uint32_t h, VkFormat f, VkImageUsageFlags usage) {
-        Image im; im.w = w; im.h = h; im.format = f;
+        Image im;
+        build_image(im, w, h, f, usage);
+        fresh.push_back(im.handle);
+        return im;
+    }
+    void build_image(Image& im, uint32_t w, uint32_t h, VkFormat f, VkImageUsageFlags usage) {
+        im.w = w; im.h = h; im.format = f;
         VkImageCreateInfo ci{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
         ci.imageType = VK_IMAGE_TYPE_2D; ci.format = f; ci.extent = {w, h, 1};
         ci.mipLevels = ci.arrayLayers = 1; ci.samples = VK_SAMPLE_COUNT_1_BIT;
@@ -818,8 +898,6 @@ struct Stage::Impl {
         vi.image = im.handle; vi.viewType = VK_IMAGE_VIEW_TYPE_2D; vi.format = f;
         vi.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
         check(vkCreateImageView(device, &vi, nullptr, &im.view), "view");
-        fresh.push_back(im.handle);
-        return im;
     }
     VkDeviceMemory allocate(const VkMemoryRequirements& req, const char* what) {
         uint32_t type = mem.memoryTypeCount;
@@ -1550,6 +1628,7 @@ Stage::Stage(const HostDevice& host, const StageConfig& cfg) : impl_(std::make_u
     // (the look's push constants are 35 dwords: the packed layout at byte 144, its float4 boundary)
     m.load_fov(m.programs[Impl::kCompose], "look_compose", sizeof(look::Constants), 144);
     m.load_fov(m.programs[Impl::kDebug], "debug", 5 * sizeof(uint32_t), 32);   // NR Control's debug views (renodx_debug.comp)
+    m.load_halo();
     m.capW = std::max(cfg.cap_width, cfg.width); m.capH = std::max(cfg.cap_height, cfg.height);
     m.capNW = std::max(cfg.cap_nr_width, cfg.nr_width); m.capNH = std::max(cfg.cap_nr_height, cfg.nr_height);
     if (cfg.nr_width < cfg.width || cfg.nr_height < cfg.height || cfg.spatial.active) m.ensure_upsample();
@@ -1594,6 +1673,7 @@ Stage::Stage(const HostDevice& host, const StageConfig& cfg) : impl_(std::make_u
 
 Stage::~Stage() {
     Impl& m = *impl_;
+    if (m.halo_new.valid()) try { for (Image& im : m.halo_new.get()) m.destroy(im); } catch (...) {}
     if (m.prof.pool) vkDestroyQueryPool(m.device, m.prof.pool, nullptr);
     if (m.probe_memory) { vkUnmapMemory(m.device, m.probe_memory); vkFreeMemory(m.device, m.probe_memory, nullptr); }
     if (m.probe) vkDestroyBuffer(m.device, m.probe, nullptr);
@@ -1609,7 +1689,8 @@ Stage::~Stage() {
     for (Image* im : {&m.original, &m.work0, &m.work_a, &m.work_b, &m.proxy, &m.neural, &m.look_out, &m.decoded,
                       &m.decoded_alt, &m.block_mean, &m.scale, &m.commit, &m.motion, &m.exposure, &m.up_proxy,
                       &m.up_neural, &m.band_a, &m.band_b, &m.band_max_a, &m.band_max_b, &m.work_p, &m.prep_keep,
-                      &m.first_out, &m.ph16,
+                      &m.first_out, &m.ph16, &m.halo_keep, &m.halo_cell, &m.halo_edge[0], &m.halo_edge[1], &m.halo_far[0],
+                      &m.halo_far[1], &m.halo_side[0], &m.halo_side[1],
                       &m.fov_motion, &m.fov_depth, &m.fov_depth_src})
         m.destroy(*im);
     for (Image* im : {&m.st_fineh, &m.st_fbadd, &m.st_d0, &m.st_d1, &m.st_t0, &m.st_t1, &m.st_g0, &m.st_g1, &m.st_f0[0], &m.st_f0[1], &m.st_f1[0], &m.st_f1[1]}) m.destroy(*im);
@@ -2238,7 +2319,8 @@ uint32_t Stage::record_impl(VkCommandBuffer cmd, const StageFrame& fr_in, const 
         for (Image* im : {&m.st_fineh, &m.st_fbadd, &m.st_d0, &m.st_d1, &m.st_t0, &m.st_t1, &m.st_g0, &m.st_g1, &m.st_f0[0], &m.st_f0[1], &m.st_f1[0], &m.st_f1[1]}) m.retire(*im);
         m.st_valid = false;
     }
-    const bool motion_wanted = (ls.stabilize == 2u && have_motion && look::dispatched(ls, false)) || fast_feedback || il_on;
+    const bool halo_wanted = s.halo_filter && s.halo_filter_strength > 0.f && passes > 1;
+    const bool motion_wanted = (ls.stabilize == 2u && have_motion && look::dispatched(ls, false)) || fast_feedback || il_on || (halo_wanted && have_motion);
     if (motion_wanted && fr.motion.before == VK_IMAGE_LAYOUT_GENERAL && fr.motion.after == VK_IMAGE_LAYOUT_GENERAL &&
         (fr.motion.usage & VK_IMAGE_USAGE_SAMPLED_BIT)) {
         if (!borrow) borrow = &m.borrow_slot();
@@ -2298,6 +2380,19 @@ uint32_t Stage::record_impl(VkCommandBuffer cmd, const StageFrame& fr_in, const 
     const bool prep_fused = !m.hdr && m.prep_on && prep_apart && sdr_inplace && read_in_place && store_in_place &&
         passes == 1 && NW == W && NH == H && !look::dispatched(ls, false) && !(s.codec_mode != 0u && s.sdr_black_restore != 0u) &&
         !(s.debug_view >= 1u && s.debug_view <= 3u) && !fast && !il_on && !prep_recompute && m.programs[Impl::kPrepFused].pipeline;
+    if (halo_wanted) m.start_halo();
+    m.adopt_halo(cmd);
+    const bool halo = halo_wanted && m.halo_ready && m.halo_keep.handle;
+    // Kept at strength 0 and for a while after the switch, which can go back and forth live
+    if (s.halo_filter && passes > 1) m.halo_idle = 0;
+    else if (m.halo_keep.handle && ++m.halo_idle > Impl::kHaloIdle) m.retire_halo();
+    const bool halo_past = m.halo_w == NW && m.halo_h == NH;   // (the last frame ran it)
+    m.halo_w = m.halo_h = 0;
+    uint32_t last_run = passes - 1u;   // (a zero-strength pass does not run)
+    for (float t = 0.f, c = 0.f; halo && v6 && last_run; --last_run) {
+        m.strengths(last_run, &t, &c);
+        if (t > 0.f || c > 0.f) break;
+    }
     for (uint32_t k = 0; k < passes; ++k) {
         // Local patch: StageFrame::first, before pass 2 can overwrite what it is made from. Pass 1's result as step 4
         // below turns the last pass's into the frame's encoding (HDR: the pedestal and the commit), into first_out.
@@ -2746,6 +2841,22 @@ uint32_t Stage::record_impl(VkCommandBuffer cmd, const StageFrame& fr_in, const 
                        m.S(Impl::kPrep, {{1, nin}, {2, kept}, {3, m.neural.view}, {4, prep_scale}}, prep_state),
                        &back, sizeof back, nx, ny);
             m.mark(cmd, "prep-back");
+        }
+        // Local patch: the outline passes 2+ added beside strong edges, taken out of the last answer (halo_filter.comp)
+        if (halo) {
+            if (ran == 1) m.halo_steps(cmd, NW, NH, 0.f, {}, 0u, 0u);
+            else if (k == last_run) {
+                Impl::HaloMotion mv;
+                if (motion_copied && !reset_all && halo_past) {
+                    const bool in_place = borrow && borrow->motion;
+                    mv = {in_place ? borrow->motion : m.motion.view, in_place ? borrow->pool : VK_NULL_HANDLE,
+                          {in_place ? fr.motion_x : 0u, in_place ? fr.motion_y : 0u}, {fr.motion.width, fr.motion.height},
+                          {fr.motion_scale_x * float(NW), fr.motion_scale_y * float(NH)}};
+                }
+                m.halo_cur ^= 1u;
+                m.halo_steps(cmd, NW, NH, s.halo_filter_strength, mv, 1u, 7u);
+                m.halo_w = NW; m.halo_h = NH;
+            }
         }
         // 3c. the look: Adjust NR's look, Detail stability, edge-aware upsampling.
         // SDR in place at the frame's extent with the look shaping and the black-level restore: the compose decodes

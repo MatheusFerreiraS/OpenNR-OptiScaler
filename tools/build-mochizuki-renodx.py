@@ -20,7 +20,7 @@ KERNELS = ('v6_linearize v6_autoscale v6_exposure_scale v6_encode v6_resolve '
 PREP_RESOLVE = 'v6_resolve v6_resolve_commit v6_pedestal_reduce_unshaped'.split()
 FOV = ('v6_encode v6_resolve_commit_up v6_pedestal_reduce_unshaped legacy_encode legacy_decode_up legacy_reduce_unshaped '
        'legacy_decode_reduce look_compose look_upsample').split()
-FAST = 'st_fb_in st_prep st_box st_apply il il0 il_mv il_pp'.split()
+FAST = 'halo_filter st_fb_in st_prep st_box st_apply il il0 il_mv il_pp'.split()
 SLANG = 'https://github.com/shader-slang/slang/releases/download/v2026.19/slang-2026.19-windows-x86_64.zip'
 SLANG_SHA = 'fc922f214b5d115f663932e59e80e0f6b6cc6fae140979cf307da6459b6f8f33'
 

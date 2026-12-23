@@ -164,6 +164,13 @@ The new passes are in both `build_network.py` `RUNTIME` lists.
 44. `nr_runtime.cpp`: the 310.8 model runs without persistent runs (`--no-persist`, and so without tile counters) on an
     RDNA4 GPU of 16 WGPs or fewer, its int4 levels at Quality. On an RX 9060 XT at 1080p it stood still about a second a
     pass from the first frames. `NR_SMALL_GPU_PERSIST=1` keeps the runs.
+45. `nr_renodx.cpp` / `.hpp` and `shaders/renodx-fast/halo_filter.comp` (`Settings::halo_filter`, `halo_filter_strength`; OptiScaler's
+    `MochizukiRenoHaloFilter`, off by default): with 2 or more passes, the outline the passes after the first add beside
+    strong edges is taken out of the last answer before the resolve. The first answer is kept through the stack, and the
+    surfaces' reference follows the frame's motion vectors (without them, or on a reset, this frame's alone); without
+    `renodx_halo_filter.spv` the filter alone is off (logged). One pass and Passes (fast) never reach it.
+    Live: its pipelines are made with the stage, its images on a thread when it is first switched on, and they go 300
+    frames after it is switched off. Written here.
 
 ### Sync to v0.1.1-alpha-hotfix (2026-12-11)
 
@@ -1112,8 +1119,8 @@ CHANGELOG of a GPL-3.0 RDNA2 port of the DLSS network; none of its code was read
 `shaders-rdna2\` (40 network, 11 temporal, 16 runtime) to `out` (default `exports\mochizuki-runtime`).
 
 The shader folder has 56 network, 7 temporal and 16 runtime pipelines (v0.1.0 with the `_grade_accel` twins and the
-local passes; `runtime\FidelityFX-FSR1-LICENSE.txt` beside the FSR 1 EASU in `runtime_upscale`) and 55 RenoDX files,
-140 files (124 before v0.1.1, 113 before v0.1.0). The prewarm list
+local passes; `runtime\FidelityFX-FSR1-LICENSE.txt` beside the FSR 1 EASU in `runtime_upscale`) and 56 RenoDX files,
+141 files (124 before v0.1.1, 113 before v0.1.0). The prewarm list
 (`dlssnr-amd\prewarm\manifest.txt`) must be made again whenever the shaders change: with ACO off (it is skipped with
 ACO on), run the runtime once at 720p, 1080p, 1440p and 3840x2160 and once at 1080p with the 310.8 model, from an
 empty `prewarm\`, and take the list it writes: 40 pipelines for v0.1.0 and v0.1.1 (the syncs' prewarm runs), 38 for v0.0.7 and for v0.0.8.2
