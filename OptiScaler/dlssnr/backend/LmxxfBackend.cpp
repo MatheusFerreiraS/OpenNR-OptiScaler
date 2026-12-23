@@ -98,8 +98,10 @@ struct MochizukiFrameSettings
 MochizukiFrameSettings MochizukiFrame(const Config& cfg)
 {
     MochizukiFrameSettings s {};
-    s.passes = std::clamp(cfg.MochizukiRenoPasses.value_or_default(), 1u,
-                          cfg.MochizukiRenoUnlockPasses.value_or_default() ? 30u : 4u);
+    s.passes = cfg.MochizukiRenoPassesMode.value_or_default() != 0u
+                   ? 1u // Fast runs one
+                   : std::clamp(cfg.MochizukiRenoPasses.value_or_default(), 1u,
+                                cfg.MochizukiRenoUnlockPasses.value_or_default() ? 30u : 4u);
     // MochizukiInt4: int4 mixed then, CC_SILVER_AARDWOLD_OPTIMIZED since upstream 0.0.8.3 (at MochizukiOptimizedLayers),
     // as ACO's machine code only: without ACO the runtime would build the default network anyway.
     const bool int4 = cfg.MochizukiInt4.value_or_default() && cfg.MochizukiAco.value_or_default();

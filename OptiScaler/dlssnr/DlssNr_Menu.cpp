@@ -550,7 +550,7 @@ static void MochizukiNetworkControls(Config* config)
                                                             : nullptr },
     };
     if (choices[current].why)
-        current = 2; // what actually runs when the chosen one can't
+        current = smallModel && !original && !(int4 && aco) ? 0 : 2; // what runs when the chosen one can't
     if (ImGui::BeginCombo("Network", choices[current].name))
     {
         for (int i = 0; i < 4; ++i)
@@ -610,7 +610,7 @@ static void ResetMochizuki(Config* c)
           c->MochizukiPreprocessBias, c->MochizukiPreprocessCurve, c->MochizukiPreprocessContrast,
           c->MochizukiPreprocessSaturation, c->MochizukiLayerMode, c->MochizukiNoiseEveryFrame,
           c->MochizukiStyleGrade, c->MochizukiStyleGradeAcceleration, c->MochizukiHistoryPrecision,
-          c->MochizukiPreprocessInverse);
+          c->MochizukiPreprocessInverse, c->NrFoveation);
 #define MZR_F(name, def, lo, hi, group, label, member, help) Unset(c->name);
 #define MZR_U MZR_F
 #define MZR_B MZR_F
@@ -628,7 +628,7 @@ static void ResetDaniel(Config* c)
     Unset(c->AmdEffectStrength, c->AmdEncoding, c->AmdEveryFrame, c->AmdFixedSeed, c->AmdGraphicsWait, c->AmdSlots,
           c->AmdNrScale, c->AmdDynamicScale, c->AmdDynamicTargetFps, c->AmdQuality, c->AmdStyle, c->AmdToneCurve,
           c->AmdToneLift, c->AmdUseGameExposure, c->AmdNeuralLighting, c->AmdNeuralLightingStrength,
-          c->AmdStabilizerStrength, c->AmdStabilizerThreshold);
+          c->AmdStabilizerStrength, c->AmdStabilizerThreshold, c->NrFoveation);
     Unset(c->AmdLookEnabled, c->AmdLookAppearance, c->AmdLookMix, c->AmdLookMaterialDetail, c->AmdLookShapeDefinition,
           c->AmdLookLocalLighting, c->AmdLookSkinDetail, c->AmdLookSkinSoftness, c->AmdLookDetectSkin,
           c->AmdLookSpecularControl, c->AmdLookHighlightRollOff, c->AmdLookColourSeparation, c->AmdLookShadowDepth,
@@ -1028,20 +1028,31 @@ void RenderBasicMenu(Config* config)
         HelpMarker("Legacy: the network runs once for every pass, each on the last one's result."
                    "\nFast: the network runs once a frame and its change is pushed as far as the passes"
                    "\nwould take it (Extrapolation), for about the cost of one pass.");
+        // Fast: the count of the method picked under Advanced; Edit strength has none.
+        const uint32_t method = mode == 1 ? config->MochizukiRenoFastMethod.value_or_default() : 0u;
+        auto& fastPasses = method == 1   ? config->MochizukiRenoFastFeedbackPasses
+                           : method == 2 ? config->MochizukiRenoFastHybridPasses
+                                         : config->MochizukiRenoFastExtrapolationPasses;
         static int shown = 1;
         static bool editing = false;
         if (!editing)
-            shown = mode == 1 ? int(config->MochizukiRenoFastExtrapolationPasses.value_or_default() + 0.5f)
-                              : int(config->MochizukiRenoPasses.value_or_default());
+            shown = mode != 1     ? int(config->MochizukiRenoPasses.value_or_default())
+                    : method == 4 ? int(config->MochizukiRenoFastInterleavedPasses.value_or_default())
+                                  : int(fastPasses.value_or_default() + 0.5f);
         shown = std::clamp(shown, 1, 4);
+        ImGui::BeginDisabled(method == 3);
         ImGui::SliderInt("Passes", &shown, 1, 4);
         editing = ImGui::IsItemActive();
         // Committed on release: a Legacy pass count rebuilds the network.
         if (ImGui::IsItemDeactivatedAfterEdit())
         {
             config->MochizukiRenoPasses = uint32_t(shown);
-            config->MochizukiRenoFastExtrapolationPasses = float(shown);
+            if (method == 4)
+                config->MochizukiRenoFastInterleavedPasses = uint32_t(std::max(shown, 2));
+            else
+                fastPasses = float(shown);
         }
+        ImGui::EndDisabled();
         HelpMarker("How many times the network's change is applied. More passes, a stronger effect;"
                    "\nin Legacy each one costs another run of the network.");
     }
@@ -1447,7 +1458,8 @@ void RenderMenu(Config* config, float menuResScale)
             if (auto section = ScopedCollapsingHeader("Person protection##mzsection"); section.IsHeaderOpen())
             {
                 ScopedIndent indent {};
-                PersonProtectionControls(config, UINT(std::clamp(renoPasses, 1u, 30u)));
+                const bool fast = config->MochizukiRenoPassesMode.value_or_default() != 0;
+                PersonProtectionControls(config, fast ? 1u : UINT(std::clamp(renoPasses, 1u, 30u)));
             }
             if (auto section = ScopedCollapsingHeader("Encoding and exposure##mzsection"); section.IsHeaderOpen())
             {
@@ -1491,6 +1503,7 @@ void RenderMenu(Config* config, float menuResScale)
                         config->MochizukiPreprocessCurve = 3u;
                         config->MochizukiPreprocessContrast = 1.0f;
                         config->MochizukiPreprocessSaturation = 1.0f;
+                        config->MochizukiPreprocessInverse = true;
                     }
                     ImGui::TreePop();
                 }

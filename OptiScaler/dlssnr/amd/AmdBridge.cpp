@@ -1419,9 +1419,10 @@ static bool Run(ID3D12GraphicsCommandList* cmd, NVSDK_NGX_Parameter* params, IFe
         DlssNr::Person::Settings { cfg.NrPersonStrength.value_or_default(), cfg.NrPersonDetailGain.value_or_default(),
                                    cfg.NrPersonDebugMask.value_or_default() }
             .Bounded();
-    const UINT personPasses = mochizuki ? std::clamp(cfg.MochizukiRenoPasses.value_or_default(), 1u,
-                                                     cfg.MochizukiRenoUnlockPasses.value_or_default() ? 30u : 4u)
-                                        : s.passes;
+    const UINT personPasses = !mochizuki                                              ? s.passes
+                              : cfg.MochizukiRenoPassesMode.value_or_default() != 0u ? 1u // Fast runs one
+                              : std::clamp(cfg.MochizukiRenoPasses.value_or_default(), 1u,
+                                           cfg.MochizukiRenoUnlockPasses.value_or_default() ? 30u : 4u);
     const bool personWanted = cfg.NrPersonPartition.value_or_default() && !afterUpscale &&
                               active != DlssNr::Backend::Kind::Daniel &&
                               (personPasses > 1 || personSettings.ChangesSinglePass());
