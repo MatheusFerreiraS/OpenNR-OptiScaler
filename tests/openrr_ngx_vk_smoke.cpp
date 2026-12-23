@@ -4,22 +4,26 @@
 // is created with a scene's sizes and evaluated on its guides (OpenNR-Denoiser scenes_out, sequence.json) in the game's
 // command buffer. The outputs go to <out dir> as f%04d.rgba16f, for a byte compare with opennr_rr_validate_vk.
 //
-//   openrr_ngx_vk_smoke.exe <scene dir> <frames> <out dir> [v12|game]
+//   openrr_ngx_vk_smoke.exe <scene dir> <frames> <out dir> [v12|game] [scaling]
 //
 // v12: the game's features in one VkPhysicalDeviceVulkan12Features (timeline semaphores); game (default): Features2,
 // Vulkan11, Vulkan12 and Vulkan13 features as an id Tech game passes them.
+// scaling: with the ini's [OutputScaling] and OptiScaler.pdb beside the DLL, after the scene Output Scaling is switched
+// off in the config with the feature running, as the menu does, and OpenRR has to go on at the scene's output size.
 //
 // The folder holds OptiScaler.dll, OptiScaler.ini, OpenNrRrRuntime.dll, opennr-rr\ and nvngx_dlssd.dll. Exit code 0 when
 // the device was made for OpenRR, the feature ran on OpenRR and nothing fell back.
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <dbghelp.h>
 #include <vulkan/vulkan.h>
 
 #include <nvsdk_ngx_vk.h>
 #include <nvsdk_ngx_defs.h>
 #include <nvsdk_ngx_defs_dlssd.h>
 #include <json.hpp>
+#include "opti_config.h"
 
 #include <cstdio>
 #include <cstring>
@@ -27,6 +31,8 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
+
+#pragma comment(lib, "dbghelp.lib")
 
 namespace
 {
@@ -426,6 +432,19 @@ int main(int argc, char** argv)
         check(ready, "the network was built");
         for (int f = 1; f < nf; ++f)
             frame(f, true);
+        if (argc > 5 && !strcmp(argv[5], "scaling"))
+        {
+            SetOptiConfig(opti, L"OutputScalingEnabled", false);
+            for (int i = 0; i < 60; ++i)
+                frame(0, false), Sleep(20);
+            const std::string size = " -> output " + std::to_string(ow) + "x" + std::to_string(oh);
+            const std::string log = read_log();
+            const auto first = log.find("OpenRR: created on the game's Vulkan device");
+            const auto again = log.rfind("OpenRR: created on the game's Vulkan device");
+            check(log.find(size, first) > log.find('\n', first), "Output Scaling: OpenRR was made for another size");
+            check(again != first && log.find(size, again) < log.find('\n', again),
+                  "switched off: OpenRR was made again for" + size.substr(3));
+        }
         const std::string log = read_log();
         check(log.find("OpenRR: guides diffuse albedo true") != std::string::npos, "frames evaluated by OpenRR");
         check(log.find("OpenRR stopped") == std::string::npos && log.find("goes to FSR 2.2") == std::string::npos &&

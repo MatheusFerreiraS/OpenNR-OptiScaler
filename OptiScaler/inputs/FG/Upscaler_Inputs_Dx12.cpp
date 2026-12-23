@@ -6,9 +6,222 @@
 #include "shaders/depth_scale/DS_Dx12.h"
 #include "MathUtils.h"
 #include <hooks/Streamline_Hooks.h>
+#include <Util.h>
+#include <detours/detours.h>
+#include <dlssnr/submission/InteropList.h>
 
 using namespace OptiMath;
 static DS_Dx12* DepthScale = nullptr;
+
+// Games with a frame in flight can record the next frame's upscaler before they present this one. That list isn't
+// submitted yet, so the last submitted one tells which frame the present shows.
+using PFN_QueueExecute = void(STDMETHODCALLTYPE*)(ID3D12CommandQueue*, UINT, ID3D12CommandList* const*);
+static PFN_QueueExecute o_QueueExecute = nullptr;
+static std::atomic<IUnknown*> _frameList[BUFFER_COUNT] {};
+static std::atomic<ID3D12CommandList*> _frameNative[BUFFER_COUNT] {}; // Under OptiScaler's own list proxy
+static std::atomic<UINT64> _listFrame[BUFFER_COUNT] {};
+static std::atomic<UINT64> _submittedFrame = 0;
+
+// The next frame's upscaler can also be submitted before this frame's present. The list that leaves the backbuffer
+// ready to present belongs to the frame shown: its frame is the last one submitted up to that list. Only watched once
+// frames were seen ahead of the present. The frame generation's lists use that buffer too, from inside the present or
+// on a queue of their own.
+using PFN_ResourceBarrier = void(STDMETHODCALLTYPE*)(ID3D12GraphicsCommandList*, UINT, const D3D12_RESOURCE_BARRIER*);
+using PFN_Barrier = void(STDMETHODCALLTYPE*)(ID3D12GraphicsCommandList7*, UINT32, const D3D12_BARRIER_GROUP*);
+static PFN_ResourceBarrier o_ResourceBarrier = nullptr;
+static PFN_Barrier o_Barrier = nullptr;
+static std::atomic<bool> _watchPresents = false;
+static std::atomic<ID3D12Resource*> _backbuffers[DXGI_MAX_SWAP_CHAIN_BUFFERS] {};
+static std::atomic<ID3D12CommandList*> _presentLists[8] {};
+static std::atomic<UINT> _presentListCount = 0;
+static std::atomic<UINT64> _shownFrame = 0;
+static std::atomic<IUnknown*> _presentQueue = nullptr;
+static thread_local int _presenting = 0;
+
+static ID3D12CommandList* NativeList(ID3D12CommandList* list)
+{
+    DlssNr::Submission::ILogicalCommandList* logical = nullptr;
+
+    if (FAILED(list->QueryInterface(__uuidof(DlssNr::Submission::ILogicalCommandList), (void**) &logical)) ||
+        logical == nullptr)
+        return list;
+
+    ID3D12CommandList* native = logical->CurrentNativeList();
+    logical->Release();
+    return native;
+}
+
+static void NoteBarrier(ID3D12CommandList* list, ID3D12Resource* resource)
+{
+    if (_presenting > 0 || resource == nullptr ||
+        std::ranges::none_of(_backbuffers, [&](auto& b) { return b.load() == resource; }) ||
+        std::ranges::any_of(_presentLists, [&](auto& l) { return l.load() == list; }))
+        return;
+
+    _presentLists[_presentListCount++ % std::size(_presentLists)].store(list);
+}
+
+static void STDMETHODCALLTYPE hkResourceBarrier(ID3D12GraphicsCommandList* This, UINT count,
+                                                const D3D12_RESOURCE_BARRIER* barriers)
+{
+    for (UINT i = 0; i < count; i++)
+    {
+        if (barriers[i].Type == D3D12_RESOURCE_BARRIER_TYPE_TRANSITION &&
+            barriers[i].Transition.StateAfter == D3D12_RESOURCE_STATE_PRESENT)
+            NoteBarrier(This, barriers[i].Transition.pResource);
+    }
+
+    o_ResourceBarrier(This, count, barriers);
+}
+
+static void STDMETHODCALLTYPE hkBarrier(ID3D12GraphicsCommandList7* This, UINT32 count,
+                                        const D3D12_BARRIER_GROUP* groups)
+{
+    for (UINT32 i = 0; i < count; i++)
+    {
+        for (UINT32 j = 0; groups[i].Type == D3D12_BARRIER_TYPE_TEXTURE && j < groups[i].NumBarriers; j++)
+        {
+            if (groups[i].pTextureBarriers[j].LayoutAfter == D3D12_BARRIER_LAYOUT_PRESENT)
+                NoteBarrier(This, groups[i].pTextureBarriers[j].pResource);
+        }
+    }
+
+    o_Barrier(This, count, groups);
+}
+
+static bool TakePresentList(ID3D12CommandList* list)
+{
+    ID3D12CommandList* native = nullptr;
+
+    for (auto& present : _presentLists)
+    {
+        ID3D12CommandList* expected = present.load();
+
+        if (expected == nullptr)
+            continue;
+
+        if (native == nullptr)
+            native = NativeList(list);
+
+        if (expected == native || expected == list)
+            return present.compare_exchange_strong(expected, nullptr);
+    }
+
+    return false;
+}
+
+static void STDMETHODCALLTYPE hkQueueExecute(ID3D12CommandQueue* This, UINT count, ID3D12CommandList* const* lists)
+{
+    for (UINT j = 0; j < count; j++)
+    {
+        // Two upscaler calls on one list are two FG frames, the last one is presented
+        UINT64 submitted = 0;
+
+        for (int i = 0; i < BUFFER_COUNT; i++)
+        {
+            IUnknown* list = _frameList[i].load(std::memory_order_acquire);
+
+            if (list == nullptr || (lists[j] != list && lists[j] != _frameNative[i].load(std::memory_order_relaxed)))
+                continue;
+
+            const UINT64 frame = _listFrame[i].load(std::memory_order_relaxed);
+
+            if (_frameList[i].compare_exchange_strong(list, nullptr))
+                submitted = std::max(submitted, frame);
+        }
+
+        if (submitted != 0)
+            _submittedFrame.store(submitted, std::memory_order_release);
+
+        if (o_ResourceBarrier != nullptr && TakePresentList(lists[j]) && This == _presentQueue)
+            _shownFrame.store(_submittedFrame.load());
+    }
+
+    o_QueueExecute(This, count, lists);
+}
+
+static void TrackSubmission(ID3D12GraphicsCommandList* list, IFGFeature_Dx12* fg)
+{
+    ID3D12CommandQueue* queue = fg->GetCommandQueue();
+    if (queue == nullptr)
+        return;
+
+    IUnknown* realQueue = nullptr;
+    if (!Util::CheckForRealObject(__FUNCTION__, queue, &realQueue))
+        realQueue = queue;
+
+    _presentQueue = realQueue;
+
+    if (o_QueueExecute == nullptr)
+    {
+        o_QueueExecute = (PFN_QueueExecute) (*(void***) realQueue)[10];
+
+        DetourTransactionBegin();
+        DetourUpdateThread(GetCurrentThread());
+        DetourAttach(&(PVOID&) o_QueueExecute, hkQueueExecute);
+        LOG_INFO("Hooked ExecuteCommandLists for the FG frame of each present: {}", DetourTransactionCommit());
+    }
+
+    IUnknown* real = nullptr;
+    if (!Util::CheckForRealObject(__FUNCTION__, list, &real))
+        real = list;
+
+    ID3D12CommandList* native = NativeList((ID3D12CommandList*) real);
+
+    if (o_ResourceBarrier == nullptr && _watchPresents && native != nullptr)
+    {
+        ID3D12GraphicsCommandList7* native7 = nullptr;
+        o_ResourceBarrier = (PFN_ResourceBarrier) (*(void***) native)[26];
+
+        if (SUCCEEDED(native->QueryInterface(IID_PPV_ARGS(&native7))))
+        {
+            o_Barrier = (PFN_Barrier) (*(void***) native7)[80];
+            native7->Release();
+        }
+
+        DetourTransactionBegin();
+        DetourUpdateThread(GetCurrentThread());
+        DetourAttach(&(PVOID&) o_ResourceBarrier, hkResourceBarrier);
+        if (o_Barrier != nullptr)
+            DetourAttach(&(PVOID&) o_Barrier, hkBarrier);
+        LOG_INFO("Frames ahead of the present, hooked the barriers for the frame it shows: {}",
+                 DetourTransactionCommit());
+    }
+
+    const int index = fg->GetIndex();
+    _frameList[index].store(nullptr);
+    _frameNative[index].store(native, std::memory_order_relaxed);
+    _listFrame[index].store(fg->FrameCount(), std::memory_order_relaxed);
+    _frameList[index].store(real, std::memory_order_release);
+}
+
+UINT64 UpscalerInputsDx12::SubmittedFrame() { return _submittedFrame.load(std::memory_order_acquire); }
+
+UpscalerInputsDx12::PresentScope::PresentScope() { _presenting++; }
+UpscalerInputsDx12::PresentScope::~PresentScope() { _presenting--; }
+
+void UpscalerInputsDx12::WatchPresents() { _watchPresents = true; }
+
+UINT64 UpscalerInputsDx12::ShownFrame(IDXGISwapChain* swapchain)
+{
+    if (!_watchPresents)
+        return 0;
+
+    DXGI_SWAP_CHAIN_DESC desc {};
+    swapchain->GetDesc(&desc);
+
+    for (UINT i = 0; i < std::size(_backbuffers); i++)
+    {
+        ID3D12Resource* buffer = nullptr;
+
+        if (i < desc.BufferCount && SUCCEEDED(swapchain->GetBuffer(i, IID_PPV_ARGS(&buffer))))
+            buffer->Release();
+
+        _backbuffers[i] = buffer;
+    }
+
+    return _shownFrame.exchange(0);
+}
 
 // The game's camera when it also feeds Streamline; the upscaler call carries none
 static bool GetStreamlineCamera(sl::Constants& out)
@@ -231,6 +444,8 @@ void UpscalerInputsDx12::UpscaleStart(ID3D12GraphicsCommandList* InCmdList, NVSD
 
         ID3D12GraphicsCommandList* commandList = nullptr;
         commandList = InCmdList;
+
+        TrackSubmission(InCmdList, fg);
 
         LOG_DEBUG("(FG) copy buffers for fgUpscaledImage[{}], frame: {}", frameIndex, fg->FrameCount());
 

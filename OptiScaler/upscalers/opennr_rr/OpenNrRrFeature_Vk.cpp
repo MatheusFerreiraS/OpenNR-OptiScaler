@@ -291,6 +291,10 @@ bool OpenNrRrFeatureVk::InitInternal(VkCommandBuffer InCmdBuffer, NVSDK_NGX_Para
     _maxRenderWidth = RenderWidth();
     _maxRenderHeight = RenderHeight();
 
+    if (Config::Instance()->OutputScalingEnabled.value_or_default() && (LowResMV() || RenderWidth() == DisplayWidth()))
+        OpenNrRr::ScaledOutput(Config::Instance()->OutputScalingMultiplier.value_or_default(), RenderWidth(), RenderHeight(),
+                               DisplayWidth(), DisplayHeight(), _targetWidth, _targetHeight);
+
     const auto dataDir = (Util::DllPath().parent_path() / L"opennr-rr").wstring();
     const std::wstring dlssd = OpenNrRr::DlssdPath();
 
@@ -311,8 +315,8 @@ bool OpenNrRrFeatureVk::InitInternal(VkCommandBuffer InCmdBuffer, NVSDK_NGX_Para
     info.mode = ONR_RR_MODE_FAST;
     info.max_render_width = _maxRenderWidth;
     info.max_render_height = _maxRenderHeight;
-    info.output_width = DisplayWidth();
-    info.output_height = DisplayHeight();
+    info.output_width = _targetWidth;
+    info.output_height = _targetHeight;
     info.dlssd_path = dlssd.c_str();
     info.data_dir = dataDir.c_str();
     info.vk_device = &vd;
@@ -338,7 +342,7 @@ bool OpenNrRrFeatureVk::InitInternal(VkCommandBuffer InCmdBuffer, NVSDK_NGX_Para
     uint32_t running = 0;
     _api->v4.GetBackend(_context, &running);
     LOG_INFO("OpenRR: created on the game's Vulkan device, render {}x{} -> output {}x{}, backend {}, weights from {}", _maxRenderWidth,
-             _maxRenderHeight, DisplayWidth(), DisplayHeight(), running == ONR_RR_BACKEND_VULKAN_HOST ? "Vulkan host" : "other",
+             _maxRenderHeight, _targetWidth, _targetHeight, running == ONR_RR_BACKEND_VULKAN_HOST ? "Vulkan host" : "other",
              wstring_to_string(dlssd));
 
     if (!LowResMV())
@@ -583,7 +587,12 @@ bool OpenNrRrFeatureVk::EvaluateInternal(VkCommandBuffer InCmdBuffer, NVSDK_NGX_
 
             if (info.state == ONR_RR_STATE_FAILED)
             {
-                FallBack(std::format("the runtime failed: {}", info.message));
+                const auto why = std::format("the runtime failed: {}", info.message);
+
+                if (OpenNrRr::DropOutputScaling(this, why))
+                    return true;
+
+                FallBack(why);
                 return false;
             }
         }
@@ -598,7 +607,12 @@ bool OpenNrRrFeatureVk::EvaluateInternal(VkCommandBuffer InCmdBuffer, NVSDK_NGX_
 
     if (const int32_t rc = _api->RecordVk(_context, &frame, InCmdBuffer); rc != ONR_RR_OK)
     {
-        FallBack(std::format("RecordVk rc={}: {}", rc, OpenNrRr::LastError()));
+        const auto why = std::format("RecordVk rc={}: {}", rc, OpenNrRr::LastError());
+
+        if (OpenNrRr::DropOutputScaling(this, why))
+            return true;
+
+        FallBack(why);
         return false;
     }
 
