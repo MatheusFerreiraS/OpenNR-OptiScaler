@@ -18,6 +18,7 @@
 #include <imgui/imgui_impl_win32.h>
 
 #include "menu_common.h"
+#include "input/input_system.h"
 #include <shaders/menu_blur/MenuBlur_Dx11.h>
 #include <shaders/menu_blur/MenuBlur_Dx12.h>
 
@@ -893,6 +894,7 @@ void MenuOverlayDx::Present(IDXGISwapChain* pSwapChain, UINT SyncInterval, UINT 
 {
     // D3D10: the frame crosses to OptiScaler's own D3D11 device, NR and the menu run there, and it comes back. Only
     // with NR without upscaling and NR itself on; otherwise OptiScaler leaves a D3D10 game's frames alone, as before.
+    // Once taken they keep crossing with NR switched off: the menu that switches it back on draws there.
     // A device the game made with D3D11CreateDevice is a D3D11 game's even when it answers for ID3D10Device too (a
     // D3D11 game did, Mass Effect LE): its frames take the D3D11 path. A real D3D10 device answers for ID3D11Device.
     Microsoft::WRL::ComPtr<ID3D10Device> device10;
@@ -901,15 +903,25 @@ void MenuOverlayDx::Present(IDXGISwapChain* pSwapChain, UINT SyncInterval, UINT 
         !(SUCCEEDED(pDevice->QueryInterface(IID_PPV_ARGS(&gameDevice11))) &&
           State::Instance().IsD3D11GameDevice(gameDevice11.Get())))
     {
-        if (!AmdPresentExperimental::IsTarget() || !Config::Instance()->DlssNrEnabled.value_or_default() ||
-            (Flags & DXGI_PRESENT_TEST) || (hWnd && IsIconic(hWnd)))
+        static bool taken = false;
+        const bool neural = AmdPresentExperimental::IsTarget() && Config::Instance()->DlssNrEnabled.value_or_default();
+        if ((!neural && !taken) || (Flags & DXGI_PRESENT_TEST) || (hWnd && IsIconic(hWnd)))
             return;
         ID3D11Device* device11 = nullptr;
         ID3D11Texture2D* frame = AmdPresentExperimental::Begin10(pSwapChain, device10.Get(), &device11);
         if (!frame)
+        {
+            // No menu on this frame: an open one would hold the game's input with nothing on the screen.
+            std::scoped_lock menuLock(_menuMutex);
+            if (MenuOverlayBase::IsVisible() && MenuOverlayBase::Handle() == hWnd)
+            {
+                MenuOverlayBase::HideMenu();
+                OptiInput::SetMenuVisible(false);
+            }
             return;
-        if (Config::Instance()->DlssNrEnabled.value_or_default() && !State::Instance().currentFeature &&
-            DlssNr::Backend::PresentRuntimeSupported())
+        }
+        taken = true;
+        if (neural && !State::Instance().currentFeature && DlssNr::Backend::PresentRuntimeSupported())
         {
             auto settings = DlssNr::AmdBridge::SettingsFromConfig(*Config::Instance(),
                                                                   Config::Instance()->AmdNrScale.value_or_default());
