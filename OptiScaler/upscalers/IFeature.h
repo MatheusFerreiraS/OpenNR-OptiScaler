@@ -158,6 +158,11 @@ class IFeature
     bool SetInitParameters(NVSDK_NGX_Parameter* InParameters);
     void GetRenderResolution(const NVSDK_NGX_Parameter* InParameters, unsigned int* OutWidth, unsigned int* OutHeight);
     void ReadSubrects(const NVSDK_NGX_Parameter* InParameters);
+    // The game renders past the size this feature was created with, which DLSS takes up to the output's: dynamic
+    // resolution, or a create while it was low (a switch in the menu, the first dispatch of an FSR or XeSS game).
+    // Only with a render size of the game's own that its colour texture holds.
+    static bool PastCreateSize(const NVSDK_NGX_Parameter* InParameters, uint32_t InMaxWidth, uint32_t InMaxHeight,
+                               uint32_t InOutWidth, uint32_t InOutHeight, uint64_t InTextureWidth, uint32_t InTextureHeight);
     const Subrect& GetSubrect(SubrectSlot InSlot) const { return _subrects[(size_t) InSlot]; }
     // Warns once when the subrect is outside the texture, otherwise logs it once
     bool SubrectFits(SubrectSlot InSlot, const Subrect& InRect, uint64_t InWidth, uint32_t InHeight);

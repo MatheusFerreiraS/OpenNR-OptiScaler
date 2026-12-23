@@ -332,6 +332,23 @@ void IFeature::GetRenderResolution(const NVSDK_NGX_Parameter* InParameters, unsi
     }
 }
 
+bool IFeature::PastCreateSize(const NVSDK_NGX_Parameter* InParameters, uint32_t InMaxWidth, uint32_t InMaxHeight,
+                              uint32_t InOutWidth, uint32_t InOutHeight, uint64_t InTextureWidth, uint32_t InTextureHeight)
+{
+    unsigned int width = 0;
+    unsigned int height = 0;
+    if (InParameters->Get(NVSDK_NGX_Parameter_DLSS_Render_Subrect_Dimensions_Width, &width) != NVSDK_NGX_Result_Success ||
+        InParameters->Get(NVSDK_NGX_Parameter_DLSS_Render_Subrect_Dimensions_Height, &height) != NVSDK_NGX_Result_Success ||
+        (width <= InMaxWidth && height <= InMaxHeight) || width > InOutWidth || height > InOutHeight)
+        return false;
+
+    unsigned int x = 0;
+    unsigned int y = 0;
+    InParameters->Get(NVSDK_NGX_Parameter_DLSS_Input_Color_Subrect_Base_X, &x);
+    InParameters->Get(NVSDK_NGX_Parameter_DLSS_Input_Color_Subrect_Base_Y, &y);
+    return (uint64_t) x + width <= InTextureWidth && (uint64_t) y + height <= InTextureHeight;
+}
+
 void IFeature::ReadSubrects(const NVSDK_NGX_Parameter* InParameters)
 {
     for (size_t i = 0; i < SubrectBaseKeys.size(); i++)
