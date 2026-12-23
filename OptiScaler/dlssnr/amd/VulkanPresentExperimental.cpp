@@ -725,6 +725,7 @@ struct OpenFgPresenter
         in.mvScale[1] = 1.0f / float(std::max(guides.height, 1u));
         in.clipToPrevClip = in.prevClipToClip = identity;
         in.reset = resetOnResume || guides.reset;
+        in.keep = true;
         const uint32_t slot = frameId;
         const bool inputs = OpenFG::RecordInputs(device.Get(), command.Get(), slot, (uint32_t) description.Width,
                                                  description.Height, description.Format, in);

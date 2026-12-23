@@ -364,6 +364,7 @@ void StartBuild(ID3D12Device* device, uint32_t width, uint32_t height, DXGI_FORM
 
     pre.render_width = in.renderWidth;
     pre.render_height = in.renderHeight;
+    pre.inputs_keep = in.keep ? 1 : 0;
 
     std::thread(
         [device, width, height, format, dlssg, id, shaderDir, pre, preset = s_preset, guard = s_guard, hdr10 = s_hdr10, sharp = s_sharp, uiRecompose = s_uiRecompose, estimate]()
@@ -616,6 +617,7 @@ bool RecordInputs(ID3D12Device* device, ID3D12GraphicsCommandList* list, uint32_
 
     fi.depth_inverted = in.invertedDepth ? 1 : 0;
     fi.reset = in.reset ? 1 : 0;
+    fi.keep = in.keep ? 1 : 0;
 
     const auto result = s_inputs(s_ctx, DlssNr::Submission::InteropList(list), slot, &fi);
 
