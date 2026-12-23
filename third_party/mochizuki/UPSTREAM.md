@@ -166,7 +166,8 @@ The new passes are in both `build_network.py` `RUNTIME` lists.
     pass from the first frames. `NR_SMALL_GPU_PERSIST=1` keeps the runs.
 45. `nr_renodx.cpp` / `.hpp` and `shaders/renodx-fast/halo_filter.comp` (`Settings::halo_filter`, `halo_filter_strength`; OptiScaler's
     `MochizukiRenoHaloFilter`, off by default): with 2 or more passes, the outline the passes after the first add beside
-    strong edges is taken out of the last answer before the resolve. The first answer is kept through the stack; without
+    strong edges is taken out of the last answer before the resolve. The first answer is kept through the stack, and the
+    surfaces' reference follows the frame's motion vectors (without them, or on a reset, this frame's alone); without
     `renodx_halo_filter.spv` the filter alone is off (logged). One pass and Passes (fast) never reach it. Written here.
 
 ### Sync to v0.1.1-alpha-hotfix (2026-12-11)

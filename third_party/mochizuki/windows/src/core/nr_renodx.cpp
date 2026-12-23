@@ -782,13 +782,14 @@ struct Stage::Impl {
         dispatch(cmd, kStBox, S(kStBox, {{0, st_t0.view}, {1, st_t1.view}, {4, outa.view}, {5, outb.view}}), &g, sizeof g, gx, gy);
     }
     // Local patch, Settings::halo_filter: the first pass's answer kept through the stack (its frame's luminance in alpha)
-    // and the filter's quarter-size work images. halo_filter.comp's modes [from, to].
-    Image halo_keep, halo_cell, halo_edge[2], halo_out;
+    // and the filter's quarter-size work images; the surfaces' reference and the gate, this frame's and the last's.
+    Image halo_keep, halo_cell, halo_edge[2], halo_far[2], halo_side[2];
+    uint32_t halo_cur = 0, halo_w = 0, halo_h = 0;   // (0: no history)
     bool halo_failed = false;
     bool ensure_halo(VkCommandBuffer cmd) {
         if (halo_failed) return false;
         if (!programs[kHaloFilter].pipeline) {
-            try { load(programs[kHaloFilter], "halo_filter", 20); }
+            try { load(programs[kHaloFilter], "halo_filter", 40, 0xff); }
             catch (const std::exception& e) {   // (an older dlssnr-amd folder) NR runs without the filter
                 nr::logf("[nr] RenoDX stage: no anti-halo filter (%s)", e.what());
                 halo_failed = true;
@@ -797,18 +798,33 @@ struct Stage::Impl {
         }
         const VkImageUsageFlags rw = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT;
         ensure(cmd, halo_keep, capNW, capNH, VK_FORMAT_R16G16B16A16_SFLOAT, rw);
-        for (Image* i : {&halo_cell, &halo_edge[0], &halo_edge[1], &halo_out})
+        for (Image* i : {&halo_cell, &halo_edge[0], &halo_edge[1], &halo_far[0], &halo_far[1]})
             ensure(cmd, *i, (capNW + 3) / 4, (capNH + 3) / 4, VK_FORMAT_R16G16B16A16_SFLOAT, rw);
+        for (Image& i : halo_side) ensure(cmd, i, (capNW + 3) / 4, (capNH + 3) / 4, VK_FORMAT_R16G16B16A16_SFLOAT, rw);
         return true;
     }
-    void retire_halo() { for (Image* i : {&halo_keep, &halo_cell, &halo_edge[0], &halo_edge[1], &halo_out}) retire(*i); }
-    void halo_steps(VkCommandBuffer cmd, uint32_t nw, uint32_t nh, float strength, uint32_t from, uint32_t to) {
-        const VkDescriptorSet set = S(kHaloFilter, {{0, proxy.view}, {1, neural.view}, {2, halo_keep.view}, {3, halo_cell.view},
-                                                    {4, halo_edge[0].view}, {5, halo_edge[1].view}, {6, halo_out.view}});
-        for (uint32_t mode = from; mode <= to; ++mode) {
-            const struct { uint32_t size[2], mode, radius; float strength; } pc{{nw, nh}, mode, std::clamp((nh + 90) / 180, 3u, 12u), strength};
-            const uint32_t div = mode <= 1u || mode == 7u ? 8u : 32u;
+    void retire_halo() {
+        for (Image* i : {&halo_keep, &halo_cell, &halo_edge[0], &halo_edge[1], &halo_far[0], &halo_far[1], &halo_side[0], &halo_side[1]}) retire(*i);
+        halo_w = halo_h = 0;
+    }
+    struct HaloMotion { VkImageView view{}; VkDescriptorPool pool{}; uint32_t base[2]{}, grid[2]{}; float scale[2]{}; };
+    // halo_filter.comp's steps [from, to]; `mv` with a grid: the last frame's reference followed along it
+    void halo_steps(VkCommandBuffer cmd, uint32_t nw, uint32_t nh, float strength, const HaloMotion& mv, uint32_t from, uint32_t to) {
+        const struct { uint32_t size[2], radius; float strength; uint32_t base[2], grid[2]; float scale[2]; } pc{
+            {nw, nh}, std::clamp((nh + 90) / 180, 3u, 12u), strength, {mv.base[0], mv.base[1]}, {mv.grid[0], mv.grid[1]}, {mv.scale[0], mv.scale[1]}};
+        const uint32_t c = halo_cur, l = c ^ 1u;
+        const std::map<uint32_t, VkImageView> v{{0, proxy.view}, {1, neural.view}, {2, halo_keep.view}, {3, halo_cell.view},
+            {4, halo_edge[0].view}, {5, halo_edge[1].view}, {6, halo_far[c].view}, {7, halo_side[c].view},
+            {8, halo_far[l].view}, {9, halo_side[l].view}, {10, mv.view ? mv.view : proxy.view}};
+        const VkDescriptorSet set = mv.pool ? set_for(programs[kHaloFilter], v, {}, mv.pool) : S(kHaloFilter, v);
+        static const bool prof_steps = std::getenv("NR_HALO_PROF") != nullptr;
+        for (uint32_t k = from; k <= to; ++k) {
+            const uint32_t div = k <= 1u || k == 7u ? 8u : 32u;
+            if (prof_steps) mark_name = "halo" + std::to_string(k);
+            step_pipeline = programs[kHaloFilter].steps[k];
             dispatch(cmd, kHaloFilter, set, &pc, sizeof pc, (nw + div - 1) / div, (nh + div - 1) / div);
+            step_pipeline = VK_NULL_HANDLE;
+            mark_name.clear();
         }
     }
     Image exposure;                // texel (0,0) of the game's exposure texture, copied
@@ -1640,7 +1656,8 @@ Stage::~Stage() {
     for (Image* im : {&m.original, &m.work0, &m.work_a, &m.work_b, &m.proxy, &m.neural, &m.look_out, &m.decoded,
                       &m.decoded_alt, &m.block_mean, &m.scale, &m.commit, &m.motion, &m.exposure, &m.up_proxy,
                       &m.up_neural, &m.band_a, &m.band_b, &m.band_max_a, &m.band_max_b, &m.work_p, &m.prep_keep,
-                      &m.first_out, &m.ph16, &m.halo_keep, &m.halo_cell, &m.halo_edge[0], &m.halo_edge[1], &m.halo_out,
+                      &m.first_out, &m.ph16, &m.halo_keep, &m.halo_cell, &m.halo_edge[0], &m.halo_edge[1], &m.halo_far[0],
+                      &m.halo_far[1], &m.halo_side[0], &m.halo_side[1],
                       &m.fov_motion, &m.fov_depth, &m.fov_depth_src})
         m.destroy(*im);
     for (Image* im : {&m.st_fineh, &m.st_fbadd, &m.st_d0, &m.st_d1, &m.st_t0, &m.st_t1, &m.st_g0, &m.st_g1, &m.st_f0[0], &m.st_f0[1], &m.st_f1[0], &m.st_f1[1]}) m.destroy(*im);
@@ -2269,7 +2286,8 @@ uint32_t Stage::record_impl(VkCommandBuffer cmd, const StageFrame& fr_in, const 
         for (Image* im : {&m.st_fineh, &m.st_fbadd, &m.st_d0, &m.st_d1, &m.st_t0, &m.st_t1, &m.st_g0, &m.st_g1, &m.st_f0[0], &m.st_f0[1], &m.st_f1[0], &m.st_f1[1]}) m.retire(*im);
         m.st_valid = false;
     }
-    const bool motion_wanted = (ls.stabilize == 2u && have_motion && look::dispatched(ls, false)) || fast_feedback || il_on;
+    const bool halo_wanted = s.halo_filter && s.halo_filter_strength > 0.f && passes > 1;
+    const bool motion_wanted = (ls.stabilize == 2u && have_motion && look::dispatched(ls, false)) || fast_feedback || il_on || (halo_wanted && have_motion);
     if (motion_wanted && fr.motion.before == VK_IMAGE_LAYOUT_GENERAL && fr.motion.after == VK_IMAGE_LAYOUT_GENERAL &&
         (fr.motion.usage & VK_IMAGE_USAGE_SAMPLED_BIT)) {
         if (!borrow) borrow = &m.borrow_slot();
@@ -2329,7 +2347,6 @@ uint32_t Stage::record_impl(VkCommandBuffer cmd, const StageFrame& fr_in, const 
     const bool prep_fused = !m.hdr && m.prep_on && prep_apart && sdr_inplace && read_in_place && store_in_place &&
         passes == 1 && NW == W && NH == H && !look::dispatched(ls, false) && !(s.codec_mode != 0u && s.sdr_black_restore != 0u) &&
         !(s.debug_view >= 1u && s.debug_view <= 3u) && !fast && !il_on && !prep_recompute && m.programs[Impl::kPrepFused].pipeline;
-    const bool halo_wanted = s.halo_filter && s.halo_filter_strength > 0.f && passes > 1;
     const bool halo = halo_wanted && m.ensure_halo(cmd);
     if (!halo_wanted && m.halo_keep.handle) m.retire_halo();
     uint32_t last_run = passes - 1u;   // (a zero-strength pass does not run)
@@ -2788,8 +2805,19 @@ uint32_t Stage::record_impl(VkCommandBuffer cmd, const StageFrame& fr_in, const 
         }
         // Local patch: the outline passes 2+ added beside strong edges, taken out of the last answer (halo_filter.comp)
         if (halo) {
-            if (ran == 1) m.halo_steps(cmd, NW, NH, 0.f, 0u, 0u);
-            else if (k == last_run) m.halo_steps(cmd, NW, NH, s.halo_filter_strength, 1u, 7u);
+            if (ran == 1) m.halo_steps(cmd, NW, NH, 0.f, {}, 0u, 0u);
+            else if (k == last_run) {
+                Impl::HaloMotion mv;
+                if (motion_copied && !reset_all && m.halo_w == NW && m.halo_h == NH) {
+                    const bool in_place = borrow && borrow->motion;
+                    mv = {in_place ? borrow->motion : m.motion.view, in_place ? borrow->pool : VK_NULL_HANDLE,
+                          {in_place ? fr.motion_x : 0u, in_place ? fr.motion_y : 0u}, {fr.motion.width, fr.motion.height},
+                          {fr.motion_scale_x * float(NW), fr.motion_scale_y * float(NH)}};
+                }
+                m.halo_cur ^= 1u;
+                m.halo_steps(cmd, NW, NH, s.halo_filter_strength, mv, 1u, 7u);
+                m.halo_w = NW; m.halo_h = NH;
+            }
         }
         // 3c. the look: Adjust NR's look, Detail stability, edge-aware upsampling.
         // SDR in place at the frame's extent with the look shaping and the black-level restore: the compose decodes
