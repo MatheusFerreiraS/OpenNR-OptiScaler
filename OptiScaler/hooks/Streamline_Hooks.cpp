@@ -3348,6 +3348,19 @@ int StreamlineHooks::GameRequestedInterpolationCount()
 
 // SL INTERPOSER
 
+// What hookInterposer attached, unhookInterposer detaches each once: Detours refuses the whole transaction for a function
+// without a detour, and one detached twice puts its trampoline twice in the free list, where two new hooks then share it
+static std::vector<std::pair<void**, void*>> interposerDetours;
+
+template <typename T, typename D> static void AttachInterposer(T& original, D detour)
+{
+    if (original == nullptr)
+        return;
+
+    DetourAttach(&(PVOID&) original, (PVOID) detour);
+    interposerDetours.emplace_back(&(PVOID&) original, (PVOID) detour);
+}
+
 void StreamlineHooks::unhookInterposer()
 {
     LOG_FUNC();
@@ -3355,78 +3368,20 @@ void StreamlineHooks::unhookInterposer()
     DetourTransactionBegin();
     DetourUpdateThread(GetCurrentThread());
 
-    if (o_slSetTag)
-        DetourDetach(&(PVOID&) o_slSetTag, hkslSetTag);
-
-    if (o_slSetTagForFrame)
-        DetourDetach(&(PVOID&) o_slSetTagForFrame, hkslSetTagForFrame);
-
-    if (o_slSetConstants)
-        DetourDetach(&(PVOID&) o_slSetConstants, hkslSetConstants);
-
-    if (o_slUpgradeInterface)
-        DetourDetach(&(PVOID&) o_slUpgradeInterface, hkslUpgradeInterface);
-
-    if (o_slEvaluateFeature)
-        DetourDetach(&(PVOID&) o_slEvaluateFeature, hkslEvaluateFeature);
-
-    if (o_slSetTagForFrame)
-    {
-        DetourDetach(&(PVOID&) o_slSetTagForFrame, hkslSetTagForFrame);
-        o_slSetTagForFrame = nullptr;
-    }
-
-    if (o_slInit)
-        DetourDetach(&(PVOID&) o_slInit, hkslInit);
-
-    if (o_slInit_sl1)
-        DetourDetach(&(PVOID&) o_slInit_sl1, hkslInit_sl1);
-
-    if (o_slSetTag_sl1)
-        DetourDetach(&(PVOID&) o_slSetTag_sl1, hkslSetTag_sl1);
-
-    if (o_slSetConstants_interposer_sl1)
-        DetourDetach(&(PVOID&) o_slSetConstants_interposer_sl1, hkslSetConstants_sl1);
-
-    if (o_slEvaluateFeature_sl1)
-        DetourDetach(&(PVOID&) o_slEvaluateFeature_sl1, hkslEvaluateFeature_sl1);
-
-    // if (o_logCallback)
-    //     DetourDetach(&(PVOID&) o_logCallback, streamlineLogCallback);
-    // else if (o_logCallback_sl1)
-    //     DetourDetach(&(PVOID&) o_logCallback_sl1, streamlineLogCallback);
+    for (auto [original, detour] : interposerDetours)
+        DetourDetach(original, detour);
 
     auto detourResult = DetourTransactionCommit();
     if (detourResult != NO_ERROR)
-    {
         LOG_ERROR("DetourTransactionCommit error: {:X}", detourResult);
-    }
     else
-    {
-        o_slInit = nullptr;
-        o_slInit_sl1 = nullptr;
-        o_slSetTag = nullptr;
-        o_slSetTagForFrame = nullptr;
-        o_slEvaluateFeature = nullptr;
-        o_slSetConstants = nullptr;
-        {
-            std::scoped_lock lock(slUpgradeMutex);
-            o_slUpgradeInterface = nullptr;
-        }
-        o_slSetTag_sl1 = nullptr;
-        o_slSetConstants_interposer_sl1 = nullptr;
-        o_slEvaluateFeature_sl1 = nullptr;
-        o_logCallback = nullptr;
-        o_logCallback_sl1 = nullptr;
-        hookedInterposerModule = nullptr;
-        hookedInterposerInit = nullptr;
-        hookedInterposerPath.clear();
-    }
+        forgetInterposer();
 }
 
 // The image and its detours are gone, nothing to detach
 void StreamlineHooks::forgetInterposer()
 {
+    interposerDetours.clear();
     o_slInit = nullptr;
     o_slInit_sl1 = nullptr;
     o_slSetTag = nullptr;
@@ -3565,52 +3520,29 @@ void StreamlineHooks::hookInterposer(HMODULE slInterposer)
                 DetourTransactionBegin();
                 DetourUpdateThread(GetCurrentThread());
 
-                DetourAttach(&(PVOID&) o_slInit, hkslInit);
+                AttachInterposer(o_slInit, hkslInit);
 
                 // RR signal discovery must remain available even when frame generation is
                 // disabled. The probe hooks only inspect DX12 tag metadata and forward the
                 // original calls unchanged.
-                if (o_slSetTag != nullptr)
-                    DetourAttach(&(PVOID&) o_slSetTag, hkslSetTag);
-
-                if (o_slSetTagForFrame != nullptr)
-                    DetourAttach(&(PVOID&) o_slSetTagForFrame, hkslSetTagForFrame);
+                AttachInterposer(o_slSetTag, hkslSetTag);
+                AttachInterposer(o_slSetTagForFrame, hkslSetTagForFrame);
 
                 // Allow constants to be hooked without DLSSG
-                if (o_slSetConstants != nullptr)
-                    DetourAttach(&(PVOID&) o_slSetConstants, hkslSetConstants);
-
-                if (o_slEvaluateFeature != nullptr)
-                    DetourAttach(&(PVOID&) o_slEvaluateFeature, hkslEvaluateFeature);
-
-                if (o_slUpgradeInterface != nullptr)
-                    DetourAttach(&(PVOID&) o_slUpgradeInterface, hkslUpgradeInterface);
+                AttachInterposer(o_slSetConstants, hkslSetConstants);
+                AttachInterposer(o_slEvaluateFeature, hkslEvaluateFeature);
+                AttachInterposer(o_slUpgradeInterface, hkslUpgradeInterface);
 
                 if (State::Instance().activeFgInput == FGInput::DLSSG)
                 {
-                    if (o_slIsFeatureSupported != nullptr)
-                        DetourAttach(&(PVOID&) o_slIsFeatureSupported, hkslIsFeatureSupported);
-
-                    if (o_slIsFeatureLoaded != nullptr)
-                        DetourAttach(&(PVOID&) o_slIsFeatureLoaded, hkslIsFeatureLoaded);
-
-                    if (o_slGetFeatureRequirements != nullptr)
-                        DetourAttach(&(PVOID&) o_slGetFeatureRequirements, hkslGetFeatureRequirements);
-
-                    if (o_slGetFeatureVersion != nullptr)
-                        DetourAttach(&(PVOID&) o_slGetFeatureVersion, hkslGetFeatureVersion);
-
-                    if (o_slGetFeatureFunction != nullptr)
-                        DetourAttach(&(PVOID&) o_slGetFeatureFunction, hkslGetFeatureFunction);
-
-                    if (o_slSetFeatureLoaded != nullptr)
-                        DetourAttach(&(PVOID&) o_slSetFeatureLoaded, hkslSetFeatureLoaded);
-
-                    if (o_slAllocateResources != nullptr)
-                        DetourAttach(&(PVOID&) o_slAllocateResources, hkslAllocateResources);
-
-                    if (o_slFreeResources != nullptr)
-                        DetourAttach(&(PVOID&) o_slFreeResources, hkslFreeResources);
+                    AttachInterposer(o_slIsFeatureSupported, hkslIsFeatureSupported);
+                    AttachInterposer(o_slIsFeatureLoaded, hkslIsFeatureLoaded);
+                    AttachInterposer(o_slGetFeatureRequirements, hkslGetFeatureRequirements);
+                    AttachInterposer(o_slGetFeatureVersion, hkslGetFeatureVersion);
+                    AttachInterposer(o_slGetFeatureFunction, hkslGetFeatureFunction);
+                    AttachInterposer(o_slSetFeatureLoaded, hkslSetFeatureLoaded);
+                    AttachInterposer(o_slAllocateResources, hkslAllocateResources);
+                    AttachInterposer(o_slFreeResources, hkslFreeResources);
                 }
 
                 // if (o_slGetNativeInterface != nullptr)
@@ -3623,6 +3555,7 @@ void StreamlineHooks::hookInterposer(HMODULE slInterposer)
                 if (detourResult != NO_ERROR)
                 {
                     LOG_ERROR("Failed to hook sl.interposer v2: {:X}", detourResult);
+                    interposerDetours.clear();
                     o_slSetTag = nullptr;
                     o_slSetTagForFrame = nullptr;
                     o_slInit = nullptr;
@@ -3665,25 +3598,20 @@ void StreamlineHooks::hookInterposer(HMODULE slInterposer)
                 DetourTransactionBegin();
                 DetourUpdateThread(GetCurrentThread());
 
-                if (o_slInit_sl1)
-                    DetourAttach(&(PVOID&) o_slInit_sl1, hkslInit_sl1);
+                AttachInterposer(o_slInit_sl1, hkslInit_sl1);
 
                 if (IsSL1AndFGActive())
                 {
-                    if (o_slSetTag_sl1)
-                        DetourAttach(&(PVOID&) o_slSetTag_sl1, hkslSetTag_sl1);
-
-                    if (o_slSetConstants_interposer_sl1)
-                        DetourAttach(&(PVOID&) o_slSetConstants_interposer_sl1, hkslSetConstants_sl1);
-
-                    if (o_slEvaluateFeature_sl1)
-                        DetourAttach(&(PVOID&) o_slEvaluateFeature_sl1, hkslEvaluateFeature_sl1);
+                    AttachInterposer(o_slSetTag_sl1, hkslSetTag_sl1);
+                    AttachInterposer(o_slSetConstants_interposer_sl1, hkslSetConstants_sl1);
+                    AttachInterposer(o_slEvaluateFeature_sl1, hkslEvaluateFeature_sl1);
                 }
 
                 auto detourResult = DetourTransactionCommit();
                 if (detourResult != NO_ERROR)
                 {
                     LOG_ERROR("Failed to hook sl.interposer v1: {:X}", detourResult);
+                    interposerDetours.clear();
                     o_slInit_sl1 = nullptr;
                     o_slSetTag_sl1 = nullptr;
                     o_slSetConstants_interposer_sl1 = nullptr;
