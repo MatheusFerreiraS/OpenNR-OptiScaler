@@ -13,7 +13,8 @@
 // --drs W H N: dynamic resolution, drs_sizes.h: W x H before frame N, then up to the kit's size and back, with Reset on
 // frame N. --create W H: the feature is made with that render size. --remake N W H: on frame N the output becomes W x H as
 // with FSR's upscaleSize, so OptiScaler makes the feature again (three frames) with the render size of that moment, as a
-// switch in the menu does. The frames from the Reset on have to be those of a run with --create at the output's size.
+// switch in the menu does. The frames from the Reset on have to be those of a run with --create at the output's size, with N a
+// multiple of 8: the context's frame count picks the window shift, and a new one starts at 0.
 //
 // --debug: the D3D12 debug layer, any error fails the run. --rtuav: the game keeps the colour as a render
 // target and the motion vectors as a UAV, as Unreal's NGX plugin does. --outstate N: it keeps the output in that state (the
