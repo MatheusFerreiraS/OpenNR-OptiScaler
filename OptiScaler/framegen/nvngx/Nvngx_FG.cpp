@@ -456,11 +456,23 @@ void ClearDisableInterpolation(ID3D12GraphicsCommandList* list, NVSDK_NGX_Parame
         const CD3DX12_HEAP_PROPERTIES heap(D3D12_HEAP_TYPE_UPLOAD);
         const auto desc = CD3DX12_RESOURCE_DESC::Buffer(Size);
 
-        // Its content starts at zero
         if (FAILED(device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_GENERIC_READ,
                                                    nullptr, IID_PPV_ARGS(&zeros))))
             return;
 
+        // Written: the memory came with garbage in Cyberpunk
+        void* data = nullptr;
+        const D3D12_RANGE none {};
+
+        if (FAILED(zeros->Map(0, &none, &data)))
+        {
+            zeros->Release();
+            zeros = nullptr;
+            return;
+        }
+
+        memset(data, 0, Size);
+        zeros->Unmap(0, nullptr);
         zerosDevice = device.Get();
     }
 

@@ -92,6 +92,31 @@ static bool LogHas(const char* text)
     return false;
 }
 
+// Buffers of the size OptiScaler clears the flag from come with garbage, as they did in Cyberpunk
+using PFN_CreateCommitted = HRESULT(STDMETHODCALLTYPE*)(ID3D12Device*, const D3D12_HEAP_PROPERTIES*, D3D12_HEAP_FLAGS,
+                                                        const D3D12_RESOURCE_DESC*, D3D12_RESOURCE_STATES,
+                                                        const D3D12_CLEAR_VALUE*, REFIID, void**);
+static PFN_CreateCommitted o_CreateCommitted = nullptr;
+static int dirtied = 0;
+static HRESULT STDMETHODCALLTYPE DirtyCreateCommitted(ID3D12Device* device, const D3D12_HEAP_PROPERTIES* heap,
+                                                      D3D12_HEAP_FLAGS flags, const D3D12_RESOURCE_DESC* desc,
+                                                      D3D12_RESOURCE_STATES state, const D3D12_CLEAR_VALUE* clear,
+                                                      REFIID iid, void** out)
+{
+    const HRESULT hr = o_CreateCommitted(device, heap, flags, desc, state, clear, iid, out);
+    void* data = nullptr;
+
+    if (SUCCEEDED(hr) && out && heap->Type == D3D12_HEAP_TYPE_UPLOAD && desc->Width == 256 &&
+        SUCCEEDED(static_cast<ID3D12Resource*>(*out)->Map(0, nullptr, &data)))
+    {
+        memset(data, 0x5a, 256);
+        static_cast<ID3D12Resource*>(*out)->Unmap(0, nullptr);
+        ++dirtied;
+    }
+
+    return hr;
+}
+
 int main(int argc, char** argv)
 {
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX);
@@ -264,6 +289,13 @@ int main(int argc, char** argv)
             cl->ResourceBarrier(1, &b);
         };
 
+        void** slot = &(*reinterpret_cast<void***>(dev))[27];
+        DWORD protection = 0;
+        VirtualProtect(slot, sizeof(*slot), PAGE_READWRITE, &protection);
+        o_CreateCommitted = reinterpret_cast<PFN_CreateCommitted>(*slot);
+        *slot = reinterpret_cast<void*>(DirtyCreateCommitted);
+        VirtualProtect(slot, sizeof(*slot), protection, &protection);
+
         printf("step: textures made\n");
         check(init(0x5e5e, L".", dev, NVSDK_NGX_Version_API) == NVSDK_NGX_Result_Success ? S_OK : E_FAIL, "NVSDK_NGX_D3D12_Init");
         NVSDK_NGX_Parameter* p = nullptr;
@@ -348,6 +380,7 @@ int main(int argc, char** argv)
         sc->Release();
         DestroyWindow(hwnd);
         const bool generating = LogHas("OpenFG: generating") || LogHas("OpenFG eval #");
+        printf("%d buffers handed over with garbage\n", dirtied);
         printf("%d frames, OpenFG running %d, Close() failures %d, debug errors %d, generated frames Streamline would drop %d\n",
                fi, ready ? 1 : 0, closeFailures, debugErrors.load(), dropped);
         const bool ok = closeFailures == 0 && dropped == 0 && ready && generating && debugErrors == 0;
