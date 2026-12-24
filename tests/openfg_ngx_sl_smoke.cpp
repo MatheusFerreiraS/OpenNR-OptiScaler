@@ -8,7 +8,8 @@
 //
 // The folder holds OptiScaler.dll renamed dxgi.dll, OptiScaler.ini, OpenFgRuntime.dll, openfg\ and nvngx_dlssg.dll
 // (NVIDIA's, never leaves the test machine). OFG_SL_DEBUG=1: D3D12 debug layer, its messages printed. Exit code 0
-// when every Close() succeeded and OpenFG generated frames.
+// when every Close() succeeded, OpenFG generated frames and DLSSG.OutputDisableInterpolation, made with garbage as
+// Streamline's after a resize, came back zero (Streamline drops the generated frame otherwise).
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -241,6 +242,28 @@ int main(int argc, char** argv)
         ID3D12Resource* output = tex(W, H, DXGI_FORMAT_R10G10B10A2_UNORM, uav, stOut);
         ID3D12Resource* outputReal = tex(W, H, DXGI_FORMAT_R10G10B10A2_UNORM, uav, stOut);
 
+        auto buffer = [&](D3D12_HEAP_TYPE heap, D3D12_RESOURCE_FLAGS fl, D3D12_RESOURCE_STATES st)
+        {
+            D3D12_HEAP_PROPERTIES hp { heap };
+            D3D12_RESOURCE_DESC rd { D3D12_RESOURCE_DIMENSION_BUFFER, 0, 16, 1, 1, 1, DXGI_FORMAT_UNKNOWN, { 1, 0 }, D3D12_TEXTURE_LAYOUT_ROW_MAJOR, fl };
+            ID3D12Resource* r = nullptr;
+            check(dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &rd, st, nullptr, IID_PPV_ARGS(&r)), "buffer");
+            return r;
+        };
+        ID3D12Resource* disable = buffer(D3D12_HEAP_TYPE_DEFAULT, uav, D3D12_RESOURCE_STATE_COMMON);
+        ID3D12Resource* garbage = buffer(D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_GENERIC_READ);
+        ID3D12Resource* readback = buffer(D3D12_HEAP_TYPE_READBACK, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST);
+        void* mapped = nullptr;
+        check(garbage->Map(0, nullptr, &mapped), "map");
+        memset(mapped, 0x5a, 16);
+        garbage->Unmap(0, nullptr);
+        auto turn = [&](D3D12_RESOURCE_STATES from, D3D12_RESOURCE_STATES to)
+        {
+            D3D12_RESOURCE_BARRIER b {};
+            b.Transition = { disable, 0, from, to };
+            cl->ResourceBarrier(1, &b);
+        };
+
         printf("step: textures made\n");
         check(init(0x5e5e, L".", dev, NVSDK_NGX_Version_API) == NVSDK_NGX_Result_Success ? S_OK : E_FAIL, "NVSDK_NGX_D3D12_Init");
         NVSDK_NGX_Parameter* p = nullptr;
@@ -257,7 +280,7 @@ int main(int argc, char** argv)
 
         printf("step: FG feature created\n");
         static float clip[32] { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };
-        int closeFailures = 0, after = -1, fi = 0;
+        int closeFailures = 0, after = -1, fi = 0, dropped = 0;
         bool ready = false;
         for (; fi < frames; ++fi)
         {
@@ -271,6 +294,9 @@ int main(int argc, char** argv)
             p->Set("DLSSG.MVecs", mv);
             p->Set("DLSSG.OutputInterpolated", output);
             p->Set("DLSSG.OutputReal", outputReal);
+            p->Set("DLSSG.OutputDisableInterpolation", disable);
+            cl->CopyBufferRegion(disable, 0, garbage, 0, 16);
+            turn(D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
             p->Set("DLSSG.DepthSubrectWidth", RW);
             p->Set("DLSSG.DepthSubrectHeight", RH);
             p->Set("DLSSG.MvecScaleX", float(RW));
@@ -284,6 +310,8 @@ int main(int argc, char** argv)
             const auto t0 = GetTickCount64();
             const NVSDK_NGX_Result er = evaluate(cl, handle, p, nullptr);
             const auto ms = GetTickCount64() - t0;
+            turn(D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
+            cl->CopyBufferRegion(readback, 0, disable, 0, 16);
             const HRESULT hr = cl->Close();
             if (FAILED(hr) || NVSDK_NGX_FAILED(er) || ms > 30)
                 printf("frame %d: Evaluate 0x%08x in %llu ms, Close() hr=0x%08lx\n", fi, (unsigned) er, ms, (unsigned long) hr);
@@ -293,6 +321,10 @@ int main(int argc, char** argv)
                 break;
             }
             run();
+            check(readback->Map(0, nullptr, &mapped), "map");
+            const auto* flag = static_cast<const uint32_t*>(mapped);
+            dropped += (flag[0] | flag[1] | flag[2] | flag[3]) ? 1 : 0;
+            readback->Unmap(0, nullptr);
             present();
             Sleep(15); // a game's frame pace: the runtime builds on its thread meanwhile
             if (!ready && fi % 10 == 0 && LogHas("OpenFG: running"))
@@ -316,9 +348,9 @@ int main(int argc, char** argv)
         sc->Release();
         DestroyWindow(hwnd);
         const bool generating = LogHas("OpenFG: generating") || LogHas("OpenFG eval #");
-        printf("%d frames, OpenFG running %d, Close() failures %d, debug errors %d\n", fi, ready ? 1 : 0, closeFailures,
-               debugErrors.load());
-        const bool ok = closeFailures == 0 && ready && generating && debugErrors == 0;
+        printf("%d frames, OpenFG running %d, Close() failures %d, debug errors %d, generated frames Streamline would drop %d\n",
+               fi, ready ? 1 : 0, closeFailures, debugErrors.load(), dropped);
+        const bool ok = closeFailures == 0 && dropped == 0 && ready && generating && debugErrors == 0;
         printf("%s\n", ok ? "PASS" : "FAIL");
         fflush(stdout);
         TerminateProcess(GetCurrentProcess(), ok ? 0 : 1); // OptiScaler's threads and hooks: no orderly unload

@@ -194,6 +194,8 @@ NVSDK_NGX_Result Nvngx_OpenFG::D3D12_EvaluateFeature(ID3D12GraphicsCommandList* 
     if (!backbuffer || !output)
         return NVSDK_NGX_Result_FAIL_InvalidParameter;
 
+    ClearDisableInterpolation(InCmdList, InParameters);
+
     // Evaluate k of N, one generated frame per call (as the DLSS-FG DLL: t = k / (N + 1), the real-frame work at the
     // first call). Without the parameters: calls on the same backbuffer are the next frames of the same real one, N the
     // multiplier the game set.

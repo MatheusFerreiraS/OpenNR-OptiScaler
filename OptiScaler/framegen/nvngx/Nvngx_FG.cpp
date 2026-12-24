@@ -15,6 +15,7 @@
 #include "Nvngx_Custom.h"
 #include "NvngxVkLayouts.h"
 #include <imgui/ImGuiNotify.hpp>
+#include <misc/DeferredRelease.h>
 #include <nvsdk_ngx_vk.h>
 
 // During process exit, Streamline's DLL_PROCESS_DETACH releases its features and shuts NGX down.
@@ -430,6 +431,46 @@ NVSDK_NGX_Result Nvngx_FG::D3D12_GetFeatureRequirements(IDXGIAdapter* Adapter,
         return NVSDK_NGX_Result_Fail;
 
     return provider->D3D12_GetFeatureRequirements(Adapter, FeatureDiscoveryInfo, OutSupported);
+}
+
+void ClearDisableInterpolation(ID3D12GraphicsCommandList* list, NVSDK_NGX_Parameter* params)
+{
+    constexpr UINT64 Size = 256;
+    static std::mutex mutex;
+    static ID3D12Resource* zeros = nullptr;
+    static ID3D12Device* zerosDevice = nullptr;
+
+    ID3D12Resource* flag = nullptr;
+    Microsoft::WRL::ComPtr<ID3D12Device> device;
+
+    if (params->Get("DLSSG.OutputDisableInterpolation", &flag) != NVSDK_NGX_Result_Success || flag == nullptr ||
+        flag->GetDesc().Dimension != D3D12_RESOURCE_DIMENSION_BUFFER || FAILED(list->GetDevice(IID_PPV_ARGS(&device))))
+        return;
+
+    std::scoped_lock lock(mutex);
+
+    if (zeros == nullptr || zerosDevice != device.Get())
+    {
+        DeferredRelease::Release(zeros);
+
+        const CD3DX12_HEAP_PROPERTIES heap(D3D12_HEAP_TYPE_UPLOAD);
+        const auto desc = CD3DX12_RESOURCE_DESC::Buffer(Size);
+
+        // Its content starts at zero
+        if (FAILED(device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_GENERIC_READ,
+                                                   nullptr, IID_PPV_ARGS(&zeros))))
+            return;
+
+        zerosDevice = device.Get();
+    }
+
+    auto barrier = CD3DX12_RESOURCE_BARRIER::Transition(flag, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                                                        D3D12_RESOURCE_STATE_COPY_DEST);
+    list->ResourceBarrier(1, &barrier);
+    list->CopyBufferRegion(flag, 0, zeros, 0, std::min(flag->GetDesc().Width, Size));
+    barrier = CD3DX12_RESOURCE_BARRIER::Transition(flag, D3D12_RESOURCE_STATE_COPY_DEST,
+                                                   D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    list->ResourceBarrier(1, &barrier);
 }
 
 NVSDK_NGX_Result Nvngx_FG::D3D12_EvaluateFeature(ID3D12GraphicsCommandList* InCmdList,

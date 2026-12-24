@@ -8,6 +8,10 @@
 
 constexpr unsigned int NVNGX_PROVIDER_ID_OFFSET = 2000000;
 
+// Zeroes DLSSG.OutputDisableInterpolation, for the providers that do not write it: Streamline drops a generated frame
+// when it is set, and its buffer is made again, with whatever the memory held, after every resize
+void ClearDisableInterpolation(ID3D12GraphicsCommandList* list, NVSDK_NGX_Parameter* params);
+
 class IFGNvngx
 {
   protected:
