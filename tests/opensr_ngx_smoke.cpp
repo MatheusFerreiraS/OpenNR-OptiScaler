@@ -10,6 +10,11 @@
 // c / (1 + c) without IsHDR; motion vectors at output size from the nearest render pixel, in output pixels, without
 // MVLowRes; no depth), so the output compares byte for byte with the runtime driven alone.
 //
+// --drs W H N: dynamic resolution, drs_sizes.h: W x H before frame N, then up to the kit's size and back, with Reset on
+// frame N. --create W H: the feature is made with that render size. --remake N W H: on frame N the output becomes W x H as
+// with FSR's upscaleSize, so OptiScaler makes the feature again (three frames) with the render size of that moment, as a
+// switch in the menu does. The frames from the Reset on have to be those of a run without --create.
+//
 // --debug: the D3D12 debug layer, any error fails the run. --rtuav: the game keeps the colour as a render
 // target and the motion vectors as a UAV, as Unreal's NGX plugin does. --outstate N: it keeps the output in that state (the
 // INI's [Hotfix] OutputResourceBarrier=N then says so). --unreal: the engine type given to NGX is Unreal.
@@ -35,6 +40,8 @@
 
 #include <nvsdk_ngx.h>
 #include <nvsdk_ngx_defs.h>
+
+#include "drs_sizes.h"
 
 #include <cmath>
 #include <cstdio>
@@ -119,6 +126,8 @@ int main(int argc, char** argv)
         const std::string kit = argv[1], outdir = argv[8];
         const uint32_t rw = atoi(argv[2]), rh = atoi(argv[3]), ow = atoi(argv[4]), oh = atoi(argv[5]);
         const int nf = atoi(argv[6]);
+        uint32_t cw = rw, ch = rh;
+        DrsSizes drs, remake;
         int flags = NVSDK_NGX_DLSS_Feature_Flags_IsHDR | NVSDK_NGX_DLSS_Feature_Flags_MVLowRes |
                     NVSDK_NGX_DLSS_Feature_Flags_DepthInverted;
         uint32_t sw = rw, sh = rh, tw = 0, th = 0, thenW = 0, thenH = 0;
@@ -132,6 +141,12 @@ int main(int argc, char** argv)
                 flags = atoi(argv[++i]);
             else if (!strcmp(argv[i], "--subrect") && i + 2 < argc)
                 sw = atoi(argv[i + 1]), sh = atoi(argv[i + 2]), i += 2;
+            else if (!strcmp(argv[i], "--drs") && i + 3 < argc)
+                drs = { (uint32_t) atoi(argv[i + 1]), (uint32_t) atoi(argv[i + 2]), atoi(argv[i + 3]) }, i += 3;
+            else if (!strcmp(argv[i], "--create") && i + 2 < argc)
+                cw = atoi(argv[i + 1]), ch = atoi(argv[i + 2]), i += 2;
+            else if (!strcmp(argv[i], "--remake") && i + 3 < argc)
+                remake = { (uint32_t) atoi(argv[i + 2]), (uint32_t) atoi(argv[i + 3]), atoi(argv[i + 1]) }, i += 3;
             else if (!strcmp(argv[i], "--ldr"))
                 ldr = true, flags &= ~NVSDK_NGX_DLSS_Feature_Flags_IsHDR;
             else if (!strcmp(argv[i], "--mvhi"))
@@ -292,8 +307,8 @@ int main(int argc, char** argv)
             ngx(init(0x5e5e, L".", dev, NVSDK_NGX_Version_API), "NVSDK_NGX_D3D12_Init");
         NVSDK_NGX_Parameter* p = nullptr;
         ngx(alloc(&p), "AllocateParameters");
-        p->Set(NVSDK_NGX_Parameter_Width, rw);
-        p->Set(NVSDK_NGX_Parameter_Height, rh);
+        p->Set(NVSDK_NGX_Parameter_Width, cw);
+        p->Set(NVSDK_NGX_Parameter_Height, ch);
         p->Set(NVSDK_NGX_Parameter_OutWidth, ow);
         p->Set(NVSDK_NGX_Parameter_OutHeight, oh);
         p->Set(NVSDK_NGX_Parameter_PerfQualityValue, (int) NVSDK_NGX_PerfQuality_Value_MaxQuality);
@@ -355,7 +370,11 @@ int main(int argc, char** argv)
             p->Set(NVSDK_NGX_Parameter_Jitter_Offset_Y, jit[2 * fi + 1]);
             p->Set(NVSDK_NGX_Parameter_MV_Scale_X, 1.0f);
             p->Set(NVSDK_NGX_Parameter_MV_Scale_Y, 1.0f);
-            p->Set(NVSDK_NGX_Parameter_Reset, fi == 0 ? 1 : 0);
+            p->Set(NVSDK_NGX_Parameter_Reset, fi == 0 || drs.starts(fi) ? 1 : 0);
+            if (drs.w)
+                drs.at(fi, rw, rh, sw, sh);
+            if (remake.starts(fi))
+                p->Set("FSR.upscaleSize.width", remake.w), p->Set("FSR.upscaleSize.height", remake.h);
             p->Set(NVSDK_NGX_Parameter_DLSS_Render_Subrect_Dimensions_Width, sw);
             p->Set(NVSDK_NGX_Parameter_DLSS_Render_Subrect_Dimensions_Height, sh);
             p->Set(NVSDK_NGX_Parameter_DLSS_Pre_Exposure, 1.0f);
