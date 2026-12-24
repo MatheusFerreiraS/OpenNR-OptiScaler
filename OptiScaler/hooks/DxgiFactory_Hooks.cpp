@@ -2571,6 +2571,10 @@ HRESULT DxgiFactoryHooks::EnumAdapters(IDXGIFactory* realFactory, UINT Adapter, 
     if (State::Instance().skipDxgiLoadChecks)
         return o_EnumAdapters(realFactory, Adapter, ppAdapter);
 
+    // DXGI leaves null past the last adapter, and games stop on that alone (FFXII The Zodiac Age)
+    if (ppAdapter != nullptr)
+        *ppAdapter = nullptr;
+
     if (Config::Instance()->PreferFirstDedicatedGpu.value_or_default() && Adapter > 0)
     {
         LOG_DEBUG("{}, returning not found", Adapter);
@@ -2629,6 +2633,10 @@ HRESULT DxgiFactoryHooks::EnumAdapters1(IDXGIFactory1* realFactory, UINT Adapter
 
     if (State::Instance().skipDxgiLoadChecks)
         return o_EnumAdapters1(realFactory, Adapter, ppAdapter);
+
+    // DXGI leaves null past the last adapter, and games stop on that alone (FFXII The Zodiac Age)
+    if (ppAdapter != nullptr)
+        *ppAdapter = nullptr;
 
     if (Config::Instance()->PreferFirstDedicatedGpu.value_or_default() && Adapter > 0)
     {
