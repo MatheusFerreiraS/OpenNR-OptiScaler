@@ -13,7 +13,7 @@
 // --drs W H N: dynamic resolution, drs_sizes.h: W x H before frame N, then up to the kit's size and back, with Reset on
 // frame N. --create W H: the feature is made with that render size. --remake N W H: on frame N the output becomes W x H as
 // with FSR's upscaleSize, so OptiScaler makes the feature again (three frames) with the render size of that moment, as a
-// switch in the menu does. The frames from the Reset on have to be those of a run without --create.
+// switch in the menu does. The frames from the Reset on have to be those of a run with --create at the output's size.
 //
 // --debug: the D3D12 debug layer, any error fails the run. --rtuav: the game keeps the colour as a render
 // target and the motion vectors as a UAV, as Unreal's NGX plugin does. --outstate N: it keeps the output in that state (the
@@ -326,6 +326,7 @@ int main(int argc, char** argv)
         if (upscaleSize)
             setUpscaleSize(ow, oh);
 
+        Longest longest;
         for (int fi = 0; fi < nf; ++fi)
         {
             char n[32];
@@ -380,7 +381,7 @@ int main(int argc, char** argv)
             p->Set(NVSDK_NGX_Parameter_DLSS_Pre_Exposure, 1.0f);
             p->Set(NVSDK_NGX_Parameter_DLSS_Exposure_Scale, 1.0f);
             p->Set(NVSDK_NGX_Parameter_Sharpness, 0.0f);
-            ngx(evaluate(cl, handle, p, nullptr), "EvaluateFeature");
+            ngx(longest.time(fi, fi > 0 && fi >= drs.from, [&] { return evaluate(cl, handle, p, nullptr); }), "EvaluateFeature");
 
             D3D12_RESOURCE_BARRIER b = tr(out, outState, D3D12_RESOURCE_STATE_COPY_SOURCE);
             cl->ResourceBarrier(1, &b);
@@ -404,6 +405,8 @@ int main(int argc, char** argv)
             rb->Unmap(0, nullptr);
         }
 
+        longest.print();
+
         auto again = [&](int frames)
         {
             p->Set(NVSDK_NGX_Parameter_Reset, 0);
@@ -423,7 +426,9 @@ int main(int argc, char** argv)
         };
         if (loop)
         {
+            const auto t0 = std::chrono::steady_clock::now();
             again(loop);
+            printf("%d frames more in %.1f s\n", loop, std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
             IDXGIAdapter3* ad3 = nullptr;
             check(ad->QueryInterface(IID_PPV_ARGS(&ad3)), "IDXGIAdapter3");
             DXGI_QUERY_VIDEO_MEMORY_INFO mem {};

@@ -232,6 +232,7 @@ int main(int argc, char** argv)
         const int nf = atoi(argv[6]);
         uint32_t cw = rw, ch = rh;
         DrsSizes drs;
+        Longest longest;
         bool d32 = false;
         int rounds = 0, cycles = 0, settle = 0, pairA = kFFX, pairB = kOpenSR;
         bool flush = false, probe = false;
@@ -419,7 +420,7 @@ int main(int argc, char** argv)
             p->Set(NVSDK_NGX_Parameter_DLSS_Pre_Exposure, 1.0f);
             p->Set(NVSDK_NGX_Parameter_DLSS_Exposure_Scale, 1.0f);
             p->Set(NVSDK_NGX_Parameter_Sharpness, 0.0f);
-            ngx(evaluate(g.cmd, handle, p, nullptr), "EvaluateFeature");
+            ngx(longest.time(f, dump && f > 0 && f >= drs.from, [&] { return evaluate(g.cmd, handle, p, nullptr); }), "EvaluateFeature");
             if (dump)
             {
                 g.barrier(output, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
@@ -469,14 +470,18 @@ int main(int argc, char** argv)
 
         for (int f = 0; f < nf; ++f)
             frame(f, f == 0 || drs.starts(f), true);
+        longest.print();
         const std::string log = read_log();
         check(log.find("OpenSR: first frame") != std::string::npos, "frames evaluated by OpenSR");
         check(log.find("OpenSR stopped") == std::string::npos && log.find("switching to FSR") == std::string::npos,
               "OpenSR did not fall back");
         if (loop) // the last frame's inputs again; OptiScaler logs the runtime's GPU time every 300 frames
         {
+            const auto t0 = std::chrono::steady_clock::now();
             for (int i = 0; i < loop; ++i)
                 frame(nf - 1, false, false, false);
+            printf("%d frames more in %.1f s\n", loop, std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
+            memory("after them");
             const std::string after = read_log();
             const size_t at = after.rfind("OpenSR: ready on");
             if (at != std::string::npos)
