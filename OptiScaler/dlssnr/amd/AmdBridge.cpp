@@ -1096,18 +1096,10 @@ static bool Run(ID3D12GraphicsCommandList* cmd, NVSDK_NGX_Parameter* params, IFe
             ID3D12Device* qDev = nullptr;
             if (SUCCEEDED(confirmedQ->GetDevice(IID_PPV_ARGS(&qDev))))
             {
-                IUnknown* devId1 = nullptr;
-                IUnknown* devId2 = nullptr;
-                device->QueryInterface(IID_IUnknown, reinterpret_cast<void**>(&devId1));
-                qDev->QueryInterface(IID_IUnknown, reinterpret_cast<void**>(&devId2));
-                if (devId1 && devId2 && devId1 == devId2)
-                {
+                // By adapter, as below: with ReShade the queue is its wrapper's and the list may be the native one
+                const LUID queueAdapter = qDev->GetAdapterLuid();
+                if (queueAdapter.HighPart == adapter.HighPart && queueAdapter.LowPart == adapter.LowPart)
                     q = confirmedQ;
-                }
-                if (devId1)
-                    devId1->Release();
-                if (devId2)
-                    devId2->Release();
                 qDev->Release();
             }
             if (!q)
