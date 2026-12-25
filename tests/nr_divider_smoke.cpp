@@ -11,7 +11,8 @@
 // OptiScaler.pdb. --resize: a second feature at half the size runs in the middle. --rgba8 and --hdr10: an 8-bit and a
 // 10-bit output. --present: no upscaler, the colour goes on the back buffer (rw x rh, 8-bit unless --hdr10, which is
 // 10-bit sRGB there) of a window that is never shown, and what is written is that buffer after Present, overlay
-// included. OptiScaler is dxgi.dll then. menu: its menu is open. Exit code 0 when every frame ran.
+// included. OptiScaler is dxgi.dll then. menu: its menu is open and the line is dragged to three quarters with mouse
+// messages to that window. Exit code 0 when every frame ran.
 #define NOMINMAX
 #define _CRT_SECURE_NO_WARNINGS
 #include <windows.h>
@@ -300,6 +301,19 @@ static int PresentMode(const std::filesystem::path& in, const std::filesystem::p
         PostMessageW(window, WM_KEYUP, VK_INSERT, 0xC1520001);
         for (int i = 0; i < 60; ++i)
             frame(nullptr), Sleep(10);
+        // The line dragged from the middle to three quarters, over the bottom edge where no window of the menu is.
+        const auto mouse = [&](UINT message, WPARAM keys, UINT x)
+        {
+            PostMessageW(window, message, keys, MAKELPARAM(x, h - 8));
+            for (int i = 0; i < 4; ++i)
+                frame(nullptr);
+        };
+        mouse(WM_MOUSEMOVE, 0, w / 2);
+        mouse(WM_LBUTTONDOWN, MK_LBUTTON, w / 2);
+        for (UINT x = w / 2; x <= w * 3 / 4; x += w / 16)
+            mouse(WM_MOUSEMOVE, MK_LBUTTON, x);
+        mouse(WM_LBUTTONUP, 0, w * 3 / 4);
+        mouse(WM_MOUSEMOVE, 0, w * 3 / 4 + 60);
     }
     for (UINT n = 0; n < frames; ++n)
     {
