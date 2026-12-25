@@ -11,6 +11,10 @@
 
 #include "Util.h"
 
+#include <proxies/Kernel32_Proxy.h>
+
+#include <fstream>
+
 static bool InitializeConsole()
 {
     // Allocate a console for this app
@@ -63,6 +67,35 @@ void WaitForEnter()
         std::cout << "Press ENTER to continue..." << std::endl;
         std::cin.get();
     }
+}
+
+static wchar_t logFile[MAX_PATH * 2] {};
+
+void LogCrash(DWORD code, const void* address)
+{
+    // Not through Opti's hook, it allocates
+    auto createFile = Kernel32Proxy::CreateFileW_() != nullptr ? Kernel32Proxy::CreateFileW_() : CreateFileW;
+    auto file = createFile(logFile, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                           OPEN_EXISTING, 0, nullptr);
+
+    if (file == INVALID_HANDLE_VALUE)
+        return;
+
+    char line[96];
+    DWORD written = 0;
+    const auto length = sprintf_s(line, "Crash: exception %08lX at %p\r\n", code, address);
+    WriteFile(file, line, length, &written, nullptr);
+    CloseHandle(file);
+}
+
+// The session that wrote this log lost the GPU or crashed: its last lines say so
+static bool EndedInFault(const std::filesystem::path& path, uintmax_t size)
+{
+    std::string tail(std::min<uintmax_t>(size, 32 * 1024), '\0');
+    std::ifstream file(path, std::ios::binary);
+    file.seekg(-(std::streamoff) tail.size(), std::ios::end);
+    file.read(tail.data(), tail.size());
+    return tail.contains("Device removed reason: ") || tail.contains("Crash: exception ");
 }
 
 void PrepareLogger()
@@ -138,15 +171,25 @@ void PrepareLogger()
 
                 // The last session's log stays as OptiScaler.previous.log: after a crash the player starts the game again,
                 // and the log that says why is the one this start would empty. A short log (a launcher, a start that went
-                // nowhere) does not push a session's out.
+                // nowhere) does not push a session's out. The last one that ended in a lost device or a crash stays as
+                // OptiScaler.crash.log too, however short, until the next one that does.
                 std::error_code ec;
-                if (const auto size = std::filesystem::file_size(logPath, ec); !ec && size > 128 * 1024)
+                const auto size = std::filesystem::file_size(logPath, ec);
+                const bool fault = !ec && EndedInFault(logPath, size);
+                if (!ec && (fault || size > 128 * 1024))
                 {
-                    auto previous = logPath;
+                    auto previous = logPath, crash = logPath;
                     previous.replace_extension(L".previous" + logPath.extension().wstring());
+                    crash.replace_extension(L".crash" + logPath.extension().wstring());
                     std::filesystem::rename(logPath, previous, ec);
+                    if (fault && !ec)
+                    {
+                        std::filesystem::remove(crash, ec);
+                        std::filesystem::create_hard_link(previous, crash, ec);
+                    }
                 }
 
+                wcsncpy_s(logFile, logPath.c_str(), _TRUNCATE);
                 auto file_sink = std::make_shared<spdlog::sinks::basic_file_sink_mt>(logPath, true);
                 file_sink->set_level(spdlog::level::level_enum::trace);
 #ifdef LOG_ASYNC

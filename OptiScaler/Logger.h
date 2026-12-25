@@ -3,6 +3,9 @@
 #include <ankerl/unordered_dense.h>
 
 void PrepareLogger();
+
+// One line straight into the log file, for an exception handler: the logger's lock may be held by the thread that crashed
+void LogCrash(DWORD code, const void* address);
 void CloseLogger();
 void WaitForEnter();
 

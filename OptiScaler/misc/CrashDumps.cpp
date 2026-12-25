@@ -2,6 +2,7 @@
 #include "CrashDumps.h"
 
 #include <Config.h>
+#include <Logger.h>
 #include <Util.h>
 #include <proxies/KernelBase_Proxy.h>
 #include <proxies/Kernel32_Proxy.h>
@@ -195,6 +196,7 @@ LONG CALLBACK CrashDumps::ExceptionHandler(EXCEPTION_POINTERS* info)
     }
 
     _lastCrashCode = code;
+    LogCrash(code, info->ExceptionRecord->ExceptionAddress);
     Write(L"crash", code, info);
 
     return EXCEPTION_CONTINUE_SEARCH;
