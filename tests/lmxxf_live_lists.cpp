@@ -1,6 +1,6 @@
 // NR switched on during the game (OptiScaler/dlssnr/submission/LiveLists.h): lists the game made before that, native,
-// record in two halves from their next Reset on, while other threads go on recording. Needs a D3D12 GPU; run it with
-// "debug" for the debug layer (Graphics Tools).
+// record in two halves from their next Reset on, while other threads go on recording. Run it with
+// "debug" for the debug layer (Graphics Tools), "warp" for Windows' software adapter.
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <d3d12.h>
@@ -130,7 +130,12 @@ struct Recorder
 
 int main(int argc, char** argv)
 {
-    const bool debug = argc > 1 && !std::strcmp(argv[1], "debug");
+    bool debug = false, warp = false;
+    for (int i = 1; i < argc; ++i)
+    {
+        debug |= !std::strcmp(argv[i], "debug");
+        warp |= !std::strcmp(argv[i], "warp");
+    }
     ID3D12InfoQueue* messages = nullptr;
     if (debug)
     {
@@ -142,7 +147,8 @@ int main(int argc, char** argv)
     IDXGIFactory6* factory = nullptr;
     IDXGIAdapter1* adapter = nullptr;
     Must(CreateDXGIFactory1(IID_PPV_ARGS(&factory)), "factory");
-    Must(factory->EnumAdapterByGpuPreference(0, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE, IID_PPV_ARGS(&adapter)),
+    Must(warp ? factory->EnumWarpAdapter(IID_PPV_ARGS(&adapter))
+              : factory->EnumAdapterByGpuPreference(0, DXGI_GPU_PREFERENCE_HIGH_PERFORMANCE, IID_PPV_ARGS(&adapter)),
          "adapter");
     Must(D3D12CreateDevice(adapter, D3D_FEATURE_LEVEL_12_0, IID_PPV_ARGS(&device)), "device");
     device->QueryInterface(IID_PPV_ARGS(&messages));
@@ -207,12 +213,17 @@ int main(int argc, char** argv)
         Check(!made1.wrong && made1.splits == 1, "and splits after its Reset (CreateCommandList1)");
 
         // The object is still the game's own
-        IUnknown* face = nullptr;
+        IUnknown *face = nullptr, *own = nullptr;
         ID3D12GraphicsCommandList* again = nullptr;
         Must(Logical(open.list)->QueryInterface(IID_PPV_ARGS(&again)), "QueryInterface");
         Must(open.list->QueryInterface(IID_PPV_ARGS(&face)), "QueryInterface");
-        Check(again == open.list && face == static_cast<IUnknown*>(open.list), "its interfaces are the native list's");
+        {
+            NativeScope native;
+            Must(open.list->QueryInterface(IID_PPV_ARGS(&own)), "QueryInterface");
+        }
+        Check(again == open.list && face == own, "its interfaces are the native list's");
         again->Release();
+        own->Release();
         face->Release();
 
         // State set before the cut reaches the second half; ClearState and a refused split

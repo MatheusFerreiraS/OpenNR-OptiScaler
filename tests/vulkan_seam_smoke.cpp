@@ -2,6 +2,10 @@
 #define VK_USE_PLATFORM_WIN32_KHR
 #include <vulkan/vulkan.h>
 #include <windows.h>
+#define _NO_CVCONST_H
+#include <dbghelp.h>
+#include "opti_config.h"
+#pragma comment(lib, "dbghelp.lib")
 
 #include <nvsdk_ngx_vk.h>
 
@@ -712,10 +716,11 @@ int Run(const std::string& label)
 }
 
 // The game's reset reaches the network whatever the frame it comes in (tools\test-nr-reset.cmd, whose runtime is
-// tests\nr_reset_runtime.cpp).
-int Resets()
+// tests\nr_reset_runtime.cpp). live: the game started with NR off, and it is switched on after 60 frames.
+int Resets(bool live)
 {
-    if (!LoadLibraryW(L"vulkan-1.dll") || !LoadLibraryW(L"OptiScaler.dll"))
+    const HMODULE opti = LoadLibraryW(L"vulkan-1.dll") ? LoadLibraryW(L"OptiScaler.dll") : nullptr;
+    if (!opti)
         return 1;
     Sleep(1000);
     if (!Setup() || !CreateFeature(960, 540))
@@ -746,6 +751,14 @@ int Resets()
         }
         return true;
     };
+    if (live)
+    {
+        for (int i = 0; i < 60; ++i)
+            play(false, true);
+        Check(!GetModuleHandleW(L"MochizukiNrRuntime.dll"), "no NR before it is switched on");
+        SetOptiConfig(opti, L"DlssNrEnabled", true);
+        Check(settle(), "switched on during the game: the NR runs");
+    }
     for (const bool reset : { true, false })
         for (const bool vectors : { true, false })
         {
@@ -834,7 +847,7 @@ int main(int argc, char** argv)
         return Compare(argv[2], argv[3]);
     if (mode == "reset")
     {
-        const int failed = Resets();
+        const int failed = Resets(argc > 2 && !std::strcmp(argv[2], "live"));
         std::fflush(stdout);
         TerminateProcess(GetCurrentProcess(), UINT(failed));
     }

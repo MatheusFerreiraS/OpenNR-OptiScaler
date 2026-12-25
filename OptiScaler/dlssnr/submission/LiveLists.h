@@ -14,7 +14,8 @@ namespace DlssNr::Submission::Live
 using List = ID3D12GraphicsCommandList10;
 
 inline std::shared_mutex g_mutex;
-inline std::unordered_map<const void*, CommandListProxy*> g_adopted;
+// Never destroyed: a game releases its lists after this module's own statics are gone.
+inline auto& g_adopted = *new std::unordered_map<const void*, CommandListProxy*>;
 inline std::atomic<uint64_t> g_epoch { 1 }; // moves with g_adopted, so a thread's last answer goes stale
 inline std::atomic<bool> g_armed { false };
 inline Hooks::PFN_CreateCommandList g_createCommandList = nullptr;
