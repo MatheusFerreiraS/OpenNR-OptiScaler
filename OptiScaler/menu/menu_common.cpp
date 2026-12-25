@@ -11495,9 +11495,9 @@ void MenuCommon::RenderOutputScalingSettings(RenderMenuContext& ctx)
             uint32_t targetHeight = (uint32_t) (currentFeature->DisplayHeight() * _ssRatio);
 
             if (currentFeature->GetUpscalerType() == Upscaler::OpenNrRr)
-                OpenNrRr::ScaledOutput(_ssRatio, currentFeature->RenderWidth(), currentFeature->RenderHeight(),
-                                       currentFeature->DisplayWidth(), currentFeature->DisplayHeight(), targetWidth,
-                                       targetHeight);
+                OpenNrRr::ScaledOutput(currentFeature->LowResMV(), _ssRatio, currentFeature->RenderWidth(),
+                                       currentFeature->RenderHeight(), currentFeature->DisplayWidth(),
+                                       currentFeature->DisplayHeight(), targetWidth, targetHeight);
             else if (currentFeature->GetUpscalerType() == Upscaler::OpenSr)
                 OpenSr::ScaledOutput(currentFeature->LowResMV() ? _ssRatio : 1.0f, currentFeature->RenderWidth(),
                                      currentFeature->RenderHeight(), currentFeature->DisplayWidth(),

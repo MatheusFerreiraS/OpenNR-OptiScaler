@@ -291,9 +291,9 @@ bool OpenNrRrFeatureVk::InitInternal(VkCommandBuffer InCmdBuffer, NVSDK_NGX_Para
     _maxRenderWidth = RenderWidth();
     _maxRenderHeight = RenderHeight();
 
-    if (Config::Instance()->OutputScalingEnabled.value_or_default() && (LowResMV() || RenderWidth() == DisplayWidth()))
-        OpenNrRr::ScaledOutput(Config::Instance()->OutputScalingMultiplier.value_or_default(), RenderWidth(), RenderHeight(),
-                               DisplayWidth(), DisplayHeight(), _targetWidth, _targetHeight);
+    if (Config::Instance()->OutputScalingEnabled.value_or_default())
+        OpenNrRr::ScaledOutput(LowResMV(), Config::Instance()->OutputScalingMultiplier.value_or_default(), RenderWidth(),
+                               RenderHeight(), DisplayWidth(), DisplayHeight(), _targetWidth, _targetHeight);
 
     const auto dataDir = (Util::DllPath().parent_path() / L"opennr-rr").wstring();
     const std::wstring dlssd = OpenNrRr::DlssdPath();

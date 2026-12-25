@@ -64,7 +64,8 @@ std::vector<const char*> NgxScalarKeys();
 // The loaded runtime's release, from its file version. Zero before it loads or without a version resource.
 feature_version RuntimeVersion();
 // Output Scaling's target with OpenRR: never under the render size, and within the sizes the runtime runs the network at.
-void ScaledOutput(float ratio, uint32_t renderWidth, uint32_t renderHeight, uint32_t displayWidth, uint32_t displayHeight,
+// The display's size with display-size motion vectors (lowResMV false), unless the render is at that size too.
+void ScaledOutput(bool lowResMV, float ratio, uint32_t renderWidth, uint32_t renderHeight, uint32_t displayWidth, uint32_t displayHeight,
                   uint32_t& width, uint32_t& height);
 // After a failure with Output Scaling's target over the display's size: Output Scaling off and the feature made again,
 // this frame skipped. The image is smaller than the target when Output Scaling was switched off after the feature was

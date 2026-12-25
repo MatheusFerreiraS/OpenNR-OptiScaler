@@ -804,7 +804,7 @@ std::string DenoisedNrStatus()
     return d.status;
 }
 
-void ScaledOutput(float ratio, uint32_t renderWidth, uint32_t renderHeight, uint32_t displayWidth, uint32_t displayHeight,
+void ScaledOutput(bool lowResMV, float ratio, uint32_t renderWidth, uint32_t renderHeight, uint32_t displayWidth, uint32_t displayHeight,
                   uint32_t& width, uint32_t& height)
 {
     width = displayWidth;
@@ -816,7 +816,7 @@ void ScaledOutput(float ratio, uint32_t renderWidth, uint32_t renderHeight, uint
     constexpr float maxSide = 10922.0f;
     const float w = float(displayWidth), h = float(displayHeight);
 
-    if (w < minWidth || w > maxSide || h > maxSide)
+    if ((!lowResMV && renderWidth != displayWidth) || w < minWidth || w > maxSide || h > maxSide)
         return;
 
     const float low = std::max({ renderWidth / w, renderHeight / h, minWidth / w });
@@ -950,9 +950,9 @@ bool OpenNrRrFeatureDx12::InitInternal(ID3D12GraphicsCommandList* InCommandList,
     _maxRenderWidth = RenderWidth();
     _maxRenderHeight = RenderHeight();
 
-    if (Config::Instance()->OutputScalingEnabled.value_or_default() && (LowResMV() || RenderWidth() == DisplayWidth()))
-        OpenNrRr::ScaledOutput(Config::Instance()->OutputScalingMultiplier.value_or_default(), RenderWidth(), RenderHeight(),
-                               DisplayWidth(), DisplayHeight(), _targetWidth, _targetHeight);
+    if (Config::Instance()->OutputScalingEnabled.value_or_default())
+        OpenNrRr::ScaledOutput(LowResMV(), Config::Instance()->OutputScalingMultiplier.value_or_default(), RenderWidth(),
+                               RenderHeight(), DisplayWidth(), DisplayHeight(), _targetWidth, _targetHeight);
 
     const auto dataDir = (Util::DllPath().parent_path() / L"opennr-rr").wstring();
     std::wstring dlssd;
