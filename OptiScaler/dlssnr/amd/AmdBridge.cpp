@@ -9,6 +9,7 @@
 #include "Foveation.h"
 #include "SceneCut.h"
 #include "ResidualStabilizer.h"
+#include "Divider.h"
 #include "DynamicScale.h"
 #include "PresentExperimental.h"
 #include "../person/PersonPartition.h"
@@ -140,6 +141,9 @@ auto& composition = Kept<AmdPreSr::RenoComposition>();
 uint64_t lastComposedSerial = 0;
 ULONGLONG lastComposedTick = 0;
 bool compositionFailed = false;
+// The before/after divider, last before SR. Made with the backend, used under frameMutex.
+auto& divider = Kept<AmdPreSr::DividerPass>();
+bool dividerFailed = false;
 // Person protection (NrPersonPartition) between the runtime and the stabilizer, lmxxf and mochizuki before SR, made
 // with the backend; the last Run it composed and when. Record and Idle under frameMutex; Submitted on the submitting
 // thread.
@@ -773,6 +777,7 @@ bool EnsureNgxHost(ID3D12Device* device, ID3D12CommandQueue* q, bool wanted)
         backendAdapter = adapter;
         stabilizer = std::make_unique<AmdPreSr::ResidualStabilizer>(device);
         composition = std::make_unique<AmdPreSr::RenoComposition>(device);
+        divider = std::make_unique<AmdPreSr::DividerPass>(device);
         sceneCut = std::make_unique<AmdPreSr::SceneCut>(device);
         person = std::make_unique<DlssNr::Person::Partition>(device);
         foveation = std::make_unique<AmdPreSr::Foveation::Passes>(device);
@@ -863,6 +868,7 @@ static DlssNr::Backend::Host* StartBackend(ID3D12Device* device, ID3D12CommandQu
     // Before the backend is published: InvalidateHistory reaches the stabilizer through it.
     stabilizer = std::make_unique<AmdPreSr::ResidualStabilizer>(device);
     composition = std::make_unique<AmdPreSr::RenoComposition>(device);
+    divider = std::make_unique<AmdPreSr::DividerPass>(device);
     sceneCut = std::make_unique<AmdPreSr::SceneCut>(device);
     person = std::make_unique<DlssNr::Person::Partition>(device);
     foveation = std::make_unique<AmdPreSr::Foveation::Passes>(device);
@@ -1660,6 +1666,20 @@ static bool Run(ID3D12GraphicsCommandList* cmd, NVSDK_NGX_Parameter* params, IFe
             neuralAt = GetTickCount64();
         }
     }
+    if (replacement && !afterUpscale && AmdPreSr::Divider::On() && !dividerFailed)
+    {
+        try
+        {
+            replacement = divider->Record(cmd, f, replacement);
+        }
+        catch (const std::exception& e)
+        {
+            dividerFailed = true;
+            LOG_ERROR("AMD pre-SR: the before/after divider is off for this session: {}", e.what());
+        }
+    }
+    else
+        divider->Idle();
     if (replacement && afterUpscale)
     {
         // Nothing is substituted here: the upscaler has already run. The caller writes this into
