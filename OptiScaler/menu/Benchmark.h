@@ -102,7 +102,6 @@ struct Run
 
     bool Settling(double now) const { return now - start < SettleMs; }
     double SecondsLeft(double now) const { return std::max(0.0, (start + SettleMs + RunMs - now) / 1000.0); }
-    bool FrameGen() const { return frameGen.on && !real.ms.empty(); }
     double ShownFps() const { return childFps > 0.0f ? childFps : shown.Fps(); }
     // "1024x576 - 1280x720 -> 2560x1440", with dynamic resolution
     std::string Resolution() const
@@ -114,7 +113,8 @@ struct Run
             out += std::format("{}x{} -> ", renderMax[0], renderMax[1]);
         return out + std::format("{}x{}", output[0], output[1]);
     }
-    const Frames& Real() const { return FrameGen() ? real : shown; }
+    // Empty when frame generation runs and nobody tells its frames from the game's
+    const Frames& Real() const { return frameGen.on ? real : shown; }
 };
 
 // What the modules cost a real frame
@@ -136,7 +136,15 @@ inline std::string Text(const Run& run)
     line("");
 
     const auto& real = run.Real();
-    if (run.FrameGen())
+    if (run.frameGen.on && real.ms.empty())
+    {
+        line(std::format("{:<12}{:>9}{:>9}", "", "shown", "real"));
+        line(std::format("{:<12}{:>9.1f}{:>9}", "FPS", run.ShownFps(), "?"));
+        line(std::format("{:<12}{:>9.1f}{:>9}", "1% low", run.shown.Low1(), "?"));
+        line(std::format("{:<12}{:>9.2f}{:>9}", "Frame ms", 1000.0 / run.ShownFps(), "?"));
+        line("Real frames not measured");
+    }
+    else if (run.frameGen.on)
     {
         line(std::format("{:<12}{:>9}{:>9}", "", "shown", "real"));
         line(std::format("{:<12}{:>9.1f}{:>9.1f}", "FPS", run.ShownFps(), real.Fps()));

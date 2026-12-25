@@ -14596,24 +14596,26 @@ void MenuCommon::RenderBenchmark(RenderMenuContext& ctx)
                 ImGui::TextUnformatted(text.c_str());
             };
             const auto& real = bench.Real();
-            const bool both = bench.FrameGen();
+            const bool both = bench.frameGen.on;
 
             ImGui::TextDisabled("%s", bench.Resolution().c_str());
             if (ImGui::BeginTable("benchmarkFps", both ? 3 : 2, ImGuiTableFlags_SizingFixedFit))
             {
-                auto row = [&](const char* label, const std::string& shown, const std::string& game)
+                auto row = [&](const char* label, const std::string& shown, const std::string& own)
                 {
                     cell(label);
                     if (both)
                         cell(shown);
-                    cell(game);
+                    cell(own);
                 };
                 if (both)
                     row("", "Displayed", "Game");
-                row("FPS", StrFmt("%.1f", bench.ShownFps()), StrFmt("%.1f", real.Fps()));
+                auto game = [&](const char* format, double value)
+                { return real.ms.empty() ? std::string("not measured") : StrFmt(format, value); };
+                row("FPS", StrFmt("%.1f", bench.ShownFps()), game("%.1f", real.Fps()));
                 row("1% low", bench.childFps > 0.0f ? "-" : StrFmt("%.1f", bench.shown.Low1()),
-                    StrFmt("%.1f", real.Low1()));
-                row("Frame Time", StrFmt("%.2f ms", 1000.0 / bench.ShownFps()), StrFmt("%.2f ms", real.Mean()));
+                    game("%.1f", real.Low1()));
+                row("Frame Time", StrFmt("%.2f ms", 1000.0 / bench.ShownFps()), game("%.2f ms", real.Mean()));
                 ImGui::EndTable();
             }
 
@@ -14675,7 +14677,6 @@ void MenuCommon::RenderBenchmark(RenderMenuContext& ctx)
     if (ctx.config->UseHQFont.value_or_default())
         ImGui::PopFontSize();
 }
-
 
 void MenuCommon::RenderMainMenuBottomBar(RenderMenuContext& ctx)
 {
