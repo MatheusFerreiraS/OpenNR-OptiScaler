@@ -15,6 +15,10 @@ bool Checked();
 std::string Reason();
 // A failure this session: OpenRR stays off until the game restarts, so the fallback never returns to it.
 void Block(const std::string& why);
+// The runtime's Create failed. What it does not support (an old driver) is kept in its own words.
+void CreateFailed(int32_t rc, const std::string& error);
+// The feature did not start: OpenRR is off for the session and a notification says so.
+void InitFailed();
 // The running context's state, for the menu. False without one.
 bool Info(OnrRrInfo& info);
 // Whether the game's lists are OptiScaler's split proxies, set up at launch when an NR runtime that splits them or

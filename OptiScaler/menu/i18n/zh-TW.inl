@@ -2179,6 +2179,7 @@
 { "small-optimized", "small-optimized" },
 { "state unknown", "狀態不明" },
 { "stutter and a lower base frame rate. Close it for the best results.", "卡頓，並降低基礎影格率。關閉它可獲得最佳效果。" },
+{ "the AMD driver ({}) is too old for OpenRR: install Adrenalin {} or newer", "AMD 驅動程式 ({}) 對 OpenRR 來說太舊：請安裝 Adrenalin {} 或更新版本" },
 { "the D3D12 device was removed; NR is off", "D3D12 裝置已被移除；NR 已關閉" },
 { "the driver", "驅動程式" },
 { "the frame that timed out finished; NR goes on", "逾時的影格已完成；NR 繼續執行" },

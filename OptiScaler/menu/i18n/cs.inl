@@ -2179,6 +2179,7 @@
 { "small-optimized", "small-optimized" },
 { "state unknown", "stav neznámý" },
 { "stutter and a lower base frame rate. Close it for the best results.", "záseky a nižší základní snímkovou frekvenci. Pro nejlepší výsledek ho zavři." },
+{ "the AMD driver ({}) is too old for OpenRR: install Adrenalin {} or newer", "ovladač AMD ({}) je pro OpenRR příliš starý: nainstalujte Adrenalin {} nebo novější" },
 { "the D3D12 device was removed; NR is off", "zařízení D3D12 bylo odebráno; NR je vypnuté" },
 { "the driver", "ovladač" },
 { "the frame that timed out finished; NR goes on", "opožděný snímek skončil; NR pokračuje" },

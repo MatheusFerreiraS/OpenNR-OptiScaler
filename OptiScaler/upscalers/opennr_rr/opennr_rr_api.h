@@ -66,6 +66,10 @@ extern "C" {
 #define ONR_RR_ABI_VERSION_4 4
 #define ONR_RR_ABI_VERSION_5 5
 
+// GetLastError of a Create on a driver from before the ACO records (ONR_RR_UNSUPPORTED). 26.11.2 is the oldest one the
+// runtime is known to run on.
+#define ONR_RR_OLD_DRIVER "the AMD driver (%s) is too old for OpenRR: install Adrenalin 26.11.2 or newer"
+
 enum OnrRrResult {
     ONR_RR_OK = 0,
     ONR_RR_INVALID_ARGUMENT = -1,

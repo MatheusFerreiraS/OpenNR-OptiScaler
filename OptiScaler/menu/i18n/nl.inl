@@ -2179,6 +2179,7 @@
 { "small-optimized", "small-optimized" },
 { "state unknown", "status onbekend" },
 { "stutter and a lower base frame rate. Close it for the best results.", "stutter en een lagere basis-framerate. Sluit het voor de beste resultaten." },
+{ "the AMD driver ({}) is too old for OpenRR: install Adrenalin {} or newer", "het AMD-stuurprogramma ({}) is te oud voor OpenRR: installeer Adrenalin {} of nieuwer" },
 { "the D3D12 device was removed; NR is off", "het D3D12-apparaat is verwijderd; NR staat uit" },
 { "the driver", "de driver" },
 { "the frame that timed out finished; NR goes on", "het frame met de time-out is klaar; NR gaat verder" },

@@ -2179,6 +2179,7 @@
 { "small-optimized", "small-optimized" },
 { "state unknown", "trạng thái không rõ" },
 { "stutter and a lower base frame rate. Close it for the best results.", "giật và frame rate gốc thấp hơn. Hãy đóng nó để có kết quả tốt nhất." },
+{ "the AMD driver ({}) is too old for OpenRR: install Adrenalin {} or newer", "driver AMD ({}) quá cũ đối với OpenRR: hãy cài Adrenalin {} trở lên" },
 { "the D3D12 device was removed; NR is off", "thiết bị D3D12 đã bị gỡ; NR đang tắt" },
 { "the driver", "driver" },
 { "the frame that timed out finished; NR goes on", "khung hình quá thời gian đã xong; NR tiếp tục" },

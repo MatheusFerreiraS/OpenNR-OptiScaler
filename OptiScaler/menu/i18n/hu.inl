@@ -2179,6 +2179,7 @@
 { "small-optimized", "small-optimized" },
 { "state unknown", "ismeretlen állapot" },
 { "stutter and a lower base frame rate. Close it for the best results.", "akadozás és alacsonyabb alap képkockasebesség. A legjobb eredményért zárd be." },
+{ "the AMD driver ({}) is too old for OpenRR: install Adrenalin {} or newer", "az AMD-illesztőprogram ({}) túl régi az OpenRR-hez: telepítsd az Adrenalin {} vagy újabb verzióját" },
 { "the D3D12 device was removed; NR is off", "a D3D12-eszköz el lett távolítva; az NR ki van kapcsolva" },
 { "the driver", "a driver" },
 { "the frame that timed out finished; NR goes on", "az időtúllépéses képkocka elkészült; az NR folytatódik" },

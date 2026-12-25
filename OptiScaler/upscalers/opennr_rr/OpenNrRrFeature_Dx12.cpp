@@ -8,6 +8,7 @@
 #include <nvsdk_ngx_defs_dlssd.h>
 #include <misc/IdentifyGpu.h>
 #include <imgui/ImGuiNotify.hpp>
+#include <menu/i18n/MenuLocale.h>
 #include <dlssnr/backend/LmxxfEvaluateCut.h>
 #include <dlssnr/backend/LmxxfBackend.h>
 #include <dlssnr/backend/mochizuki_runtime/MochizukiNrControls.h>
@@ -55,6 +56,7 @@ bool s_usable = false;
 LUID s_luid {};
 std::string s_reason;
 std::string s_blocked;
+bool s_refused = false; // s_blocked is the runtime's own word on this PC (its driver), for the player
 std::wstring s_dlssdPath;
 void* s_infoContext = nullptr;
 
@@ -629,6 +631,28 @@ void Block(const std::string& why)
     s_usable = false;
 }
 
+void CreateFailed(int32_t rc, const std::string& error)
+{
+    if (rc != ONR_RR_UNSUPPORTED || error.empty())
+        return Block(std::format("Create failed ({})", error));
+
+    std::lock_guard lock(s_mutex);
+    s_blocked = error;
+    s_refused = true;
+    s_usable = false;
+}
+
+void InitFailed()
+{
+    Block("it did not initialise");
+
+    if (s_refused)
+        ImGui::InsertNotification(
+            { ImGuiToastType::Warning, 20000, "OpenRR: %s", MenuLocale::Status(Reason()).c_str() });
+    else
+        ImGui::InsertNotification({ ImGuiToastType::Warning, 10000, "OpenRR did not start, see the log" });
+}
+
 bool Info(OnrRrInfo& info)
 {
     std::lock_guard lock(s_mutex);
@@ -955,7 +979,7 @@ bool OpenNrRrFeatureDx12::InitInternal(ID3D12GraphicsCommandList* InCommandList,
     {
         const auto error = RuntimeError();
         LOG_ERROR("OpenRR: Create rc={}: {}", rc, error);
-        OpenNrRr::Block(std::format("Create failed ({})", error));
+        OpenNrRr::CreateFailed(rc, error);
         _context = nullptr;
         return false;
     }

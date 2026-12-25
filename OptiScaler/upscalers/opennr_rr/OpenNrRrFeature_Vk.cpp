@@ -332,7 +332,7 @@ bool OpenNrRrFeatureVk::InitInternal(VkCommandBuffer InCmdBuffer, NVSDK_NGX_Para
     {
         const auto error = OpenNrRr::LastError();
         LOG_ERROR("OpenRR Vulkan: Create rc={}: {}", rc, error);
-        OpenNrRr::Block(std::format("Create failed ({})", error));
+        OpenNrRr::CreateFailed(rc, error);
         _context = nullptr;
         return false;
     }

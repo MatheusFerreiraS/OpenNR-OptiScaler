@@ -859,9 +859,8 @@ static NVSDK_NGX_Result TryCreateOptiFeature(ID3D12GraphicsCommandList* InCmdLis
         // OpenRR falls back to the provider Ray Reconstruction would have had without it
         else if (upscalerBackend == Upscaler::OpenNrRr)
         {
-            OpenNrRr::Block("it did not initialise");
+            OpenNrRr::InitFailed();
             newBackend = FfxApiProxy::IsDenoiserApiImplementedDx12() ? Upscaler::FSR_RR : Upscaler::FSR21;
-            ImGui::InsertNotification({ ImGuiToastType::Warning, 10000, "OpenRR did not start, see the log" });
             Dx12Contexts[handleId].featureKey = newBackend;
             state.changeBackend[handleId] = true;
         }

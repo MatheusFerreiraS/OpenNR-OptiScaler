@@ -2179,6 +2179,7 @@
 { "small-optimized", "small-optimized" },
 { "state unknown", "būsena nežinoma" },
 { "stutter and a lower base frame rate. Close it for the best results.", "trūkčiojimą ir mažesnį bazinį kadrų dažnį. Uždarykite jį geriausiam rezultatui." },
+{ "the AMD driver ({}) is too old for OpenRR: install Adrenalin {} or newer", "AMD tvarkyklė ({}) per sena OpenRR: įdiekite Adrenalin {} arba naujesnę" },
 { "the D3D12 device was removed; NR is off", "D3D12 įrenginys pašalintas; NR išjungtas" },
 { "the driver", "tvarkyklė" },
 { "the frame that timed out finished; NR goes on", "vėlavęs kadras baigtas; NR tęsia" },

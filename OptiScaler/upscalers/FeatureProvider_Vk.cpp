@@ -357,9 +357,8 @@ bool FeatureProvider_Vk::ChangeFeature(Upscaler upscaler, VkInstance instance, V
 
             if (backend == Upscaler::OpenNrRr)
             {
-                OpenNrRr::Block("it did not initialise");
+                OpenNrRr::InitFailed();
                 backend = Upscaler::FSR22;
-                ImGui::InsertNotification({ ImGuiToastType::Warning, 10000, "OpenRR did not start, see the log" });
             }
             else if (backend == Upscaler::OpenSr)
             {

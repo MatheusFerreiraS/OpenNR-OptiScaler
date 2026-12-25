@@ -2179,6 +2179,7 @@
 { "small-optimized", "small-optimized" },
 { "state unknown", "stanje nepoznato" },
 { "stutter and a lower base frame rate. Close it for the best results.", "trzanje i niži osnovni broj sličica. Zatvori ga za najbolje rezultate." },
+{ "the AMD driver ({}) is too old for OpenRR: install Adrenalin {} or newer", "AMD-ov upravljački program ({}) prestar je za OpenRR: instalirajte Adrenalin {} ili noviji" },
 { "the D3D12 device was removed; NR is off", "D3D12 uređaj je uklonjen; NR je isključen" },
 { "the driver", "driver" },
 { "the frame that timed out finished; NR goes on", "zakašnjeli okvir je završio; NR nastavlja" },

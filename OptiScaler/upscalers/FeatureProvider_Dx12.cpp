@@ -448,10 +448,9 @@ bool FeatureProvider_Dx12::ChangeFeature(Upscaler upscaler, ID3D12Device* device
             }
             else if (backend == Upscaler::OpenNrRr)
             {
-                OpenNrRr::Block("it did not initialise");
+                OpenNrRr::InitFailed();
                 backend = FfxApiProxy::IsDenoiserApiImplementedDx12() ? Upscaler::FSR_RR : Upscaler::FSR21;
                 contextData->featureKey = backend;
-                ImGui::InsertNotification({ ImGuiToastType::Warning, 10000, "OpenRR did not start, see the log" });
             }
             else if (rayReconstruction && backend == Upscaler::DLSSD)
             {

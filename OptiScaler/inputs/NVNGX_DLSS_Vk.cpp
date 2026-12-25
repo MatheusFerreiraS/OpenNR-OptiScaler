@@ -999,8 +999,7 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_VULKAN_CreateFeature1(VkDevice InDevice
         if (!inited && deviceContext->GetUpscalerType() == Upscaler::OpenNrRr)
         {
             LOG_ERROR("OpenRR did not initialise on Vulkan, Ray Reconstruction goes to DLSSD / FSR 2.2");
-            OpenNrRr::Block("it did not initialise");
-            ImGui::InsertNotification({ ImGuiToastType::Warning, 10000, "OpenRR did not start, see the log" });
+            OpenNrRr::InitFailed();
 
             if (FeatureProvider_Vk::GetFeature(Upscaler::DLSSD, handleId, InParameters, &VkContexts[handleId].feature))
             {

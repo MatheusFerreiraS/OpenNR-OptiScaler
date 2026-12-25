@@ -2179,6 +2179,7 @@
 { "small-optimized", "small-optimized" },
 { "state unknown", "durum bilinmiyor" },
 { "stutter and a lower base frame rate. Close it for the best results.", "takılmaya ve daha düşük temel kare hızına yol açar. En iyi sonuç için kapatın." },
+{ "the AMD driver ({}) is too old for OpenRR: install Adrenalin {} or newer", "AMD sürücüsü ({}) OpenRR için çok eski: Adrenalin {} veya daha yenisini yükleyin" },
 { "the D3D12 device was removed; NR is off", "D3D12 aygıtı kaldırıldı; NR kapalı" },
 { "the driver", "sürücü" },
 { "the frame that timed out finished; NR goes on", "zaman aşımına uğrayan kare bitti; NR devam ediyor" },

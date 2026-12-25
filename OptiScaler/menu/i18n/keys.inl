@@ -2184,6 +2184,7 @@
 "small-optimized",
 "state unknown",
 "stutter and a lower base frame rate. Close it for the best results.",
+"the AMD driver ({}) is too old for OpenRR: install Adrenalin {} or newer",
 "the D3D12 device was removed; NR is off",
 "the driver",
 "the frame that timed out finished; NR goes on",

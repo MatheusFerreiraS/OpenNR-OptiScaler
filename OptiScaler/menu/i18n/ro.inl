@@ -2179,6 +2179,7 @@
 { "small-optimized", "small-optimized" },
 { "state unknown", "stare necunoscută" },
 { "stutter and a lower base frame rate. Close it for the best results.", "sacadări și o rată de cadre de bază mai mică. Închide-l pentru cele mai bune rezultate." },
+{ "the AMD driver ({}) is too old for OpenRR: install Adrenalin {} or newer", "driverul AMD ({}) este prea vechi pentru OpenRR: instalează Adrenalin {} sau mai nou" },
 { "the D3D12 device was removed; NR is off", "dispozitivul D3D12 a fost eliminat; NR e oprit" },
 { "the driver", "driverul" },
 { "the frame that timed out finished; NR goes on", "cadrul întârziat s-a terminat; NR continuă" },

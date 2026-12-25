@@ -2179,6 +2179,7 @@
 { "small-optimized", "small-optimized" },
 { "state unknown", "stato sconosciuto" },
 { "stutter and a lower base frame rate. Close it for the best results.", "stuttering e un frame rate di base più basso. Chiudilo per i risultati migliori." },
+{ "the AMD driver ({}) is too old for OpenRR: install Adrenalin {} or newer", "il driver AMD ({}) è troppo vecchio per OpenRR: installa Adrenalin {} o più recente" },
 { "the D3D12 device was removed; NR is off", "il dispositivo D3D12 è stato rimosso; l'NR è disattivato" },
 { "the driver", "il driver" },
 { "the frame that timed out finished; NR goes on", "il fotogramma in timeout è finito; l'NR riprende" },

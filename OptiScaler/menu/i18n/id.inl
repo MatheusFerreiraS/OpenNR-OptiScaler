@@ -2179,6 +2179,7 @@
 { "small-optimized", "small-optimized" },
 { "state unknown", "status tidak diketahui" },
 { "stutter and a lower base frame rate. Close it for the best results.", "stutter dan base frame rate lebih rendah. Tutup untuk hasil terbaik." },
+{ "the AMD driver ({}) is too old for OpenRR: install Adrenalin {} or newer", "driver AMD ({}) terlalu lama untuk OpenRR: instal Adrenalin {} atau yang lebih baru" },
 { "the D3D12 device was removed; NR is off", "perangkat D3D12 dilepas; NR mati" },
 { "the driver", "driver" },
 { "the frame that timed out finished; NR goes on", "frame yang melewati batas waktu sudah selesai; NR lanjut" },

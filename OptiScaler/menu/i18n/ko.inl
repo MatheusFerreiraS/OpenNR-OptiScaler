@@ -2179,6 +2179,7 @@
 { "small-optimized", "small-optimized" },
 { "state unknown", "상태 알 수 없음" },
 { "stutter and a lower base frame rate. Close it for the best results.", "기본 프레임 레이트 저하를 일으킵니다. 최상의 결과를 위해 닫으세요." },
+{ "the AMD driver ({}) is too old for OpenRR: install Adrenalin {} or newer", "AMD 드라이버({})가 OpenRR에 너무 오래되었습니다: Adrenalin {} 이상을 설치하세요" },
 { "the D3D12 device was removed; NR is off", "D3D12 장치가 제거됨. NR 꺼짐" },
 { "the driver", "드라이버" },
 { "the frame that timed out finished; NR goes on", "시간 초과된 프레임이 끝남. NR 계속 실행" },

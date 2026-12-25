@@ -2179,6 +2179,7 @@
 { "small-optimized", "small-optimized" },
 { "state unknown", "ไม่ทราบสถานะ" },
 { "stutter and a lower base frame rate. Close it for the best results.", "อาการกระตุกและ frame rate พื้นฐานต่ำลง ปิดมันเพื่อผลลัพธ์ที่ดีที่สุด" },
+{ "the AMD driver ({}) is too old for OpenRR: install Adrenalin {} or newer", "ไดรเวอร์ AMD ({}) เก่าเกินไปสำหรับ OpenRR: ติดตั้ง Adrenalin {} หรือใหม่กว่า" },
 { "the D3D12 device was removed; NR is off", "อุปกรณ์ D3D12 ถูกถอดออก NR ปิดอยู่" },
 { "the driver", "ไดรเวอร์" },
 { "the frame that timed out finished; NR goes on", "เฟรมที่หมดเวลาเสร็จแล้ว NR ทำงานต่อ" },

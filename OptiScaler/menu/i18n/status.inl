@@ -31,6 +31,7 @@
 "needs NrBackend=mochizuki",
 "MochizukiPlacement runs NR elsewhere",
 "NR is off",
+"the AMD driver ({}) is too old for OpenRR: install Adrenalin {} or newer",
 // NR
 "AMD pre-SR: idle",
 "AMD pre-SR: not initialized",

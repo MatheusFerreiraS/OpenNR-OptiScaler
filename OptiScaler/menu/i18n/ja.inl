@@ -2179,6 +2179,7 @@
 { "small-optimized", "small-optimized" },
 { "state unknown", "状態不明" },
 { "stutter and a lower base frame rate. Close it for the best results.", "スタッターとベースフレームレート低下の原因に。終了がおすすめです。" },
+{ "the AMD driver ({}) is too old for OpenRR: install Adrenalin {} or newer", "AMD ドライバー ({}) は OpenRR には古すぎます: Adrenalin {} 以降をインストールしてください" },
 { "the D3D12 device was removed; NR is off", "D3D12 デバイスが失われました。NR はオフです" },
 { "the driver", "ドライバー" },
 { "the frame that timed out finished; NR goes on", "タイムアウトしたフレームが完了しました。NR を続けます" },
