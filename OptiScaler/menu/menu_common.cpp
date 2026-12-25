@@ -9,6 +9,7 @@
 #include <cfloat>
 
 #include <dlssnr/DlssNr.h>
+#include <dlssnr/DlssNrFeature_Vk.h>
 #include <dlssnr/amd/AmdBridge.h>
 #include <dlssnr/amd/AmdPreSr.h>
 #include <dlssnr/amd/ChildFgSettings.h>
@@ -3015,7 +3016,8 @@ static bool NrCompareTagsShown()
 {
     auto* config = Config::Instance();
     return config->DlssNrCompareTags.value_or_default() &&
-           (NrDividerShown() || (config->DlssNrCompare.value_or_default() != 0 && DlssNr::IsRunning()));
+           (NrDividerShown() || (config->DlssNrCompare.value_or_default() != 0 &&
+                                (DlssNr::IsRunning() || DlssNr::IsRunningVk())));
 }
 
 void MenuCommon::BeginMenuFrameIfNeeded(RenderMenuContext& ctx)
