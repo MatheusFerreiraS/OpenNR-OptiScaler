@@ -14333,6 +14333,25 @@ static std::string GpuDriverVersion(const std::string& gpu)
     return {};
 }
 
+// The game's executable: the window's, as a 32-bit game's frames come through our host (tools/dx9-x86)
+static std::string BenchmarkGame(HWND window)
+{
+    std::string game = State::Instance().gameExe;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(window, &pid);
+    if (pid == 0 || pid == GetCurrentProcessId())
+        return game;
+    if (HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid))
+    {
+        wchar_t path[MAX_PATH] {};
+        DWORD size = MAX_PATH;
+        if (QueryFullProcessImageNameW(process, 0, path, &size))
+            game = wstring_to_string(std::filesystem::path(path).filename().wstring());
+        CloseHandle(process);
+    }
+    return game;
+}
+
 static std::string BenchmarkUpscaler(IFeature* feature, Config* config)
 {
     std::string name = NameWithVersion(feature);
@@ -14399,7 +14418,7 @@ void MenuCommon::StartBenchmark(RenderMenuContext& ctx)
     bench.phase = Benchmark::Phase::Running;
     bench.start = bench.last = ctx.now;
     bench.version = BuildInfo::ProductVersion();
-    bench.game = state.gameExe;
+    bench.game = BenchmarkGame(_handle);
     bench.api = std::string(ApiName(GameApi(state))) + (IdentifyGpu::gameUsesDxvk()          ? ", DXVK"
                                                         : IdentifyGpu::gameUsesVkd3dProton() ? ", VKD3D"
                                                                                              : "");
