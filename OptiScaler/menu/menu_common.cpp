@@ -9,12 +9,16 @@
 #include <cfloat>
 
 #include <dlssnr/DlssNr.h>
+#include <dlssnr/DlssNrFeature_Vk.h>
 #include <dlssnr/amd/AmdBridge.h>
 #include <dlssnr/amd/AmdPreSr.h>
 #include <dlssnr/amd/ChildFgSettings.h>
 #include <dlssnr/backend/Selector.h>
+#include <dlssnr/backend/LmxxfBackend.h>
+#include <dlssnr/backend/mochizuki_runtime/MochizukiNrControls.h>
 #include "PresentRateMeter.h"
 #include "HwMonitor.h"
+#include "Benchmark.h"
 #include <inputs/FG/XeFG_Inputs_Dx12.h>
 
 #include "input/input_system.h"
@@ -66,6 +70,7 @@
 
 #include <mutex>
 #include <cstdarg>
+#include <fstream>
 #include <sstream>
 
 #include <array>
@@ -2656,6 +2661,13 @@ struct MenuCommon::RenderMenuContext
 
 static std::string splashMessage;
 
+static Benchmark::Run bench;
+static bool BenchmarkShown(double now, bool menuVisible)
+{
+    return bench.phase == Benchmark::Phase::Running ||
+           (bench.phase != Benchmark::Phase::Idle && (menuVisible || now - bench.start < Benchmark::ShownMs));
+}
+
 void MenuCommon::UpdateRenderTiming(RenderMenuContext& ctx)
 {
     auto& state = ctx.state;
@@ -3019,7 +3031,7 @@ void MenuCommon::BeginMenuFrameIfNeeded(RenderMenuContext& ctx)
 
     if ((!config->DisableSplash.value_or_default() && now > splashStart && now < splashLimit) ||
         config->ShowFps.value_or_default() || _isVisible || ImGui::notifications.size() > 0 || scanIndicator ||
-        NrBadgeShown() ||
+        NrBadgeShown() || BenchmarkShown(now, _isVisible) ||
         (config->DlssNrCompare.value_or_default() != 0 && config->DlssNrCompareTags.value_or_default()))
     {
         if (!_isUWP)
@@ -3167,7 +3179,7 @@ void MenuCommon::UpdateFrameTimeAverages(RenderMenuContext& ctx)
     averageFrameTime = 0.0f;
     averageUpscalerFT = 0.0f;
 
-    if (config->ShowFps.value_or_default() || _isVisible)
+    if (config->ShowFps.value_or_default() || _isVisible || bench.phase == Benchmark::Phase::Running)
     {
         float frameCnt = 0;
         frameTime = 0;
@@ -3196,8 +3208,14 @@ void MenuCommon::UpdateFrameTimeAverages(RenderMenuContext& ctx)
         float lastFT = static_cast<float>(state.frameTimes.empty() ? 0.0f : state.frameTimes.back());
         float lastUT = static_cast<float>(state.upscaleTimes.empty() ? 0.0f : state.upscaleTimes.back());
 
-        if (!fgOutputPresentRate.TakeIntervals([](double ms) { gFrameTimes.Push(static_cast<float>(ms)); }))
-            gFrameTimes.Push(lastFT);
+        auto push = [](double ms)
+        {
+            gFrameTimes.Push(static_cast<float>(ms));
+            if (bench.phase == Benchmark::Phase::Running)
+                bench.shown.Add(ms);
+        };
+        if (!fgOutputPresentRate.TakeIntervals(push))
+            push(lastFT);
 
         gUpscalerTimes.Push(lastUT);
         gNeuralTimes.Push(DlssNr::AmdBridge::NeuralMsLast());
@@ -14180,7 +14198,9 @@ void MenuCommon::RenderMainMenuGraphs(RenderMenuContext& ctx)
 
     const float plotW = ImGui::GetFontSize() * 4.0f, plotH = ImGui::GetTextLineHeight();
     const float gap = ImGui::GetFontSize() * 1.5f;
-    const float right = ImGui::GetContentRegionAvail().x;
+    const float buttonW = ImGui::CalcTextSize("Benchmark").x + style.FramePadding.x * 2.0f;
+    const float buttonX = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - buttonW;
+    const float right = ImGui::GetContentRegionAvail().x - buttonW - gap;
     float used = 0.0f;
     ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(1.0f, 1.0f));
@@ -14277,6 +14297,383 @@ void MenuCommon::RenderMainMenuGraphs(RenderMenuContext& ctx)
         item("NR", "##neural", calmNeural);
     ImGui::PopStyleVar();
     ImGui::PopStyleColor();
+
+    ImGui::SameLine(buttonX);
+    ImGui::BeginDisabled(bench.phase == Benchmark::Phase::Running);
+    if (ImGui::SmallButton("Benchmark"))
+        StartBenchmark(ctx);
+    ImGui::EndDisabled();
+    ShowTooltip("Closes the menu and measures the scene for 10 seconds: frame rate and the GPU time of the\n"
+                "upscaler, NR and frame generation, as they are set. It changes no setting. The result comes up on\n"
+                "the screen; open the menu again to copy it for Discord or save it.");
+}
+
+// The benchmark (Benchmark.h): it measures what runs and changes no setting, so there is nothing to put back however a
+// run ends.
+
+// "26.11.2 (32.0.32029.2010)" of the display driver behind the adapter, empty when Windows has none under that name
+static std::string GpuDriverVersion(const std::string& gpu)
+{
+    const std::string displays = "SYSTEM\\CurrentControlSet\\Control\\Class\\{4d36e968-e325-11ce-bfc1-08002be10318}\\";
+    for (int i = 0; i < 16; i++)
+    {
+        const std::string key = displays + std::format("{:04}", i);
+        auto read = [&](const char* name)
+        {
+            char text[128] {};
+            DWORD size = sizeof(text);
+            RegGetValueA(HKEY_LOCAL_MACHINE, key.c_str(), name, RRF_RT_REG_SZ, nullptr, text, &size);
+            return std::string(text);
+        };
+        if (read("DriverDesc") != gpu)
+            continue;
+        const auto version = read("DriverVersion"), radeon = read("RadeonSoftwareVersion");
+        return radeon.empty() ? version : radeon + " (" + version + ")";
+    }
+    return {};
+}
+
+static std::string BenchmarkUpscaler(IFeature* feature, Config* config)
+{
+    std::string name = NameWithVersion(feature);
+    if (feature->GetUpscalerType() == Upscaler::OpenSr)
+    {
+        const uint32_t preset = OpenSr::PresetFromConfig();
+        name += " preset ";
+        name += preset == OSR_PRESET_M ? "M" : preset == OSR_PRESET_L ? "L" : "K";
+    }
+    else if (feature->GetUpscalerType() == Upscaler::OpenNrRr)
+    {
+        name += " " + config->OpenNrRrMode.value_or_default();
+        if (OnrRrInfo info {}; !Util::IsWine() && OpenNrRr::Info(info))
+            name += info.compiler != 0 ? " ACO" : " LLPC";
+    }
+    return name;
+}
+
+static std::string BenchmarkNeural(Config* config)
+{
+    std::string name = DlssNr::AmdBridge::NeuralRuntime();
+    uint32_t passes = config->DlssNrPasses.value_or_default();
+    if (name.empty())
+        name = "DLSS NR";
+    if (MochizukiNrInfo info {}; DlssNr::Backend::LmxxfBackend::MochizukiInfo(info) && info.model_w != 0)
+    {
+        name += info.optimized ? " CC_SILVER_AARDWOLD_OPTIMIZED" : info.experimental ? " CC_SMALL_FP8_OPTIMIZED"
+                : config->MochizukiOriginalModel.value_or_default() ? " CC_SILVER_AARDWOLD" : " CC_SMALL_FP8";
+        name += std::format(" {}x{}", info.model_w, info.model_h);
+        passes = info.max_passes;
+    }
+    return name + (passes == 1 ? ", 1 pass" : std::format(", {} passes", passes));
+}
+
+// Generated frames per game frame, 0 while no frame generation runs
+static uint32_t BenchmarkGenerated(State& state)
+{
+    if (AmdPresentExperimental::childFgShown)
+        return AmdPresentExperimental::childFgInterpolated.load();
+    if (state.GameDlssgBlocksOwnFG())
+        return state.GameDlssgGenerating() ? state.dlssgLastSetFrames : 0;
+    // OpenFG's pacer under the FFX swapchain: the multiplier it presents
+    const uint32_t generated = std::max(FGGeneratedFrames(state).value_or(0), 0);
+    return generated > 0 && OpenFG::PacerFed() && OpenFG::PacerOwnFrames() > 0 ? OpenFG::PacerOwnFrames() : generated;
+}
+
+static std::string BenchmarkFrameGen(State& state)
+{
+    if (AmdPresentExperimental::childFgShown)
+        return "XeFG";
+    if (state.GameDlssgBlocksOwnFG())
+        return "Game DLSS-FG";
+    if (state.activeFgOutput != FGOutput::FlipMeter && state.activeFgNvngx != FGNvngxReplacement::None)
+        return NvngxFgName(state);
+    auto fg = state.CurrentFG();
+    return fg != nullptr ? fg->Name() : "";
+}
+
+void MenuCommon::StartBenchmark(RenderMenuContext& ctx)
+{
+    auto& state = ctx.state;
+
+    bench = {};
+    bench.phase = Benchmark::Phase::Running;
+    bench.start = bench.last = ctx.now;
+    bench.version = BuildInfo::ProductVersion();
+    bench.game = state.gameExe;
+    bench.api = std::string(ApiName(GameApi(state))) + (IdentifyGpu::gameUsesDxvk()          ? ", DXVK"
+                                                        : IdentifyGpu::gameUsesVkd3dProton() ? ", VKD3D"
+                                                                                             : "");
+    bench.gpu = ctx.primaryGpu->name;
+    bench.driver = GpuDriverVersion(bench.gpu);
+    bench.upscaler.label = "Upscaler";
+    bench.neural.label = "NR";
+    bench.frameGen.label = "Frame Gen";
+
+    // As its key: the menu closes, the game gets its input back
+    inputMenu = _isVisible;
+}
+
+// Every frame of a run, after UpdateFrameTimeAverages gave it the intervals of the presented ones
+void MenuCommon::UpdateBenchmark(RenderMenuContext& ctx)
+{
+    using namespace Benchmark;
+
+    if (bench.phase != Phase::Running)
+        return;
+
+    auto& state = ctx.state;
+    auto config = ctx.config;
+    const double now = ctx.now;
+
+    if (now - bench.last > StalledMs)
+    {
+        bench.phase = Phase::Stalled;
+        bench.start = now;
+        return;
+    }
+    bench.last = now;
+
+    const bool slow = now >= bench.nextSlow;
+    if (slow)
+    {
+        bench.nextSlow = now + 250.0;
+        bench.sensors = HwMonitor::Lines(true, false, false);
+    }
+
+    auto* feature = IsUpscalerActive(ctx.currentFeature) ? ctx.currentFeature : nullptr;
+    const uint32_t generated = BenchmarkGenerated(state);
+
+    // What makes the first and the last frame of a run two different things
+    const std::array<int, 9> setup { feature ? (int) feature->GetUpscalerType() : -1,
+                                     feature ? (int) feature->TargetWidth() : 0,
+                                     (int) ctx.io.DisplaySize.x,
+                                     (int) ctx.io.DisplaySize.y,
+                                     (int) OpenSr::PresetFromConfig(),
+                                     config->DlssNrEnabled.value_or_default(),
+                                     (int) DlssNr::Backend::ActiveKindFromConfig(),
+                                     (int) config->DlssNrPasses.value_or_default(),
+                                     _isVisible };
+    static std::array<int, 9> startSetup;
+
+    if (bench.Settling(now))
+    {
+        startSetup = setup;
+        bench.shown = {};
+        state.gameFrameRate.TakeIntervals([](double) {});
+        return;
+    }
+
+    bench.changed |= setup != startSetup;
+    bench.frames++;
+    state.gameFrameRate.TakeIntervals([](double ms) { bench.real.Add(ms); });
+
+    if (feature != nullptr)
+    {
+        const uint32_t size[2] { feature->RenderWidth(), feature->RenderHeight() };
+        for (int i = 0; i < 2; i++)
+        {
+            bench.renderMin[i] = bench.renderMax[i] == 0 ? size[i] : std::min(bench.renderMin[i], size[i]);
+            bench.renderMax[i] = std::max(bench.renderMax[i], size[i]);
+        }
+        if (!state.upscaleTimes.empty())
+            bench.upscaler.time.Add((float) state.upscaleTimes.back());
+    }
+
+    if (config->DlssNrEnabled.value_or_default())
+    {
+        float ms = DlssNr::AmdBridge::NeuralMsLast();
+        if (ms <= 0.0f)
+            ms = (float) (state.api == Vulkan ? DlssNr::LastGpuTimeVk() : DlssNr::LastGpuTime()).value_or(0.0);
+        bench.neural.time.Add(ms);
+    }
+
+    if (generated > 0)
+    {
+        bench.generatingFrames++;
+        bench.fgGenerated = generated;
+        if (AmdPresentExperimental::childFgShown)
+            bench.childFps = AmdPresentExperimental::childFgOutputFps;
+    }
+
+    if (slow)
+    {
+        bench.upscaler.on = feature != nullptr;
+        if (feature != nullptr)
+            bench.upscaler.name = BenchmarkUpscaler(feature, config);
+        bench.neural.on = config->DlssNrEnabled.value_or_default();
+        bench.neural.name = BenchmarkNeural(config);
+        if (generated > 0)
+        {
+            const std::string name = BenchmarkFrameGen(state);
+            bench.frameGen.name = std::format("{} {}X", name, generated + 1);
+            if (name == "OpenFG")
+            {
+                float realMs = 0.0f, generatedMs = 0.0f;
+                uint32_t count = 0;
+                OpenFG::Timings(realMs, generatedMs, count);
+                bench.frameGen.time.Add(realMs);
+                bench.fgPerGenerated.Add(generatedMs);
+            }
+        }
+    }
+
+    if (bench.SecondsLeft(now) > 0.0)
+        return;
+
+    bench.frameGen.on = bench.generatingFrames * 2 > bench.frames;
+    bench.changed |= bench.generatingFrames > 0 && bench.generatingFrames < bench.frames * 0.95;
+    if (bench.childFps > 0.0f)
+        bench.real = bench.shown; // measured at the game's present, the other window has the generated ones
+
+    bench.output[0] = feature ? feature->TargetWidth() : (uint32_t) ctx.io.DisplaySize.x;
+    bench.output[1] = feature ? feature->TargetHeight() : (uint32_t) ctx.io.DisplaySize.y;
+
+    bench.phase = Phase::Done;
+    bench.start = now;
+    LOG_INFO("Benchmark\n{}", Text(bench));
+}
+
+// Appended to OpenNR-benchmark.txt beside the log
+static bool SaveBenchmark()
+{
+    auto folder = std::filesystem::path(Config::Instance()->LogFileName.value_or_default()).parent_path();
+    std::error_code ec;
+    if (folder.empty() || !std::filesystem::is_directory(folder, ec))
+        folder = Util::ExePath().parent_path();
+
+    SYSTEMTIME t {};
+    GetLocalTime(&t);
+    std::ofstream file(folder / L"OpenNR-benchmark.txt", std::ios::app | std::ios::binary);
+    file << std::format("{:04}-{:02}-{:02} {:02}:{:02}\n", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute)
+         << Benchmark::Text(bench) << "\n";
+    return file.flush().good();
+}
+
+void MenuCommon::RenderBenchmark(RenderMenuContext& ctx)
+{
+    using namespace Benchmark;
+
+    static bool wasVisible = false;
+    const bool opened = _isVisible && !wasVisible;
+    wasVisible = _isVisible;
+
+    if (!ctx.newFrame || !BenchmarkShown(ctx.now, _isVisible))
+        return;
+
+    // The menu closed: a sign on the game's picture, which keeps its input
+    ImGuiWindowFlags flags = ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings |
+                             ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoDocking |
+                             ImGuiWindowFlags_NoFocusOnAppearing;
+    if (!_isVisible)
+        flags |= ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoTitleBar;
+    if (opened)
+        ImGui::SetNextWindowFocus();
+
+    ImGui::SetNextWindowPos(ImVec2(ctx.io.DisplaySize.x * 0.5f, ctx.io.DisplaySize.y * 0.03f),
+                            _isVisible && !opened ? ImGuiCond_Appearing : ImGuiCond_Always, ImVec2(0.5f, 0.0f));
+
+    if (ctx.config->UseHQFont.value_or_default())
+        ImGui::PushFontSize(std::round(ctx.menuResScale * fontSize));
+
+    bool open = true;
+    if (ImGui::Begin("Benchmark###benchmark", &open, flags))
+    {
+        if (bench.phase == Phase::Running)
+        {
+            if (bench.Settling(ctx.now))
+                ImGui::Text("Benchmark starts in %.0f s", std::ceil(bench.SecondsLeft(ctx.now) - RunMs / 1000.0));
+            else
+                ImGui::Text("Benchmark: %.0f s left", std::ceil(bench.SecondsLeft(ctx.now)));
+            ImGui::TextDisabled("Play, or stand still, in the scene to measure");
+        }
+        else if (bench.phase == Phase::Stalled)
+            ImGui::TextUnformatted("Benchmark stopped: the game was loading or paused. Run it again in play");
+        else
+        {
+            auto cell = [](const std::string& text)
+            {
+                ImGui::TableNextColumn();
+                ImGui::TextUnformatted(text.c_str());
+            };
+            const auto& real = bench.Real();
+            const bool both = bench.FrameGen();
+
+            ImGui::TextDisabled("%s", bench.Resolution().c_str());
+            if (ImGui::BeginTable("benchmarkFps", both ? 3 : 2, ImGuiTableFlags_SizingFixedFit))
+            {
+                auto row = [&](const char* label, const std::string& shown, const std::string& game)
+                {
+                    cell(label);
+                    if (both)
+                        cell(shown);
+                    cell(game);
+                };
+                if (both)
+                    row("", "Displayed", "Game");
+                row("FPS", StrFmt("%.1f", bench.ShownFps()), StrFmt("%.1f", real.Fps()));
+                row("1% low", bench.childFps > 0.0f ? "-" : StrFmt("%.1f", bench.shown.Low1()),
+                    StrFmt("%.1f", real.Low1()));
+                row("Frame Time", StrFmt("%.2f ms", 1000.0 / bench.ShownFps()), StrFmt("%.2f ms", real.Mean()));
+                ImGui::EndTable();
+            }
+
+            ImGui::SeparatorText("GPU time per game frame");
+            if (ImGui::BeginTable("benchmarkGpu", 3, ImGuiTableFlags_SizingFixedFit))
+            {
+                for (const Module* module : { &bench.upscaler, &bench.neural, &bench.frameGen })
+                {
+                    cell(module->label);
+                    cell(!module->on                 ? "Off"
+                         : !module->time.Measured() ? "not measured"
+                                                     : StrFmt("%.2f ms", ModuleMs(bench, *module)));
+                    cell(module->on ? module->name : "");
+                }
+                ImGui::EndTable();
+            }
+
+            ImGui::Separator();
+            for (const auto& sensor : bench.sensors)
+                ImGui::TextUnformatted(sensor.c_str());
+            ImGui::TextDisabled("%s", (bench.gpu + (bench.driver.empty() ? "" : ", " + bench.driver)).c_str());
+            if (bench.changed)
+                ImGui::TextColored(StatusWarn(), "Something changed during the run (settings, resolution or menu)");
+
+            static std::string note;
+            static double noteOf = 0.0;
+            if (noteOf != bench.start)
+            {
+                noteOf = bench.start;
+                note.clear();
+            }
+
+            if (_isVisible)
+            {
+                if (ImGui::Button("Copy for Discord"))
+                {
+                    ImGui::SetClipboardText(Text(bench).c_str());
+                    note = "Copied to the clipboard";
+                }
+                ImGui::SameLine();
+                if (ImGui::Button("Save to File"))
+                    note = SaveBenchmark() ? "Saved to OpenNR-benchmark.txt, beside the log" : "Could not write the file";
+                ImGui::SameLine();
+                if (ImGui::Button("Run Again"))
+                    StartBenchmark(ctx);
+                if (!note.empty())
+                    ImGui::TextUnformatted(note.c_str());
+            }
+            else
+                ImGui::Text("Open the menu (%s) to copy or save it",
+                            ShortcutName(ctx.config->ShortcutKey.value_or_default()).c_str());
+        }
+    }
+    ImGui::End();
+
+    if (!open)
+        bench.phase = Phase::Idle;
+
+    if (ctx.config->UseHQFont.value_or_default())
+        ImGui::PopFontSize();
 }
 
 
@@ -15212,10 +15609,12 @@ bool MenuCommon::RenderMenu()
     RenderNotifications(ctx);
     UpdateFrameTimeAverages(ctx);
     RenderPerformanceOverlay(ctx);
+    UpdateBenchmark(ctx);
     RenderExposureScanIndicator(ctx.config->FpsOverlayAlpha.value_or_default());
 
     // 4) Draw the full settings menu last so popups and child windows keep their existing behavior.
     RenderMainMenuWindow(ctx);
+    RenderBenchmark(ctx);
 
     if (ctx.newFrame)
         ImGui::EndFrame();
