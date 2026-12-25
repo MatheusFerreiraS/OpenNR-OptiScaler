@@ -1314,6 +1314,7 @@
 { "OpenFG %s", "OpenFG %s" },
 { "OpenFG (experimental)", "OpenFG (kísérleti)" },
 { "OpenFG GPU: %.2f ms per real frame + %.2f ms per generated (%uX)", "OpenFG GPU: %.2f ms valódi képkockánként + %.2f ms generáltanként (%uX)" },
+{ "OpenFG is not installed in this game: tick OpenFG in the OpenNR installer", "Az OpenFG nincs telepítve ebben a játékban: jelöld be az OpenFG-t az OpenNR telepítőjében" },
 { "OpenFG not running", "Az OpenFG nem fut" },
 { "OpenFG without an upscaler (experimental)", "OpenFG felskálázó nélkül (kísérleti)" },
 { "OpenFG without an upscaler also needs NR without upscaling:\ntick it on the Neural page", "A felskálázó nélküli OpenFG-hez felskálázás nélküli NR is kell:\njelöld be a Neural oldalon" },

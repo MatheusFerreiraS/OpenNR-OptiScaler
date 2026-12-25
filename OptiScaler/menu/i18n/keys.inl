@@ -1318,6 +1318,7 @@
 "OpenFG %s",
 "OpenFG (experimental)",
 "OpenFG GPU: %.2f ms per real frame + %.2f ms per generated (%uX)",
+"OpenFG is not installed in this game: tick OpenFG in the OpenNR installer",
 "OpenFG not running",
 "OpenFG without an upscaler (experimental)",
 "OpenFG without an upscaler also needs NR without upscaling:\ntick it on the Neural page",

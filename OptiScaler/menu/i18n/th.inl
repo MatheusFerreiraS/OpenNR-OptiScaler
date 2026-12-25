@@ -1314,6 +1314,7 @@
 { "OpenFG %s", "OpenFG %s" },
 { "OpenFG (experimental)", "OpenFG (ทดลอง)" },
 { "OpenFG GPU: %.2f ms per real frame + %.2f ms per generated (%uX)", "OpenFG GPU: %.2f ms ต่อเฟรมจริง + %.2f ms ต่อเฟรมที่สร้าง (%uX)" },
+{ "OpenFG is not installed in this game: tick OpenFG in the OpenNR installer", "ยังไม่ได้ติดตั้ง OpenFG ในเกมนี้: เลือก OpenFG ในตัวติดตั้ง OpenNR" },
 { "OpenFG not running", "OpenFG ไม่ได้ทำงาน" },
 { "OpenFG without an upscaler (experimental)", "OpenFG แบบไม่มี upscaler (ทดลอง)" },
 { "OpenFG without an upscaler also needs NR without upscaling:\ntick it on the Neural page", "OpenFG แบบไม่มี upscaler ต้องใช้ NR แบบไม่ upscale ด้วย:\nติ๊กที่หน้า Neural" },

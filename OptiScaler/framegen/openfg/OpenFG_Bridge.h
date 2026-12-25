@@ -82,6 +82,10 @@ bool GenerateIndexed(ID3D12GraphicsCommandList* list, uint32_t slot, uint32_t in
 bool GenerateForPacer(ID3D12GraphicsCommandList* list, uint32_t slot, ID3D12Resource* backbuffer,
                       D3D12_RESOURCE_STATES backbufferState, const PacerFrame& frame, uint32_t count);
 
+// Whether the runtime's files are in OptiScaler's folder: the installer leaves them out when OpenFG is not ticked.
+bool Installed();
+inline constexpr char kNotInstalled[] = "OpenFG is not installed in this game: tick OpenFG in the OpenNR installer";
+
 // One line for the menu / log: "running ...", "building ...", "off: <why>"
 std::string Status();
 // GPU time of the last frames (ms), zero when unknown; count = generated frames of the last real one

@@ -1314,6 +1314,7 @@
 { "OpenFG %s", "OpenFG %s" },
 { "OpenFG (experimental)", "OpenFG (експериментально)" },
 { "OpenFG GPU: %.2f ms per real frame + %.2f ms per generated (%uX)", "OpenFG GPU: %.2f мс на справжній кадр + %.2f мс на згенерований (%uX)" },
+{ "OpenFG is not installed in this game: tick OpenFG in the OpenNR installer", "OpenFG не встановлено в цій грі: позначте OpenFG в інсталяторі OpenNR" },
 { "OpenFG not running", "OpenFG не працює" },
 { "OpenFG without an upscaler (experimental)", "OpenFG без апскейлера (експериментально)" },
 { "OpenFG without an upscaler also needs NR without upscaling:\ntick it on the Neural page", "Для OpenFG без апскейлера потрібен і NR без апскейлінгу:\nувімкніть його на сторінці Neural" },

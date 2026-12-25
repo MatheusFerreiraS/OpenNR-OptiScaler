@@ -1314,6 +1314,7 @@
 { "OpenFG %s", "OpenFG %s" },
 { "OpenFG (experimental)", "OpenFG (eksperimentalno)" },
 { "OpenFG GPU: %.2f ms per real frame + %.2f ms per generated (%uX)", "OpenFG GPU: %.2f ms po stvarnoj sličici + %.2f ms po generiranoj (%uX)" },
+{ "OpenFG is not installed in this game: tick OpenFG in the OpenNR installer", "OpenFG nije instaliran u ovoj igri: označite OpenFG u instalacijskom programu OpenNR" },
 { "OpenFG not running", "OpenFG ne radi" },
 { "OpenFG without an upscaler (experimental)", "OpenFG bez upscalera (eksperimentalno)" },
 { "OpenFG without an upscaler also needs NR without upscaling:\ntick it on the Neural page", "OpenFG bez upscalera treba i NR bez upscalinga:\noznači ga na stranici Neural" },

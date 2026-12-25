@@ -8057,6 +8057,11 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
                  (state.swapchainApi == API::DX12 || state.swapchainApi == API::DX11))
             openFgHint = "No upscaler is running. Without one, OpenFG needs the danielblnc or\nmochizuki NR runtime";
 
+        const bool openFgProvider = (replaceFgOutputWithNvngx || showNvngxFgDowndown) &&
+                                    config->FGNvngxReplacement.value_or_default() == FGNvngxReplacement::OpenFG;
+        if ((openFgPicked || openFgProvider) && !state.openFgActive && !OpenFG::Installed())
+            openFgHint = OpenFG::kNotInstalled;
+
         // Beside OpenFG's status below when it has one
         if (openFgHint != nullptr && !state.openFgActive)
             ImGui::TextColored(StatusWarn(), "%s", MenuLocale::Text(openFgHint));

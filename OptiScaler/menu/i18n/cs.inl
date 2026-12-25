@@ -1314,6 +1314,7 @@
 { "OpenFG %s", "OpenFG %s" },
 { "OpenFG (experimental)", "OpenFG (experimentální)" },
 { "OpenFG GPU: %.2f ms per real frame + %.2f ms per generated (%uX)", "OpenFG GPU: %.2f ms na skutečný snímek + %.2f ms na generovaný (%uX)" },
+{ "OpenFG is not installed in this game: tick OpenFG in the OpenNR installer", "OpenFG není v této hře nainstalován: zaškrtněte OpenFG v instalátoru OpenNR" },
 { "OpenFG not running", "OpenFG neběží" },
 { "OpenFG without an upscaler (experimental)", "OpenFG bez upscaleru (experimentální)" },
 { "OpenFG without an upscaler also needs NR without upscaling:\ntick it on the Neural page", "OpenFG bez upscaleru vyžaduje i NR bez upscalingu:\nzaškrtněte ho na stránce Neural" },

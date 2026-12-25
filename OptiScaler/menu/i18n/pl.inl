@@ -1314,6 +1314,7 @@
 { "OpenFG %s", "OpenFG %s" },
 { "OpenFG (experimental)", "OpenFG (eksperymentalne)" },
 { "OpenFG GPU: %.2f ms per real frame + %.2f ms per generated (%uX)", "OpenFG GPU: %.2f ms na prawdziwą klatkę + %.2f ms na wygenerowaną (%uX)" },
+{ "OpenFG is not installed in this game: tick OpenFG in the OpenNR installer", "OpenFG nie jest zainstalowany w tej grze: zaznacz OpenFG w instalatorze OpenNR" },
 { "OpenFG not running", "OpenFG nie działa" },
 { "OpenFG without an upscaler (experimental)", "OpenFG bez upscalera (eksperymentalne)" },
 { "OpenFG without an upscaler also needs NR without upscaling:\ntick it on the Neural page", "OpenFG bez upscalera wymaga też NR bez upscalingu:\nzaznacz go na stronie Neural" },

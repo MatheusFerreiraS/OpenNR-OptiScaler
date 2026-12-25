@@ -1314,6 +1314,7 @@
 { "OpenFG %s", "OpenFG %s" },
 { "OpenFG (experimental)", "OpenFG（实验性）" },
 { "OpenFG GPU: %.2f ms per real frame + %.2f ms per generated (%uX)", "OpenFG GPU：每个真实帧 %.2f ms + 每个生成帧 %.2f ms（%uX）" },
+{ "OpenFG is not installed in this game: tick OpenFG in the OpenNR installer", "此游戏未安装 OpenFG：请在 OpenNR 安装器中勾选 OpenFG" },
 { "OpenFG not running", "OpenFG 未运行" },
 { "OpenFG without an upscaler (experimental)", "无超分的 OpenFG（实验性）" },
 { "OpenFG without an upscaler also needs NR without upscaling:\ntick it on the Neural page", "无超分的 OpenFG 还需要“不带超分的 NR”：\n请在 Neural 页面勾选" },

@@ -1314,6 +1314,7 @@
 { "OpenFG %s", "OpenFG %s" },
 { "OpenFG (experimental)", "OpenFG (eksperimentinis)" },
 { "OpenFG GPU: %.2f ms per real frame + %.2f ms per generated (%uX)", "OpenFG GPU: %.2f ms tikram kadrui + %.2f ms sugeneruotam (%uX)" },
+{ "OpenFG is not installed in this game: tick OpenFG in the OpenNR installer", "OpenFG šiame žaidime neįdiegtas: pažymėkite OpenFG OpenNR diegimo programoje" },
 { "OpenFG not running", "OpenFG neveikia" },
 { "OpenFG without an upscaler (experimental)", "OpenFG be upscalerio (eksperimentinis)" },
 { "OpenFG without an upscaler also needs NR without upscaling:\ntick it on the Neural page", "OpenFG be upscalerio reikia ir NR be upscalinimo:\npažymėkite jį puslapyje Neural" },

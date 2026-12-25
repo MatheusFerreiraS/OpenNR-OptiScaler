@@ -52,8 +52,7 @@ static void Copy(ID3D12GraphicsCommandList* list, ID3D12Resource* dst, D3D12_RES
 
 bool Nvngx_OpenFG::isDx12Available()
 {
-    std::error_code ec;
-    return std::filesystem::exists(Util::DllPath().parent_path() / L"OpenFgRuntime.dll", ec);
+    return OpenFG::Installed();
 }
 
 static int MaxGeneratedSetting()

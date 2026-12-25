@@ -1314,6 +1314,7 @@
 { "OpenFG %s", "OpenFG %s" },
 { "OpenFG (experimental)", "OpenFG（實驗性）" },
 { "OpenFG GPU: %.2f ms per real frame + %.2f ms per generated (%uX)", "OpenFG GPU：每個真實影格 %.2f ms + 每個生成影格 %.2f ms（%uX）" },
+{ "OpenFG is not installed in this game: tick OpenFG in the OpenNR installer", "此遊戲未安裝 OpenFG：請在 OpenNR 安裝程式中勾選 OpenFG" },
 { "OpenFG not running", "OpenFG 未執行" },
 { "OpenFG without an upscaler (experimental)", "無升頻的 OpenFG（實驗性）" },
 { "OpenFG without an upscaler also needs NR without upscaling:\ntick it on the Neural page", "無升頻的 OpenFG 還需要「無升頻的 NR」：\n請在 Neural 頁面勾選" },

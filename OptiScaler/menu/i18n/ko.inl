@@ -1314,6 +1314,7 @@
 { "OpenFG %s", "OpenFG %s" },
 { "OpenFG (experimental)", "OpenFG (실험적)" },
 { "OpenFG GPU: %.2f ms per real frame + %.2f ms per generated (%uX)", "OpenFG GPU: 실제 프레임당 %.2f ms + 생성 프레임당 %.2f ms (%uX)" },
+{ "OpenFG is not installed in this game: tick OpenFG in the OpenNR installer", "이 게임에 OpenFG가 설치되어 있지 않습니다: OpenNR 설치 프로그램에서 OpenFG를 선택하세요" },
 { "OpenFG not running", "OpenFG 실행 중 아님" },
 { "OpenFG without an upscaler (experimental)", "업스케일러 없는 OpenFG (실험적)" },
 { "OpenFG without an upscaler also needs NR without upscaling:\ntick it on the Neural page", "업스케일러 없는 OpenFG에는 업스케일링 없는 NR도 필요합니다.\nNeural 페이지에서 켜세요" },

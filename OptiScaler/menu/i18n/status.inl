@@ -15,6 +15,7 @@
 "Vulkan native off ({}), D3D12 window: {}",
 "no nvngx_dlssg.dll found (the game's folder or OptiScaler's); the network weights come from it",
 "no nvngx_dlssg.dll found (the game's folder or OptiScaler's)",
+"OpenFG is not installed in this game: tick OpenFG in the OpenNR installer",
 // OpenFG, OpenRR and OpenSR
 "{} is not in OptiScaler's folder",
 "{} did not load (error {})",
