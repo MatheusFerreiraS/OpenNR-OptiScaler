@@ -14376,7 +14376,11 @@ static std::string BenchmarkNeural(Config* config)
     uint32_t passes = config->DlssNrPasses.value_or_default();
     if (name.empty())
         name = "DLSS NR";
-    if (MochizukiNrInfo info {}; DlssNr::Backend::LmxxfBackend::MochizukiInfo(info) && info.model_w != 0)
+    MochizukiNrInfo info {};
+    const bool known = DlssNr::Backend::LmxxfBackend::MochizukiInfo(info);
+    if (known && info.building)
+        return name + ", still building its network";
+    if (known && info.model_w != 0)
     {
         name += info.optimized ? " CC_SILVER_AARDWOLD_OPTIMIZED" : info.experimental ? " CC_SMALL_FP8_OPTIMIZED"
                 : config->MochizukiOriginalModel.value_or_default() ? " CC_SILVER_AARDWOLD" : " CC_SMALL_FP8";
