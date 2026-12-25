@@ -315,7 +315,8 @@ bool InstallSubmissionHook(ID3D12Device* device, ID3D12CommandQueue* q)
 {
     if (submissionHookReady)
         return true;
-    executeOriginal = reinterpret_cast<ExecuteFn>((*reinterpret_cast<void***>(q))[10]);
+    if (q)
+        executeOriginal = reinterpret_cast<ExecuteFn>((*reinterpret_cast<void***>(q))[10]);
     // FG can expose a proxy present queue. Hook the device's execution
     // implementation so actual render submissions are still observed.
     ID3D12CommandQueue* probe = nullptr;
@@ -325,6 +326,8 @@ bool InstallSubmissionHook(ID3D12Device* device, ID3D12CommandQueue* q)
         executeOriginal = reinterpret_cast<ExecuteFn>((*reinterpret_cast<void***>(probe))[10]);
         probe->Release();
     }
+    if (!executeOriginal)
+        return false;
     exitOriginal = reinterpret_cast<ExitFn>(GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "RtlExitUserProcess"));
     LONG err = DetourTransactionBegin();
     if (err == NO_ERROR)
@@ -1121,11 +1124,7 @@ static bool Run(ID3D12GraphicsCommandList* cmd, NVSDK_NGX_Parameter* params, IFe
         // Register cmd as awaiting observation, and bypass NR this frame (original Color to SR).
         s_awaitingTracker.Add(cmd);
         if (!submissionHookReady)
-        {
-            auto* fallback = reinterpret_cast<ID3D12CommandQueue*>(State::Instance().currentCommandQueue);
-            if (fallback)
-                InstallSubmissionHook(device, fallback);
-        }
+            InstallSubmissionHook(device, reinterpret_cast<ID3D12CommandQueue*>(State::Instance().currentCommandQueue));
         device->Release();
         static bool s_loggedWait = false;
         if (!s_loggedWait)
