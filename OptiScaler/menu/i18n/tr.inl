@@ -2147,6 +2147,7 @@
 { "no nvngx_dlssg.dll found (the game's folder or OptiScaler's)", "nvngx_dlssg.dll bulunamadı (oyunun veya OptiScaler'ın klasörü)" },
 { "no nvngx_dlssg.dll found (the game's folder or OptiScaler's); the network weights come from it", "nvngx_dlssg.dll bulunamadı (oyunun veya OptiScaler'ın klasörü); ağ ağırlıkları ondan gelir" },
 { "not available", "kullanılamıyor" },
+{ "not enough memory right now, try again in a moment", "şu anda yeterli bellek yok, birazdan yeniden deneyin" },
 { "not readable", "okunamıyor" },
 { "not running: {}", "çalışmıyor: {}" },
 { "not started", "başlatılmadı" },

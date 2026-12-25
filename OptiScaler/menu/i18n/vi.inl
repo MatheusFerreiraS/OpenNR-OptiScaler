@@ -2147,6 +2147,7 @@
 { "no nvngx_dlssg.dll found (the game's folder or OptiScaler's)", "không tìm thấy nvngx_dlssg.dll (thư mục game hoặc OptiScaler)" },
 { "no nvngx_dlssg.dll found (the game's folder or OptiScaler's); the network weights come from it", "không tìm thấy nvngx_dlssg.dll (thư mục game hoặc OptiScaler); trọng số mạng lấy từ file này" },
 { "not available", "không khả dụng" },
+{ "not enough memory right now, try again in a moment", "hiện không đủ bộ nhớ, hãy thử lại sau giây lát" },
 { "not readable", "không đọc được" },
 { "not running: {}", "không chạy: {}" },
 { "not started", "chưa bắt đầu" },

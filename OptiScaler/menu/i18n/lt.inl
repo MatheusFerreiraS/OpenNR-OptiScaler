@@ -2147,6 +2147,7 @@
 { "no nvngx_dlssg.dll found (the game's folder or OptiScaler's)", "nerastas nvngx_dlssg.dll (žaidimo ar OptiScaler aplanke)" },
 { "no nvngx_dlssg.dll found (the game's folder or OptiScaler's); the network weights come from it", "nerastas nvngx_dlssg.dll (žaidimo ar OptiScaler aplanke); tinklo svoriai imami iš jo" },
 { "not available", "neprieinama" },
+{ "not enough memory right now, try again in a moment", "dabar nepakanka atminties, pabandykite dar kartą po akimirkos" },
 { "not readable", "neskaitoma" },
 { "not running: {}", "neveikia: {}" },
 { "not started", "nepaleista" },

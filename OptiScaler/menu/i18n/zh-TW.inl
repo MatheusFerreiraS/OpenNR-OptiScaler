@@ -2147,6 +2147,7 @@
 { "no nvngx_dlssg.dll found (the game's folder or OptiScaler's)", "找不到 nvngx_dlssg.dll（遊戲或 OptiScaler 的資料夾）" },
 { "no nvngx_dlssg.dll found (the game's folder or OptiScaler's); the network weights come from it", "找不到 nvngx_dlssg.dll（遊戲或 OptiScaler 的資料夾）；網路權重來自該檔案" },
 { "not available", "無法使用" },
+{ "not enough memory right now, try again in a moment", "目前記憶體不足，請稍後再試" },
 { "not readable", "無法讀取" },
 { "not running: {}", "未執行：{}" },
 { "not started", "未啟動" },

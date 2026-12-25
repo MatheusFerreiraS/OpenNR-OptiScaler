@@ -2147,6 +2147,7 @@
 { "no nvngx_dlssg.dll found (the game's folder or OptiScaler's)", "nu s-a găsit nvngx_dlssg.dll (în folderul jocului sau al OptiScaler)" },
 { "no nvngx_dlssg.dll found (the game's folder or OptiScaler's); the network weights come from it", "nu s-a găsit nvngx_dlssg.dll (în folderul jocului sau al OptiScaler); ponderile rețelei vin din el" },
 { "not available", "indisponibil" },
+{ "not enough memory right now, try again in a moment", "memorie insuficientă acum, încearcă din nou peste puțin timp" },
 { "not readable", "necitibil" },
 { "not running: {}", "nu rulează: {}" },
 { "not started", "nepornit" },

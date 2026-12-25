@@ -2147,6 +2147,7 @@
 { "no nvngx_dlssg.dll found (the game's folder or OptiScaler's)", "nvngx_dlssg.dll が見つかりません（ゲームまたは OptiScaler のフォルダー）" },
 { "no nvngx_dlssg.dll found (the game's folder or OptiScaler's); the network weights come from it", "nvngx_dlssg.dll が見つかりません（ゲームまたは OptiScaler のフォルダー）。ネットワークの重みはこのファイルから読みます" },
 { "not available", "利用不可" },
+{ "not enough memory right now, try again in a moment", "現在メモリが足りません。しばらくしてからもう一度お試しください" },
 { "not readable", "読み取り不可" },
 { "not running: {}", "動作していません: {}" },
 { "not started", "未開始" },

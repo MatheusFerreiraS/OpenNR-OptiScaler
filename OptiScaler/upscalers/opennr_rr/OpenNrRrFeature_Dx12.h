@@ -13,7 +13,8 @@ bool Usable(LUID adapter);
 // Whether Usable has run, and why OpenRR is not offered (empty while it is).
 bool Checked();
 std::string Reason();
-// A failure this session: OpenRR stays off until the game restarts, so the fallback never returns to it.
+// A failure this session: OpenRR stays off until the game restarts, so the fallback never returns to it. No memory
+// (ONR_RR_OUT_OF_MEMORY) only keeps it off for 10 s: the next feature or the menu tries again.
 void Block(const std::string& why);
 // The runtime's Create failed. What it does not support (an old driver) is kept in its own words.
 void CreateFailed(int32_t rc, const std::string& error);

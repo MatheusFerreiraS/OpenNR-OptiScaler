@@ -2147,6 +2147,7 @@
 { "no nvngx_dlssg.dll found (the game's folder or OptiScaler's)", "geen nvngx_dlssg.dll gevonden (map van de game of van OptiScaler)" },
 { "no nvngx_dlssg.dll found (the game's folder or OptiScaler's); the network weights come from it", "geen nvngx_dlssg.dll gevonden (map van de game of van OptiScaler); de netwerkgewichten komen daaruit" },
 { "not available", "niet beschikbaar" },
+{ "not enough memory right now, try again in a moment", "nu niet genoeg geheugen, probeer het zo nog eens" },
 { "not readable", "niet leesbaar" },
 { "not running: {}", "draait niet: {}" },
 { "not started", "niet gestart" },

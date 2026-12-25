@@ -56,7 +56,8 @@ bool s_usable = false;
 LUID s_luid {};
 std::string s_reason;
 std::string s_blocked;
-bool s_refused = false; // s_blocked is the runtime's own word on this PC (its driver), for the player
+ULONGLONG s_noMemoryUntil = 0; // no memory is of the moment: OpenRR is only left alone for this long
+bool s_refused = false;        // s_blocked is the runtime's own word on this PC (its driver), for the player
 std::wstring s_dlssdPath;
 void* s_infoContext = nullptr;
 
@@ -542,7 +543,7 @@ bool Usable(LUID adapter)
 {
     std::lock_guard lock(s_mutex);
 
-    if (!s_blocked.empty())
+    if (!s_blocked.empty() || GetTickCount64() < s_noMemoryUntil)
         return false;
 
     if (s_checked && IsEqualLUID(adapter, s_luid))
@@ -620,12 +621,21 @@ bool Checked()
 std::string Reason()
 {
     std::lock_guard lock(s_mutex);
-    return s_blocked.empty() ? s_reason : s_blocked;
+    if (!s_blocked.empty())
+        return s_blocked;
+    return GetTickCount64() < s_noMemoryUntil ? "not enough memory right now, try again in a moment" : s_reason;
 }
 
 void Block(const std::string& why)
 {
     std::lock_guard lock(s_mutex);
+    if (why.find(ONR_RR_OUT_OF_MEMORY) != std::string::npos)
+    {
+        // Longer than the fallback takes to start, so one that fails too does not come back here
+        s_noMemoryUntil = GetTickCount64() + 10000;
+        LOG_WARN("OpenRR: no memory for now, not off for the session");
+        return;
+    }
     if (s_blocked.empty())
         s_blocked = "stopped this session: " + why;
     s_usable = false;
@@ -644,9 +654,10 @@ void CreateFailed(int32_t rc, const std::string& error)
 
 void InitFailed()
 {
-    Block("it did not initialise");
+    if (GetTickCount64() >= s_noMemoryUntil)
+        Block("it did not initialise");
 
-    if (s_refused)
+    if (s_refused || s_blocked.empty())
         ImGui::InsertNotification(
             { ImGuiToastType::Warning, 20000, "OpenRR: %s", MenuLocale::Status(Reason()).c_str() });
     else

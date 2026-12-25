@@ -2147,6 +2147,7 @@
 { "no nvngx_dlssg.dll found (the game's folder or OptiScaler's)", "nvngx_dlssg.dll tidak ditemukan (folder game atau OptiScaler)" },
 { "no nvngx_dlssg.dll found (the game's folder or OptiScaler's); the network weights come from it", "nvngx_dlssg.dll tidak ditemukan (folder game atau OptiScaler); bobot jaringan berasal dari file itu" },
 { "not available", "tidak tersedia" },
+{ "not enough memory right now, try again in a moment", "memori tidak cukup saat ini, coba lagi sebentar lagi" },
 { "not readable", "tidak terbaca" },
 { "not running: {}", "tidak berjalan: {}" },
 { "not started", "belum dimulai" },

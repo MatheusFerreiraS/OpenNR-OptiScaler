@@ -2147,6 +2147,7 @@
 { "no nvngx_dlssg.dll found (the game's folder or OptiScaler's)", "no se encontró nvngx_dlssg.dll (en la carpeta del juego o de OptiScaler)" },
 { "no nvngx_dlssg.dll found (the game's folder or OptiScaler's); the network weights come from it", "no se encontró nvngx_dlssg.dll (en la carpeta del juego o de OptiScaler); los pesos de la red salen de él" },
 { "not available", "no disponible" },
+{ "not enough memory right now, try again in a moment", "no hay memoria suficiente ahora, vuelve a intentarlo en un momento" },
 { "not readable", "no legible" },
 { "not running: {}", "no está en ejecución: {}" },
 { "not started", "sin iniciar" },

@@ -2147,6 +2147,7 @@
 { "no nvngx_dlssg.dll found (the game's folder or OptiScaler's)", "ไม่พบ nvngx_dlssg.dll (โฟลเดอร์ของเกมหรือของ OptiScaler)" },
 { "no nvngx_dlssg.dll found (the game's folder or OptiScaler's); the network weights come from it", "ไม่พบ nvngx_dlssg.dll (โฟลเดอร์ของเกมหรือของ OptiScaler) น้ำหนักของเครือข่ายมาจากไฟล์นี้" },
 { "not available", "ใช้ไม่ได้" },
+{ "not enough memory right now, try again in a moment", "ตอนนี้หน่วยความจำไม่พอ ลองใหม่อีกครั้งในอีกสักครู่" },
 { "not readable", "อ่านไม่ได้" },
 { "not running: {}", "ไม่ได้ทำงาน: {}" },
 { "not started", "ยังไม่เริ่ม" },

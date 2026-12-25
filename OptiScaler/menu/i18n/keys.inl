@@ -2152,6 +2152,7 @@
 "no nvngx_dlssg.dll found (the game's folder or OptiScaler's)",
 "no nvngx_dlssg.dll found (the game's folder or OptiScaler's); the network weights come from it",
 "not available",
+"not enough memory right now, try again in a moment",
 "not readable",
 "not running: {}",
 "not started",

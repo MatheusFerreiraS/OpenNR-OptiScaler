@@ -2147,6 +2147,7 @@
 { "no nvngx_dlssg.dll found (the game's folder or OptiScaler's)", "nvngx_dlssg.dll не знайдено (у теці гри чи OptiScaler)" },
 { "no nvngx_dlssg.dll found (the game's folder or OptiScaler's); the network weights come from it", "nvngx_dlssg.dll не знайдено (у теці гри чи OptiScaler); ваги мережі беруться з нього" },
 { "not available", "недоступно" },
+{ "not enough memory right now, try again in a moment", "зараз бракує пам'яті, спробуйте трохи згодом" },
 { "not readable", "не читається" },
 { "not running: {}", "не працює: {}" },
 { "not started", "не запущено" },

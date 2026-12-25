@@ -2147,6 +2147,7 @@
 { "no nvngx_dlssg.dll found (the game's folder or OptiScaler's)", "nincs nvngx_dlssg.dll (a játék vagy az OptiScaler mappájában)" },
 { "no nvngx_dlssg.dll found (the game's folder or OptiScaler's); the network weights come from it", "nincs nvngx_dlssg.dll (a játék vagy az OptiScaler mappájában); a hálózat súlyai abból jönnek" },
 { "not available", "nem érhető el" },
+{ "not enough memory right now, try again in a moment", "most nincs elég memória, próbáld újra kicsit később" },
 { "not readable", "nem olvasható" },
 { "not running: {}", "nem fut: {}" },
 { "not started", "nincs elindítva" },

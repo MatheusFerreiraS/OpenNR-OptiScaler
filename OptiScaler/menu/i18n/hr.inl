@@ -2147,6 +2147,7 @@
 { "no nvngx_dlssg.dll found (the game's folder or OptiScaler's)", "nvngx_dlssg.dll nije pronađen (u mapi igre ni OptiScaler)" },
 { "no nvngx_dlssg.dll found (the game's folder or OptiScaler's); the network weights come from it", "nvngx_dlssg.dll nije pronađen (u mapi igre ni OptiScaler); težine mreže dolaze iz njega" },
 { "not available", "nedostupno" },
+{ "not enough memory right now, try again in a moment", "trenutačno nema dovoljno memorije, pokušajte ponovno za trenutak" },
 { "not readable", "nečitljivo" },
 { "not running: {}", "ne radi: {}" },
 { "not started", "nije pokrenuto" },

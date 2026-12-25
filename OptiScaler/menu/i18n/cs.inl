@@ -2147,6 +2147,7 @@
 { "no nvngx_dlssg.dll found (the game's folder or OptiScaler's)", "nvngx_dlssg.dll nenalezen (ve složce hry ani OptiScaler)" },
 { "no nvngx_dlssg.dll found (the game's folder or OptiScaler's); the network weights come from it", "nvngx_dlssg.dll nenalezen (ve složce hry ani OptiScaler); váhy sítě pocházejí z něj" },
 { "not available", "nedostupné" },
+{ "not enough memory right now, try again in a moment", "teď není dost paměti, zkuste to za chvíli znovu" },
 { "not readable", "nečitelné" },
 { "not running: {}", "neběží: {}" },
 { "not started", "nespuštěno" },
