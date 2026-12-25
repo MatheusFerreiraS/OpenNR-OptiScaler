@@ -124,6 +124,9 @@ extern "C"
    build has started; UNAVAILABLE when refused, which, unlike a frame's refusal, holds nothing back from the next
    frame. */
 #define LMXXF_NR_FRAME_FLAG_RESERVE (1u << 17)
+/* mochizuki: colour is the upscaler's output, not its input (RenoDX's Detail stability on Auto runs there). Per frame,
+   no rebuild; a runtime from before it does not look. */
+#define LMXXF_NR_FRAME_FLAG_AFTER_UPSCALE (1u << 18)
 
     typedef struct LmxxfNrFrameInfo
     {

@@ -2355,6 +2355,7 @@ struct Job
     float history = 1.f, white = 1.f; // set on the runtime before the frame is recorded
     nr::renodx::Settings reno;        // for a network in the RenoDX stage (ProductRuntime::reno), in place of controls
     float renoExposure = 0.f;         // the game's exposure (MochizukiNrSetExposure), 0 for none
+    bool afterUpscale = false;        // LMXXF_NR_FRAME_FLAG_AFTER_UPSCALE
     bool styleGrade = true;           // set on the runtime before the frame is recorded
     bool styleGradeAccel = true;
 };
@@ -5180,7 +5181,7 @@ struct Session
         nr::renodx::StageFrame sf;
         sf.colour = sf.output = frame.colour;
         sf.reset = job.reset;
-        sf.after_upscale = false; // this runtime runs before Super Resolution only
+        sf.after_upscale = job.afterUpscale;
         sf.motion = frame.motion;
         frame.motion_scale_x *= rs.mvec_scale_x;
         frame.motion_scale_y *= rs.mvec_scale_y;
@@ -6087,6 +6088,7 @@ int32_t PrepareFrame(void* context, const LmxxfNrFrameInfo* info, LmxxfNrJob* jo
             next.white = white;
             next.reno = reno;
             next.renoExposure = exposure;
+            next.afterUpscale = (info->flags & LMXXF_NR_FRAME_FLAG_AFTER_UPSCALE) != 0;
             next.styleGrade = styleGrade;
             next.styleGradeAccel = styleGradeAccel;
             s->infoWhite.store(white, std::memory_order_relaxed);

@@ -1050,7 +1050,7 @@ ID3D12Resource* LmxxfBackend::Record(ID3D12GraphicsCommandList* cmd, const AmdPr
         const MochizukiFrameSettings mz = MochizukiFrame(*Config::Instance());
         fi.transfer_strength = fi.color_strength = fi.model_scale = 1.0f;
         fi.passes = mz.passes;
-        fi.flags |= mz.flags;
+        fi.flags |= mz.flags | (frame.afterUpscale ? LMXXF_NR_FRAME_FLAG_AFTER_UPSCALE : 0);
     }
     // mochizuki has a switch of its own. An INI without MochizukiTemporal keeps what LmxxfTemporal gave it before.
     const bool temporalOn = (!Lmxxf() && Config::Instance()->MochizukiTemporal.has_value())
