@@ -150,6 +150,9 @@ static void testStatus(const char* code)
         "Now at 70%, measuring\nChange limit reached (8): it stays here until turned off and on",
         "Person protection active | person mask ready",
         "some text nobody translated: 100%s {} ##x",
+        "the AMD driver (26.1.1) is too old for OpenRR: install Adrenalin 26.11.2 or newer",
+        "not enough memory right now, try again in a moment",
+        "not running: OpenFG is not installed in this game: tick OpenFG in the OpenNR installer",
     };
 
     if (strcmp(code, "en") == 0)
@@ -161,8 +164,8 @@ static void testStatus(const char* code)
 
     checkEq(Status(samples[0]), Text(samples[0]), "status without values");
     checkEq(Status(samples[9]), samples[9], "unknown status");
-    for (int i = 0; i < 9; i++)
-        check(Status(samples[i]) != samples[i], samples[i]);
+    for (int i = 0; i < 13; i++)
+        check(i == 9 || Status(samples[i]) != samples[i], samples[i]);
 
     const auto has = [&](int i, std::initializer_list<const char*> values)
     {
@@ -176,6 +179,8 @@ static void testStatus(const char* code)
     has(4, { "mochizuki: ", "NR session start", "2", "4" });
     has(5, { "5.0 s", "9 of 8 GB", "VRAM" });
     has(6, { "70%", "60", "3", "8" });
+    has(10, { "26.1.1", "26.11.2", "OpenRR" });
+    has(12, { Text("OpenFG is not installed in this game: tick OpenFG in the OpenNR installer") });
     has(8, { Text("Person protection active"), Text("person mask ready") });
 
     if (strcmp(code, "pt-BR") == 0)
