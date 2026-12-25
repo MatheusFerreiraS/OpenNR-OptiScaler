@@ -3,7 +3,7 @@
 // exports on D3D12 and writes the outputs, which tests\nr_divider_check.py compares.
 //
 //   nr_divider_smoke.exe <sequence dir> <out dir> <rw> <rh> <ow> <oh> <frames> [--warm <seconds>] [--still]
-//                        [--hdr10 | --rgba8 | --bgra8] [--live] [--resize] [--present [d3d11] [menu]]
+//                        [--hdr10 | --rgba8 | --bgra8] [--live] [--resize] [--present [d3d11] [menu [click <x> <y>]...]]
 //
 // OptiScaler.dll, OptiScaler.ini and MochizukiNrRuntime.dll (tests\nr_divider_runtime.cpp, or the real one) are beside
 // the test. --warm: the first frame over and over until the real runtime's network runs. --still: the first frame
@@ -11,8 +11,8 @@
 // OptiScaler.pdb. --resize: a second feature at half the size runs in the middle. --rgba8 and --hdr10: an 8-bit and a
 // 10-bit output. --present: no upscaler, the colour goes on the back buffer (rw x rh, 8-bit unless --hdr10, which is
 // 10-bit sRGB there) of a window that is never shown, and what is written is that buffer after Present, overlay
-// included. OptiScaler is dxgi.dll then. menu: its menu is open and the line is dragged to three quarters with mouse
-// messages to that window. Exit code 0 when every frame ran.
+// included. OptiScaler is dxgi.dll then. menu: its menu is open, the given points are clicked and then the line is dragged
+// to seven eighths, all with messages to that window. Exit code 0 when every frame ran.
 #define NOMINMAX
 #define _CRT_SECURE_NO_WARNINGS
 #include <windows.h>
@@ -116,7 +116,7 @@ static float Half(uint16_t h)
 
 // The final image: no upscaler, frames on a back buffer. frameOf writes frame n's settings.
 static int PresentMode(const std::filesystem::path& in, const std::filesystem::path& outDir, UINT w, UINT h, UINT frames,
-                       DXGI_FORMAT format, bool d3d11, bool menu, bool still, bool resize, int warm,
+                       DXGI_FORMAT format, bool d3d11, bool menu, const std::vector<std::pair<UINT, UINT>>& clicks, bool still, bool resize, int warm,
                        const std::function<void(HMODULE, UINT)>& settings)
 {
     IDXGIFactory6* factory = nullptr;
@@ -156,7 +156,7 @@ static int PresentMode(const std::filesystem::path& in, const std::filesystem::p
                                   wc.hInstance, nullptr);
     DXGI_SWAP_CHAIN_DESC1 sd {};
     sd.Width = w, sd.Height = h, sd.Format = format, sd.SampleDesc = { 1, 0 };
-    sd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT, sd.BufferCount = 2, sd.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
+    sd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT, sd.BufferCount = 2, sd.SwapEffect = d3d11 ? DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL : DXGI_SWAP_EFFECT_FLIP_DISCARD;
     IDXGISwapChain1* swapchain1 = nullptr;
     Must(factory->CreateSwapChainForHwnd(presenter, window, &sd, nullptr, nullptr, &swapchain1), "CreateSwapChainForHwnd");
     IDXGISwapChain3* swapchain = nullptr;
@@ -240,15 +240,13 @@ static int PresentMode(const std::filesystem::path& in, const std::filesystem::p
             DispatchMessageW(&msg);
         if (device11)
         {
-            // A flip-model buffer 0 is the one drawn next, so the frame is read from a copy OptiScaler's work is on:
-            // the buffer that was presented comes round again as buffer 0 one Present later.
+            // Buffer 0 is always the one drawn next; with FLIP_SEQUENTIAL the one just presented can be read as buffer 1.
             ID3D11Texture2D *back = nullptr, *staging = nullptr;
             Must(swapchain->GetBuffer(0, IID_PPV_ARGS(&back)), "GetBuffer");
             context->UpdateSubresource(back, 0, nullptr, picture.data(), w * 4, 0);
             Must(swapchain->Present(0, 0), "Present");
             if (save)
             {
-                Must(swapchain->Present(0, DXGI_PRESENT_TEST), "test Present");
                 ID3D11Texture2D* presented = nullptr;
                 Must(swapchain->GetBuffer(1, IID_PPV_ARGS(&presented)), "GetBuffer 1");
                 D3D11_TEXTURE2D_DESC d;
@@ -301,19 +299,26 @@ static int PresentMode(const std::filesystem::path& in, const std::filesystem::p
         PostMessageW(window, WM_KEYUP, VK_INSERT, 0xC1520001);
         for (int i = 0; i < 60; ++i)
             frame(nullptr), Sleep(10);
-        // The line dragged from the middle to three quarters, over the bottom edge where no window of the menu is.
-        const auto mouse = [&](UINT message, WPARAM keys, UINT x)
+        const auto mouse = [&](UINT message, WPARAM keys, UINT x, UINT y)
         {
-            PostMessageW(window, message, keys, MAKELPARAM(x, h - 8));
+            PostMessageW(window, message, keys, MAKELPARAM(x, y));
             for (int i = 0; i < 4; ++i)
                 frame(nullptr);
         };
-        mouse(WM_MOUSEMOVE, 0, w / 2);
-        mouse(WM_LBUTTONDOWN, MK_LBUTTON, w / 2);
-        for (UINT x = w / 2; x <= w * 3 / 4; x += w / 16)
-            mouse(WM_MOUSEMOVE, MK_LBUTTON, x);
-        mouse(WM_LBUTTONUP, 0, w * 3 / 4);
-        mouse(WM_MOUSEMOVE, 0, w * 3 / 4 + 60);
+        for (const auto& [x, y] : clicks)
+        {
+            mouse(WM_MOUSEMOVE, 0, x, y);
+            mouse(WM_LBUTTONDOWN, MK_LBUTTON, x, y);
+            mouse(WM_LBUTTONUP, 0, x, y);
+        }
+        // The line dragged from the middle to seven eighths, over the bottom edge where no window of the menu is.
+        const UINT y = h - 8, to = w * 7 / 8;
+        mouse(WM_MOUSEMOVE, 0, w / 2, y);
+        mouse(WM_LBUTTONDOWN, MK_LBUTTON, w / 2, y);
+        for (UINT x = w / 2; x <= to; x += w / 16)
+            mouse(WM_MOUSEMOVE, MK_LBUTTON, x, y);
+        mouse(WM_LBUTTONUP, 0, to, y);
+        mouse(WM_MOUSEMOVE, 0, to + 60, y);
     }
     for (UINT n = 0; n < frames; ++n)
     {
@@ -346,6 +351,7 @@ int main(int argc, char** argv)
         const std::filesystem::path in = argv[1], outDir = argv[2];
         const UINT rw = atoi(argv[3]), rh = atoi(argv[4]), ow = atoi(argv[5]), oh = atoi(argv[6]), frames = atoi(argv[7]);
         bool still = false, live = false, resize = false, present = false, d3d11 = false, menu = false;
+        std::vector<std::pair<UINT, UINT>> clicks;
         int warm = 0;
         DXGI_FORMAT format = DXGI_FORMAT_R16G16B16A16_FLOAT;
         for (int i = 8; i < argc; ++i)
@@ -363,6 +369,8 @@ int main(int argc, char** argv)
                 d3d11 = true;
             else if (a == "menu")
                 menu = true;
+            else if (a == "click" && i + 2 < argc)
+                clicks.push_back({ atoi(argv[i + 1]), atoi(argv[i + 2]) }), i += 2;
             else if (a == "--bgra8")
                 format = DXGI_FORMAT_B8G8R8A8_UNORM;
             else if (a == "--rgba8")
@@ -392,7 +400,7 @@ int main(int argc, char** argv)
         std::remove("OptiScaler.log");
         if (present)
             return PresentMode(in, outDir, rw, rh, frames, format == DXGI_FORMAT_R16G16B16A16_FLOAT ? DXGI_FORMAT_R8G8B8A8_UNORM : format,
-                               d3d11, menu, still, resize, warm, settings);
+                               d3d11, menu, clicks, still, resize, warm, settings);
         HMODULE opti = LoadLibraryW(L"OptiScaler.dll");
         if (!opti)
             throw std::runtime_error("OptiScaler.dll did not load");
