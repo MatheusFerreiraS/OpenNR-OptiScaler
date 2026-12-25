@@ -566,8 +566,11 @@ void FlipMeterFG_Dx12::SetFrameParameters(int fIndex, ID3D12Resource* backbuffer
     _parameters.Set("DLSSG.CameraViewToClip", (void*) _cameraViewToClip);
     _parameters.Set("DLSSG.ClipToCameraView", (void*) _clipToCameraView);
     _parameters.Set("DLSSG.ClipToLensClip", (void*) _identity);
-    _parameters.Set("DLSSG.ClipToPrevClip", (void*) _identity);
-    _parameters.Set("DLSSG.PrevClipToClip", (void*) _identity);
+
+    // OpenFG estimates the camera from the motion vectors when the matrices are zero, an identity is a still camera
+    const bool openFG = State::Instance().activeFgNvngx == FGNvngxReplacement::OpenFG;
+    _parameters.Set("DLSSG.ClipToPrevClip", openFG ? (void*) _clipToPrevClip[fIndex] : (void*) _identity);
+    _parameters.Set("DLSSG.PrevClipToClip", openFG ? (void*) _prevClipToClip[fIndex] : (void*) _identity);
 
     _parameters.Set("DLSSG.CameraNear", cameraNear);
     _parameters.Set("DLSSG.CameraFar", cameraFar);

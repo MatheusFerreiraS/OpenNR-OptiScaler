@@ -205,6 +205,13 @@ bool DLSSG_Common::SetConstants(int fIndex, uint32_t frameId, uint32_t mvWidth, 
         memcpy(&constData.prevClipToClip, &temp, sizeof(sl::float4x4));
     }
 
+    // OpenFG estimates the camera from the motion vectors when the matrices are zero, an identity is a still camera
+    if (State::Instance().activeFgNvngx == FGNvngxReplacement::OpenFG)
+    {
+        memcpy(&constData.clipToPrevClip, _clipToPrevClip[fIndex], sizeof(sl::float4x4));
+        memcpy(&constData.prevClipToClip, _prevClipToClip[fIndex], sizeof(sl::float4x4));
+    }
+
     {
         XMMATRIX cameraViewToClip {};
         XMMATRIX clipToCameraView {};
