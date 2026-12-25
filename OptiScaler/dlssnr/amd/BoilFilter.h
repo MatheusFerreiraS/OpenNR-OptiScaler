@@ -62,7 +62,7 @@ int2 Clamp(int2 p){return clamp(p,0,int2(w,h)-1);}
   for(int j=-3;j<=3;++j)for(int i=-3;i<=3;++i){if((i^j)&1)continue;
    float2 d=change.Load(int3(Clamp(p+int2(i,j)),0));float g=exp(-.173*float(i*i+j*j));
    n+=g;cross+=g*d.x*d.y;var+=g*d.x*d.x;mean+=g*d.x;}
-  float k=saturate((cross/n+.25)/(var/n+.25));
+  float k=saturate((cross/n+.06)/(var/n+.06));
   float3 lo=eo,hi=eo;float ilo=1e9,ihi=-1e9;
   for(int b=-1;b<=1;++b)for(int a=-1;a<=1;++a){int2 q=Clamp(p+int2(a,b));
    float3 v=E(result.Load(int3(q,0)).rgb);lo=min(lo,v);hi=max(hi,v);
