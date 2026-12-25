@@ -759,10 +759,10 @@ struct Context
                 output = Texture(format, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
             motion = Texture(DXGI_FORMAT_R16G16_FLOAT, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, 0, 0, shareGuides);
             depth = Texture(DXGI_FORMAT_R32_FLOAT, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, 0, 0, shareGuides);
-            if (!stabilizer)
-                stabilizer = std::make_unique<AmdPreSr::ResidualStabilizer>(device.Get());
             if (!boilFilter)
                 boilFilter = std::make_unique<AmdPreSr::BoilFilter>(device.Get());
+            if (!stabilizer)
+                stabilizer = std::make_unique<AmdPreSr::ResidualStabilizer>(device.Get());
         }
         if (desc.Width != width || desc.Height != height || desc.Format != format)
         {

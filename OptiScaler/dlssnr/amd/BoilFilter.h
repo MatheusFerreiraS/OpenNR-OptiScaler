@@ -16,7 +16,8 @@ namespace AmdPreSr
 // last frame's answer is carried along the motion vectors with the share k of the game's change that the network lets
 // through here (a regression over 7 x 7 pixels: 1 is a filter on the network's edit alone, 0 one on the whole answer),
 // and this frame's answer moves it by alpha. Dropped where the carried picture is not in this one's 3 x 3 range (a
-// disocclusion, the test RenoDX's Detail stability uses) or the mean over 7 x 7 changed (light, a particle, a caption without vectors), noise averaging out there.
+// disocclusion, the test RenoDX's Detail stability uses) or the mean over 7 x 7, where noise averages out, changed
+// (light, a particle, a caption without vectors).
 // E(c) = sRGB(c' / (1 + c')), c' the colour over the frame's pre-exposure; the history keeps answer - picture in E, so
 // highlights keep FP16's precision.
 inline constexpr char BoilFilterShader[] = R"(
