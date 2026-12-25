@@ -5,6 +5,7 @@
 #include <gpu_time/GpuTime_Dx12.h>
 #include "AmdPreSr.h"
 #include "Foveation.h"
+#include "BoilFilter.h"
 #include "ResidualStabilizer.h"
 #include "StallWatch.h"
 #include <framegen/openfg/OpenFG_Bridge.h>
@@ -133,6 +134,7 @@ struct Context
     ComPtr<ID3D12CommandAllocator> allocator2;
     ComPtr<ID3D12GraphicsCommandList> cmd2;
     std::unique_ptr<AmdPreSr::ResidualStabilizer> stabilizer;
+    std::unique_ptr<AmdPreSr::BoilFilter> boilFilter;
     // Foveated NR ([DlssNr] Foveation): the runtime gets a warped copy of the frame and its answer is put back on the
     // full one. The grid is made every frame from the settings; a new one restarts the history.
     std::unique_ptr<AmdPreSr::Foveation::Passes> foveation;
@@ -276,7 +278,10 @@ struct Context
         if (mochizuki)
             mochizuki->InvalidateHistory();
         if (stabilizer)
+        {
             stabilizer->Invalidate();
+            boilFilter->Invalidate();
+        }
         stableLast = false;
         lastFlowValid = false;
     }
@@ -290,6 +295,7 @@ struct Context
         ResetSize();
         mochizuki.reset();
         stabilizer.reset();
+        boilFilter.reset();
         foveation.reset();
         neuralTimer.reset();
         return true;
@@ -755,6 +761,8 @@ struct Context
             depth = Texture(DXGI_FORMAT_R32_FLOAT, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, 0, 0, shareGuides);
             if (!stabilizer)
                 stabilizer = std::make_unique<AmdPreSr::ResidualStabilizer>(device.Get());
+            if (!boilFilter)
+                boilFilter = std::make_unique<AmdPreSr::BoilFilter>(device.Get());
         }
         if (desc.Width != width || desc.Height != height || desc.Format != format)
         {
@@ -843,6 +851,7 @@ struct Context
             else
                 mochizuki->InvalidateHistory();
             stabilizer->Invalidate();
+            boilFilter->Invalidate();
         }
         lastNeural = neural;
         AmdPreSr::Frame f {};
@@ -927,6 +936,14 @@ struct Context
                                     : cfg.AmdStabilizerThreshold.has_value()
                                         ? cfg.AmdStabilizerThreshold.value_or_default()
                                         : 4.f;
+            if (const float boil = mochizuki ? cfg.MochizukiBoilFilter.value_or_default() : 0.f; boil > 0)
+                result = boilFilter->Record(cmd.Get(), f, result,
+                                            stableLast && now - lastModifiedTick < 250 && !f.reset, boil);
+            else
+            {
+                boilFilter->Invalidate();
+                boilFilter->Idle();
+            }
             if (strength > 0)
                 result =
                     stabilizer->Record(cmd.Get(), f, result, stableLast && now - lastModifiedTick < 250 && !f.reset,
@@ -939,7 +956,10 @@ struct Context
             lastModifiedTick = now;
         }
         else
+        {
             stabilizer->Invalidate();
+            boilFilter->Invalidate();
+        }
         stableLast = modified;
         // Composition uses a separate heap: guide descriptors must remain unchanged.
         // A skipped record is allowed; never reuse an old neural frame.

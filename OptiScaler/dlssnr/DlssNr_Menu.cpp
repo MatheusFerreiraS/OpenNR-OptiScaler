@@ -603,6 +603,7 @@ static void ResetMochizuki(Config* c)
 {
     // The keys the page no longer shows (no effect in the RenoDX stage) go back to their defaults too.
     Unset(c->MochizukiHistoryStrength, c->MochizukiStabilizerStrength, c->MochizukiStabilizerThreshold,
+          c->MochizukiBoilFilter,
           c->MochizukiInt4, c->MochizukiOptimizedLayers, c->MochizukiOriginalModel, c->MochizukiExperimental, c->MochizukiSmallOptimizedLayers, c->MochizukiCascadeDetail,
           c->MochizukiAntiHalo,
           c->MochizukiJitterHistory, c->MochizukiAntiHaloStrength, c->MochizukiPassEstimate, c->MochizukiApplyModel,
@@ -1541,6 +1542,10 @@ void RenderMenu(Config* config, float menuResScale)
                 HelpMarker("Frames without motion vectors (or with temporal history off): the network's noise seed"
                            "\nmoves every frame, as NVIDIA's DLL does. Off keeps it still, since without a history to"
                            "\naverage it a moving seed shimmers on a still picture.");
+                liveSlider("Boiling filter", config->MochizukiBoilFilter, 0.0f, 1.0f);
+                HelpMarker("Holds back the flicker the network itself adds from frame to frame: skin, walls and"
+                           "\nleaves that seem to boil on a still picture. The noise of the game that the network"
+                           "\ntakes out stays out. Works wherever NR runs. 0 turns it off; 0.9 is a good start.");
                 liveSlider("Stabilizer", config->MochizukiStabilizerStrength, 0.0f, 1.0f);
                 HelpMarker("Smooths small frame-to-frame changes of the neural effect along the game's motion"
                            "\nvectors, after the runtime and before the upscaler. Changes larger than the threshold"

@@ -8,6 +8,7 @@
 #include "RenoComposition.h"
 #include "Foveation.h"
 #include "SceneCut.h"
+#include "BoilFilter.h"
 #include "ResidualStabilizer.h"
 #include "DynamicScale.h"
 #include "PresentExperimental.h"
@@ -126,6 +127,11 @@ auto& stabilizer = Kept<AmdPreSr::ResidualStabilizer>();
 uint64_t lastStabilizedSerial = 0;
 ULONGLONG lastStabilizedTick = 0;
 bool stabilizerFailed = false;
+// The boiling filter (MochizukiBoilFilter), before or after the upscaler; kept as the stabilizer is.
+auto& boilFilter = Kept<AmdPreSr::BoilFilter>();
+uint64_t lastBoilSerial = 0;
+ULONGLONG lastBoilTick = 0;
+bool boilFilterFailed = false;
 // Scene cuts the game reports no reset for (NrSceneCutReset), made with the backend; the last Run it saw and when,
 // and its last frame that restarted the history. Used under frameMutex.
 auto& sceneCut = Kept<AmdPreSr::SceneCut>();
@@ -772,6 +778,7 @@ bool EnsureNgxHost(ID3D12Device* device, ID3D12CommandQueue* q, bool wanted)
         device->QueryInterface(IID_IUnknown, reinterpret_cast<void**>(&backendDevice));
         backendAdapter = adapter;
         stabilizer = std::make_unique<AmdPreSr::ResidualStabilizer>(device);
+        boilFilter = std::make_unique<AmdPreSr::BoilFilter>(device);
         composition = std::make_unique<AmdPreSr::RenoComposition>(device);
         sceneCut = std::make_unique<AmdPreSr::SceneCut>(device);
         person = std::make_unique<DlssNr::Person::Partition>(device);
@@ -862,6 +869,7 @@ static DlssNr::Backend::Host* StartBackend(ID3D12Device* device, ID3D12CommandQu
     backendAdapter = adapter;
     // Before the backend is published: InvalidateHistory reaches the stabilizer through it.
     stabilizer = std::make_unique<AmdPreSr::ResidualStabilizer>(device);
+    boilFilter = std::make_unique<AmdPreSr::BoilFilter>(device);
     composition = std::make_unique<AmdPreSr::RenoComposition>(device);
     sceneCut = std::make_unique<AmdPreSr::SceneCut>(device);
     person = std::make_unique<DlssNr::Person::Partition>(device);
@@ -1437,6 +1445,7 @@ static bool Run(ID3D12GraphicsCommandList* cmd, NVSDK_NGX_Parameter* params, IFe
         {
             person->Invalidate();
             stabilizer->Invalidate();
+            boilFilter->Invalidate();
         }
         lastSettings = personSettings;
         lastModel = personModel;
@@ -1481,6 +1490,7 @@ static bool Run(ID3D12GraphicsCommandList* cmd, NVSDK_NGX_Parameter* params, IFe
         foveationJitter = false;
         b->InvalidateHistory();
         stabilizer->Invalidate();
+        boilFilter->Invalidate();
     }
     if (neuralTimer)
         neuralTimer->Start(cmd);
@@ -1576,6 +1586,24 @@ static bool Run(ID3D12GraphicsCommandList* cmd, NVSDK_NGX_Parameter* params, IFe
     }
     else
         person->Idle();
+    const float boilStrength = mochizuki ? cfg.MochizukiBoilFilter.value_or_default() : 0.f;
+    if (replacement && boilStrength > 0 && !boilFilterFailed)
+    {
+        const bool continuous = lastBoilSerial == runSerial - 1 && now - lastBoilTick < 250 && !f.reset;
+        try
+        {
+            replacement = boilFilter->Record(cmd, f, replacement, continuous, boilStrength);
+            lastBoilSerial = runSerial;
+            lastBoilTick = now;
+        }
+        catch (const std::exception& e)
+        {
+            boilFilterFailed = true;
+            LOG_ERROR("NR boiling filter off for this session: {}", e.what());
+        }
+    }
+    else
+        boilFilter->Idle();
     // lmxxf smooths inside its runtime and has no stabilizer key.
     float stabilizerStrength = 0, stabilizerThreshold = 2;
     if (mochizuki)
@@ -1702,6 +1730,7 @@ void InvalidateHistory()
     {
         b->InvalidateHistory();
         stabilizer->Invalidate();
+        boilFilter->Invalidate();
         person->Invalidate();
     }
 }
