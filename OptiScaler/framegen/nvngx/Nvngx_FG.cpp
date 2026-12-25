@@ -485,6 +485,28 @@ void ClearDisableInterpolation(ID3D12GraphicsCommandList* list, NVSDK_NGX_Parame
     list->ResourceBarrier(1, &barrier);
 }
 
+void ClearDisableInterpolation(VkCommandBuffer cmdBuffer, NVSDK_NGX_Parameter* params)
+{
+    void* resource = nullptr;
+    params->Get("DLSSG.OutputDisableInterpolation", &resource);
+    const auto flag = static_cast<const NVSDK_NGX_Resource_VK*>(resource);
+
+    if (flag == nullptr || flag->Type != NVSDK_NGX_RESOURCE_VK_TYPE_VK_BUFFER ||
+        flag->Resource.BufferInfo.Buffer == VK_NULL_HANDLE)
+        return;
+
+    VkMemoryBarrier barrier { VK_STRUCTURE_TYPE_MEMORY_BARRIER };
+    barrier.srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT;
+    barrier.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    vkCmdPipelineBarrier(cmdBuffer, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &barrier,
+                         0, nullptr, 0, nullptr);
+    vkCmdFillBuffer(cmdBuffer, flag->Resource.BufferInfo.Buffer, 0, VK_WHOLE_SIZE, 0);
+    barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    barrier.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
+    vkCmdPipelineBarrier(cmdBuffer, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 1, &barrier,
+                         0, nullptr, 0, nullptr);
+}
+
 NVSDK_NGX_Result Nvngx_FG::D3D12_EvaluateFeature(ID3D12GraphicsCommandList* InCmdList,
                                                  const NVSDK_NGX_Handle* InFeatureHandle,
                                                  NVSDK_NGX_Parameter* InParameters,
