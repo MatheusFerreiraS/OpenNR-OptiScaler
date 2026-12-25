@@ -14617,7 +14617,9 @@ void MenuCommon::RenderBenchmark(RenderMenuContext& ctx)
             const auto& real = bench.Real();
             const bool both = bench.frameGen.on;
 
+            const float gap = ImGui::GetStyle().ItemSpacing.x;
             ImGui::TextDisabled("%s", bench.Resolution().c_str());
+            ImGui::PushStyleVarX(ImGuiStyleVar_CellPadding, gap);
             if (ImGui::BeginTable("benchmarkFps", both ? 3 : 2, ImGuiTableFlags_SizingFixedFit))
             {
                 auto row = [&](const char* label, const std::string& shown, const std::string& own)
@@ -14651,6 +14653,8 @@ void MenuCommon::RenderBenchmark(RenderMenuContext& ctx)
                 }
                 ImGui::EndTable();
             }
+
+            ImGui::PopStyleVar();
 
             ImGui::Separator();
             for (const auto& sensor : bench.sensors)
