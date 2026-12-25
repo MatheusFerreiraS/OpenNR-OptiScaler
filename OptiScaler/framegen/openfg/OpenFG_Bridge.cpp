@@ -988,11 +988,15 @@ void StartBuildVk(VkPhysicalDevice physicalDevice, VkDevice device, PFN_vkGetDev
             ci.candidate_pick = guard ? 0.2f : 0.f;
 
             OfgVkDevice vd { sizeof(vd), physicalDevice, device, (void*) getDeviceProcAddr };
+            vd.own_instance = 1;
             OfgContext* ctx = nullptr;
             OfgResult result;
             {
                 // the runtime checks the GPU's vendor and name: the real ones, on this thread only
                 ScopedSkipSpoofingThread skipSpoofing {};
+                // it compiles its kernels on a Vulkan device of its own
+                ScopedOwnVulkanThread ownVulkan {};
+                ScopedNoReShadeLayer noReShadeLayer {};
                 result = s_createVk(&ci, &vd, &ctx);
             }
 

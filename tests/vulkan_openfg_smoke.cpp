@@ -34,7 +34,8 @@
 //   vulkan_openfg_smoke on|off [seconds per phase] [multiplier 2..6] [fifo|mailbox|immediate] [real fps cap]
 // OFG_SMOKE_PROFILE=rdr2: a game made like Red Dead Redemption 2's Vulkan renderer: a 1.1 instance (raised to 1.3 by
 // OptiScaler), timeline semaphores through VK_KHR_timeline_semaphore and its own feature structure, acquires through
-// vkAcquireNextImage2KHR, depth in D32_SFLOAT_S8_UINT.
+// vkAcquireNextImage2KHR, depth in D32_SFLOAT_S8_UINT, its names (the AMD driver compiles under its profile for them:
+// OpenFG's kernels have to come from the runtime's own device).
 // OFG_SMOKE_PROFILE=rgb10 / srgb: an A2B10G10R10 / B8G8R8A8_SRGB swapchain in SDR (with the 8-bit UNORM ones, all the
 // driver offers for an SDR surface on an RX 9070 XT; A2R10G10B10 is not offered, FFX's swapchain fails on it).
 // Exit code: the number of failed checks.
@@ -278,6 +279,8 @@ bool Setup()
 
     VkApplicationInfo app { VK_STRUCTURE_TYPE_APPLICATION_INFO };
     app.apiVersion = Rdr2() ? VK_API_VERSION_1_1 : VK_API_VERSION_1_3;
+    if (Rdr2())
+        app.pApplicationName = "Red Dead Redemption 2", app.pEngineName = "sga"; // the driver's profile for it
     const char* instanceExtensions[] = { VK_KHR_SURFACE_EXTENSION_NAME, VK_KHR_WIN32_SURFACE_EXTENSION_NAME };
     VkInstanceCreateInfo instanceInfo { VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO };
     instanceInfo.pApplicationInfo = &app;
@@ -731,6 +734,8 @@ int main(int argc, char** argv)
         Check(log.find("OpenFG Vulkan: device") != std::string::npos, "the game's device was made with OpenFG's additions");
         Check(log.find("OpenFG Vulkan: running") != std::string::npos, "OpenFG running at 1280x720");
         Check(log.find("OpenFG Vulkan timing") != std::string::npos, "OpenFG generated frames (its timing line)");
+        Check(log.find("compiled apart from the game's driver profile") != std::string::npos,
+              "its kernels compiled apart from the driver's profile for the game");
         Check((log.find("3X+ on this swapchain") != std::string::npos) == multi,
               multi ? "3X+ on the FFX swapchain" : "nothing of 3X+ at 2X");
         if (multi)

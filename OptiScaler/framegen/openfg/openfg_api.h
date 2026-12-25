@@ -68,6 +68,15 @@ typedef struct OfgVkDevice {
     void* physical_device;       /* VkPhysicalDevice */
     void* device;                /* VkDevice */
     void* get_device_proc_addr;  /* PFN_vkGetDeviceProcAddr for the device's functions; null: the Vulkan loader's */
+    /* optional (in `size`, added 2026-12): a Vulkan layer's chain. The instance-level functions (physical device
+       properties, features, extensions, vkGetDeviceProcAddr) come from get_instance_proc_addr(instance, ...) instead of
+       the loader's exports, which do not take the physical device a layer sees. Null: the loader's. */
+    void* get_instance_proc_addr;   /* PFN_vkGetInstanceProcAddr */
+    void* instance;                 /* VkInstance */
+    /* optional (in `size`, added 2026-12): 1 = the runtime may open a Vulkan instance and device of its own inside
+       OfgCreateVk, on the calling thread, to compile its kernels apart from the driver's profile for the game (the host's
+       Vulkan hooks let that thread's creates and destroys through); gone when it returns */
+    uint32_t own_instance;
 } OfgVkDevice;
 
 /* Vulkan host: OfgTexture.resource (2D, mip 0 of layer 0) */

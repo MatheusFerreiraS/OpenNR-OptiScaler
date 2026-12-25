@@ -854,6 +854,19 @@ class ScopedSkipVulkanHooks
     ~ScopedSkipVulkanHooks() { State::Instance().vulkanSkipHooks = previousState; }
 };
 
+// The Vulkan instance and device this thread makes and destroys are a runtime's own, not the game's (Vulkan_Hooks.cpp).
+// Unlike the two scopes above and below it leaves the hooks on for the game's other threads: for long builds in Vulkan games
+class ScopedOwnVulkanThread
+{
+  private:
+    inline static thread_local bool on = false;
+
+  public:
+    ScopedOwnVulkanThread() { on = true; }
+    ~ScopedOwnVulkanThread() { on = false; }
+    static bool Active() { return on; }
+};
+
 // Our runtimes open a Vulkan instance of their own inside D3D12 games (to compile their kernels). ReShade's Vulkan
 // layer, installed for every program, then loads into any game with a ReShade.ini beside its exe and hooks its D3D12 and
 // DXGI from that moment on, its add-ons our device too. The variable is the layer's own off switch, read by the Vulkan
