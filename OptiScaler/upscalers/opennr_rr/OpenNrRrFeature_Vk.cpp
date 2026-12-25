@@ -326,6 +326,20 @@ bool OpenNrRrFeatureVk::InitInternal(VkCommandBuffer InCmdBuffer, NVSDK_NGX_Para
     {
         ScopedSkipSpoofingGlobal skipSpoofing {};
         rc = _api->v4.v3.v2.v1.Create(&info, &_context);
+
+        // Output Scaling's target may not fit in memory: the display's size then
+        if (rc == ONR_RR_FAILED && TargetWidth() > DisplayWidth())
+        {
+            LOG_WARN("OpenRR Vulkan: Create at {}x{} rc={}: {}; made without Output Scaling", TargetWidth(), TargetHeight(), rc,
+                     OpenNrRr::LastError());
+            info.output_width = _targetWidth = DisplayWidth();
+            info.output_height = _targetHeight = DisplayHeight();
+            rc = _api->v4.v3.v2.v1.Create(&info, &_context);
+
+            // FSR in its place keeps the option
+            if (rc == ONR_RR_OK)
+                Config::Instance()->OutputScalingEnabled.set_volatile_value(false);
+        }
     }
 
     if (rc != ONR_RR_OK || _context == nullptr)

@@ -984,6 +984,20 @@ bool OpenNrRrFeatureDx12::InitInternal(ID3D12GraphicsCommandList* InCommandList,
         ScopedCreatingD3DDevice creatingDevice {};
         ScopedSkipSpoofingGlobal skipSpoofing {};
         rc = s_api.Create(&info, &_context);
+
+        // Output Scaling's target may not fit in memory: the display's size then
+        if (rc == ONR_RR_FAILED && TargetWidth() > DisplayWidth() && SUCCEEDED(Device->GetDeviceRemovedReason()))
+        {
+            LOG_WARN("OpenRR: Create at {}x{} rc={}: {}; made without Output Scaling", TargetWidth(), TargetHeight(), rc,
+                     RuntimeError());
+            info.output_width = _targetWidth = DisplayWidth();
+            info.output_height = _targetHeight = DisplayHeight();
+            rc = s_api.Create(&info, &_context);
+
+            // FSR in its place keeps the option
+            if (rc == ONR_RR_OK)
+                Config::Instance()->OutputScalingEnabled.set_volatile_value(false);
+        }
     }
 
     if (rc != ONR_RR_OK || _context == nullptr)
