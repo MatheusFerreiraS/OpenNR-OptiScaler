@@ -3271,7 +3271,7 @@ void MenuCommon::RenderNrCompareTags()
             ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
 
         const float half = std::max(1.0f, std::round(screen.y / 1080.0f));
-        ImDrawList* dl = ImGui::GetForegroundDrawList();
+        ImDrawList* dl = ImGui::GetBackgroundDrawList(); // under the menu
         dl->AddRectFilled({ splitX - 2 * half, 0.0f }, { splitX + 2 * half, screen.y }, IM_COL32(0, 0, 0, 110));
         dl->AddRectFilled({ splitX - half, 0.0f }, { splitX + half, screen.y },
                           ImGui::ColorConvertFloat4ToU32(toneMapColor(ImVec4(1.0f, 1.0f, 1.0f, 0.85f))));
@@ -3306,7 +3306,8 @@ void MenuCommon::RenderNrCompareTags()
 
         dl->PushClipRect(clipMin, clipMax, true);
         dl->AddText(font, fontSize, ImVec2(x + 2.0f, y + 2.0f), IM_COL32(0, 0, 0, 210), text);
-        dl->AddText(font, fontSize, ImVec2(x, y), ImGui::ColorConvertFloat4ToU32(toneMapColor(ImVec4(1.0f, 1.0f, 1.0f, 1.0f))), text);
+        dl->AddText(font, fontSize, ImVec2(x, y),
+                    ImGui::ColorConvertFloat4ToU32(toneMapColor(ImVec4(1.0f, 1.0f, 1.0f, 1.0f))), text);
         dl->PopClipRect();
     };
 

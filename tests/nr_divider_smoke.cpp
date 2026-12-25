@@ -12,7 +12,7 @@
 // 10-bit output. --present: no upscaler, the colour goes on the back buffer (rw x rh, 8-bit unless --hdr10, which is
 // 10-bit sRGB there) of a window that is never shown, and what is written is that buffer after Present, overlay
 // included. OptiScaler is dxgi.dll then. menu: its menu is open, the given points are clicked and then the line is dragged
-// to seven eighths, all with messages to that window. Exit code 0 when every frame ran.
+// to seven eighths. Exit code 0 when every frame ran.
 #define NOMINMAX
 #define _CRT_SECURE_NO_WARNINGS
 #include <windows.h>
@@ -21,6 +21,9 @@
 #include <dxgi1_6.h>
 #include <dbghelp.h>
 
+#define IMGUI_DEFINE_MATH_OPERATORS
+#include <imgui/imgui.h>
+#include <imgui/imgui_internal.h>
 #include <nvsdk_ngx.h>
 #include <nvsdk_ngx_defs.h>
 
@@ -54,8 +57,8 @@ static void Must(NVSDK_NGX_Result r, const char* what)
         throw std::runtime_error(std::string(what) + " failed, NGX " + std::to_string(unsigned(r)));
 }
 
-// A 4-byte setting of OptiScaler's Config written as the menu writes it (dx12_final_image_smoke.cpp, SetConfigInt).
-static void SetConfig(HMODULE module, const wchar_t* field, const void* value, size_t size)
+// A setting of OptiScaler's Config written as the menu writes it (dx12_final_image_smoke.cpp, SetConfigInt).
+static DWORD64 Symbols(HMODULE module)
 {
     const HANDLE process = GetCurrentProcess();
     static DWORD64 base = 0;
@@ -67,6 +70,22 @@ static void SetConfig(HMODULE module, const wchar_t* field, const void* value, s
         SymInitializeW(process, std::filesystem::path(path).parent_path().c_str(), FALSE);
         base = SymLoadModuleExW(process, nullptr, path, nullptr, (DWORD64) module, 0, nullptr, 0);
     }
+    return base;
+}
+static void* Symbol(HMODULE module, const wchar_t* name)
+{
+    std::vector<BYTE> storage(sizeof(SYMBOL_INFOW) + MAX_SYM_NAME * sizeof(wchar_t));
+    auto symbol = (SYMBOL_INFOW*) storage.data();
+    symbol->SizeOfStruct = sizeof(SYMBOL_INFOW);
+    symbol->MaxNameLen = MAX_SYM_NAME;
+    if (!Symbols(module) || !SymFromNameW(GetCurrentProcess(), name, symbol))
+        throw std::runtime_error("no such symbol in OptiScaler.pdb");
+    return (void*) symbol->Address;
+}
+static void SetConfig(HMODULE module, const wchar_t* field, const void* value, size_t size)
+{
+    const HANDLE process = GetCurrentProcess();
+    const DWORD64 base = Symbols(module);
     std::vector<BYTE> storage(sizeof(SYMBOL_INFOW) + MAX_SYM_NAME * sizeof(wchar_t));
     auto symbol = (SYMBOL_INFOW*) storage.data();
     symbol->SizeOfStruct = sizeof(SYMBOL_INFOW);
@@ -106,6 +125,38 @@ static bool NetworkRuns()
     std::ifstream file("OptiScaler.log", std::ios::binary);
     const std::string log { std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>() };
     return log.find("Record ok") != std::string::npos;
+}
+
+// The menu's mouse. OptiInput feeds it only while the game's window is the active one, which this one never is, so its
+// FeedImGui is replaced with this in the test's own process. The user's mouse is neither read nor moved.
+static struct
+{
+    ImGuiContext** context;
+    void (*move)(ImGuiIO*, float, float);
+    void (*button)(ImGuiIO*, int, bool);
+    float x = -1, y = -1;
+    bool down = false;
+} mouse;
+static void FeedMouse(bool)
+{
+    mouse.move(&(*mouse.context)->IO, mouse.x, mouse.y);
+    mouse.button(&(*mouse.context)->IO, 0, mouse.down);
+}
+static void ReplaceMouse(HMODULE opti)
+{
+    mouse.context = (ImGuiContext**) Symbol(opti, L"GImGui");
+    mouse.move = (decltype(mouse.move)) Symbol(opti, L"ImGuiIO::AddMousePosEvent");
+    mouse.button = (decltype(mouse.button)) Symbol(opti, L"ImGuiIO::AddMouseButtonEvent");
+    void* feed = Symbol(opti, L"OptiInput::FeedImGui");
+    void* to = (void*) &FeedMouse;
+    BYTE jump[12] { 0x48, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xe0 }; // mov rax, to; jmp rax
+    memcpy(jump + 2, &to, 8);
+    DWORD old = 0;
+    if (!VirtualProtect(feed, sizeof jump, PAGE_EXECUTE_READWRITE, &old))
+        throw std::runtime_error("VirtualProtect");
+    memcpy(feed, jump, sizeof jump);
+    VirtualProtect(feed, sizeof jump, old, &old);
+    FlushInstructionCache(GetCurrentProcess(), feed, sizeof jump);
 }
 
 static float Half(uint16_t h)
@@ -299,26 +350,27 @@ static int PresentMode(const std::filesystem::path& in, const std::filesystem::p
         PostMessageW(window, WM_KEYUP, VK_INSERT, 0xC1520001);
         for (int i = 0; i < 60; ++i)
             frame(nullptr), Sleep(10);
-        const auto mouse = [&](UINT message, WPARAM keys, UINT x, UINT y)
+        ReplaceMouse(opti);
+        const auto at = [&](UINT x, UINT y, bool down)
         {
-            PostMessageW(window, message, keys, MAKELPARAM(x, y));
+            mouse.x = float(x), mouse.y = float(y), mouse.down = down;
             for (int i = 0; i < 4; ++i)
                 frame(nullptr);
         };
         for (const auto& [x, y] : clicks)
         {
-            mouse(WM_MOUSEMOVE, 0, x, y);
-            mouse(WM_LBUTTONDOWN, MK_LBUTTON, x, y);
-            mouse(WM_LBUTTONUP, 0, x, y);
+            at(x, y, false);
+            at(x, y, true);
+            at(x, y, false);
         }
         // The line dragged from the middle to seven eighths, over the bottom edge where no window of the menu is.
         const UINT y = h - 8, to = w * 7 / 8;
-        mouse(WM_MOUSEMOVE, 0, w / 2, y);
-        mouse(WM_LBUTTONDOWN, MK_LBUTTON, w / 2, y);
+        at(w / 2, y, false);
+        at(w / 2, y, true);
         for (UINT x = w / 2; x <= to; x += w / 16)
-            mouse(WM_MOUSEMOVE, MK_LBUTTON, x, y);
-        mouse(WM_LBUTTONUP, 0, to, y);
-        mouse(WM_MOUSEMOVE, 0, to + 60, y);
+            at(x, y, true);
+        at(to, y, false);
+        at(to + 60, y, false);
     }
     for (UINT n = 0; n < frames; ++n)
     {
