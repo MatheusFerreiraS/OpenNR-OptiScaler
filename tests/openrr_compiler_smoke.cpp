@@ -348,6 +348,24 @@ int main(int argc, char** argv)
             NoMemory::Device(dev), NoMemory::Refuse(memory);
         ngx(create(cl, NVSDK_NGX_Feature_RayReconstruction, p, &handle), "CreateFeature");
         submit();
+        // the Vulkan bridge allocates in the first frame, not in Create. The provider after OpenRR gets its memory
+        OnrRrInfo made {};
+        const bool bridge = memory > 0 && info(made) && made.backend == ONR_RR_BACKEND_VULKAN;
+        for (int i = 0; bridge && memory > 1 && i < 60; ++i)
+        {
+            p->Set(NVSDK_NGX_Parameter_Output, out);
+            for (const auto& g : guides)
+                p->Set(g.key, g.t);
+            p->Set(NVSDK_NGX_Parameter_DLSS_Render_Subrect_Dimensions_Width, rw);
+            p->Set(NVSDK_NGX_Parameter_DLSS_Render_Subrect_Dimensions_Height, rh);
+            p->Set(NVSDK_NGX_Parameter_MV_Scale_X, 1.0f);
+            p->Set(NVSDK_NGX_Parameter_MV_Scale_Y, 1.0f);
+            evaluate(cl, handle, p, nullptr);
+            submit();
+            if (NoMemory::refused > 0)
+                NoMemory::left = 0;
+            Sleep(16);
+        }
         if (memory > 0)
             NoMemory::Refuse(0), printf("CreateFeature: %d allocations refused\n", NoMemory::refused);
         if (memory > 1)
@@ -477,7 +495,7 @@ int main(int argc, char** argv)
         };
 
         // ACO is the default when its files are there
-        uint32_t want = acoMissing().empty() ? 1 : 0;
+        uint32_t want = acoMissing().empty() && !bridge ? 1 : 0;
         bool ok = run(want ? "aco" : "llpc", want);
         if (scaling)
         {
