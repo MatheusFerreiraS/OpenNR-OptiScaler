@@ -573,6 +573,15 @@ int main(int argc, char** argv)
                      g.Frame({ .exposure = false });
                      g.Frame({ .exposure = false });
                  });
+        // Only a native D3D12 game has NR after the upscaler (Backend::MochizukiPlacementNow).
+        char place[16] {};
+        GetPrivateProfileStringA("DlssNr", "MochizukiPlacement", "", place, sizeof place, ".\\OptiScaler.ini");
+        const HMODULE stub = GetModuleHandleW(L"MochizukiNrRuntime.dll");
+        const auto count = [&](const char* name) { return reinterpret_cast<int (*)()>(GetProcAddress(stub, name))(); };
+        const int ran = count("NrStubFrames"), after = count("NrStubFramesAfterUpscale");
+        const bool ok = ran > 0 && after == (api == "d3d12" && !strcmp(place, "after") ? ran : 0);
+        failures += !ok;
+        std::printf("%s %d of %d frames marked as the upscaler's output\n", ok ? "PASS" : "FAIL", after, ran);
     }
     catch (const std::exception& e)
     {

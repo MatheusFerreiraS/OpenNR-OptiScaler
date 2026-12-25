@@ -20,13 +20,13 @@ struct Frame
     int history = -1;
 };
 Frame frames[kFrames];
-std::atomic<int> framesRun { 0 };
+std::atomic<int> framesRun { 0 }, framesAfterUpscale { 0 };
 std::atomic<int> refuseFrom { 0 }, refuseTo { 0 };
 
 struct Job
 {
     int game = 0;
-    bool reset = false, ran = false;
+    bool reset = false, ran = false, afterUpscale = false;
 };
 struct Session
 {
@@ -91,7 +91,8 @@ int32_t PrepareFrame(void* c, const LmxxfNrFrameInfo* info, LmxxfNrJob* job)
     s->lastTick = now;
     if (!info->motion)
         s->resetPending = true;
-    s->job = { game, s->resetPending.exchange(false) || info->reset || !continuous, false };
+    s->job = { game, s->resetPending.exchange(false) || info->reset || !continuous, false,
+               (info->flags & LMXXF_NR_FRAME_FLAG_AFTER_UPSCALE) != 0 };
     job->handle = reinterpret_cast<void*>(++s->generation);
     job->private_output = s->output;
     return LMXXF_NR_OK;
@@ -104,6 +105,7 @@ int32_t Enqueue(void* c, void* job, void*)
         return LMXXF_NR_OK;
     s->job.ran = true;
     ++framesRun;
+    framesAfterUpscale += s->job.afterUpscale;
     if (s->job.game >= 0 && s->job.game < kFrames)
         frames[s->job.game] = { s->job.reset ? 1 : 2, s->job.reset ? -1 : s->historyOf };
     s->historyOf = s->job.game;
@@ -153,6 +155,8 @@ extern "C" __declspec(dllexport) int NrStubFrame(int game, int* history)
 }
 // How many frames the network ran on, whatever their numbers (foveated NR gives the vectors a scale of its own).
 extern "C" __declspec(dllexport) int NrStubFrames() { return framesRun; }
+// How many of them came marked as the upscaler's output (RenoDX's Detail stability on Auto runs on those only).
+extern "C" __declspec(dllexport) int NrStubFramesAfterUpscale() { return framesAfterUpscale; }
 // The frames [from, to) are refused (LMXXF_NR_UNAVAILABLE), as while the network is being built.
 extern "C" __declspec(dllexport) void NrStubRefuse(int from, int to)
 {
