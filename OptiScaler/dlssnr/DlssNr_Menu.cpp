@@ -908,6 +908,20 @@ static void RuntimeCombo(Config* config)
                "\ngame to switch.");
 }
 
+// Under Enable NR, large and boxed: NR is on and does nothing until the game starts again.
+void RenderRestartNote()
+{
+    const std::string note = DlssNr::AmdBridge::RestartNote();
+    if (note.empty())
+        return;
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(.55f, .10f, .05f, 1.f));
+    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.f, 1.f, 1.f, 1.f));
+    if (ImGui::BeginChild("NrRestartNote", ImVec2(0, 0), ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_Borders))
+        ImGui::TextWrapped("%s", MenuLocale::Status(note).c_str());
+    ImGui::EndChild();
+    ImGui::PopStyleColor(2);
+}
+
 // The Basic page: the few settings people change from game to game. Every one of them is also on the Neural page,
 // with the rest.
 void RenderBasicMenu(Config* config)
@@ -919,6 +933,7 @@ void RenderBasicMenu(Config* config)
     if (!enabled)
         if (const auto note = DlssNr::AmdBridge::StandDownNote(); !note.empty())
             ImGui::TextColored(ImVec4(1.f, .45f, .35f, 1.f), "%s", MenuLocale::Status(note).c_str());
+    RenderRestartNote();
     bool present = config->DlssNrPresent.value_or_default();
     if (ImGui::Checkbox("NR without upscaling (D3D9/D3D11/D3D12/Vulkan/OpenGL)", &present))
         config->DlssNrPresent = present;
@@ -1085,6 +1100,7 @@ void RenderMenu(Config* config, float menuResScale)
                 ImGui::TextWrapped("%s", MenuLocale::Status(note).c_str());
                 ImGui::PopStyleColor();
             }
+        RenderRestartNote();
         bool present = config->DlssNrPresent.value_or_default();
         if (ImGui::Checkbox("NR without upscaling (D3D9/D3D11/D3D12/Vulkan/OpenGL)", &present))
             config->DlssNrPresent = present;

@@ -94,6 +94,8 @@ void Note(const std::string& text);
 bool StandDownIfTripped();
 // Set when the stall watch switched NR off, cleared once NR runs again; what the menu shows next to Enabled.
 std::string StandDownNote();
+// Why NR switched on during the game does not run before or after the upscaler, and what to do; empty while it can.
+const char* RestartNote();
 // The runtime's own status line (for mochizuki: network size and time, or the build in progress), refreshed by
 // the render thread at most twice a second; empty until a session runs. Never waits on a frame being recorded.
 std::string RuntimeStatus();

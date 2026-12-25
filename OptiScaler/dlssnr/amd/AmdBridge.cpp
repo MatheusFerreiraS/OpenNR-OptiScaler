@@ -18,6 +18,9 @@
 #include "../backend/LmxxfEvaluateCut.h"
 #include "../backend/LmxxfGenerationObserver.h"
 #include "../submission/SubmissionHooks.h"
+#include "../submission/LiveLists.h"
+#include "../submission/InteropList.h"
+#include "GraphicsTracker.h"
 #include <State.h>
 #include <Util.h>
 #include <misc/SkipSpoof.h>
@@ -336,6 +339,40 @@ bool InstallSubmissionHook(ID3D12Device* device, ID3D12CommandQueue* q)
     DlssNr::Submission::NoteRawExecuteCommandLists(executeOriginal);
     submissionHookReady = true;
     return true;
+}
+std::atomic<bool> restartNeeded { false };
+// The game started with NR off, so its command lists were never wrapped, and lmxxf and mochizuki need the upscaler's
+// split in two. split: this evaluate's list can be. Caller holds frameMutex.
+void SplitFromNowOn(ID3D12GraphicsCommandList* cmd, bool split)
+{
+    using namespace DlssNr::Submission;
+    static int missed = 0;
+    if (split)
+    {
+        missed = 0;
+        restartNeeded = false;
+    }
+    else if (restartNeeded || cmd->GetType() != D3D12_COMMAND_LIST_TYPE_DIRECT)
+        return;
+    else if (!DlssNr::Backend::SubmissionHooksWanted())
+    {
+        const char* why = Live::Arm(NativeList(cmd));
+        if (why)
+        {
+            restartNeeded = true;
+            LOG_WARN("AMD neural: NR switched on during the game, and its command lists cannot be split: {}", why);
+            return;
+        }
+        // danielblnc's tracker, on with NR off at launch, does not know lists in two halves
+        AmdPreSr::GraphicsSnap::GraphicsTracker().SetEnabled(false);
+        LOG_INFO("AMD neural: NR switched on during the game: its command lists are split from their next Reset on");
+    }
+    // A game that never resets the list, or a layer NR does not know between the two
+    else if (Live::g_armed.load(std::memory_order_acquire) && ++missed == 120)
+    {
+        restartNeeded = true;
+        LOG_WARN("AMD neural: NR switched on during the game: 120 frames later the upscaler's list is still not split");
+    }
 }
 std::filesystem::path Directory() { return Util::DllPath().parent_path(); }
 ID3D12Resource* Resource(NVSDK_NGX_Parameter* p, const char* name)
@@ -1001,6 +1038,7 @@ static bool Run(ID3D12GraphicsCommandList* cmd, NVSDK_NGX_Parameter* params, IFe
         }
         logical->Release();
     }
+    const bool splits = logical != nullptr;
     // Process exit has begun: the original colour goes to SR.
     if (Exiting())
         return true;
@@ -1045,6 +1083,8 @@ static bool Run(ID3D12GraphicsCommandList* cmd, NVSDK_NGX_Parameter* params, IFe
         device->Release();
         return false;
     }
+    if (active != DlssNr::Backend::Kind::Daniel)
+        SplitFromNowOn(cmd, splits);
     // NR without upscaling's mochizuki network goes before this path builds its own (or uses the one it kept).
     AmdPresentExperimental::ReleaseForUpscaler();
     ID3D12CommandQueue* confirmedQ = nullptr;
@@ -1802,6 +1842,14 @@ std::string StandDownNote()
 {
     std::lock_guard lock(standDownMutex);
     return standDown;
+}
+
+const char* RestartNote()
+{
+    return restartNeeded && Config::Instance()->DlssNrEnabled.value_or_default() &&
+                   DlssNr::Backend::MochizukiPlacementNow() != DlssNr::Backend::MochizukiPlace::Present
+               ? "NR can't start while this game is running. Press Save Settings, then close the game and open it again."
+               : "";
 }
 
 std::string Status()

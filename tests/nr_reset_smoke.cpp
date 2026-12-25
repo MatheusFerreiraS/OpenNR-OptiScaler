@@ -2,8 +2,9 @@
 // drives OptiScaler's NGX exports, with a stand-in for the mochizuki runtime (tests\nr_reset_runtime.cpp) that says on
 // which frame's history each frame ran. OptiScaler.dll is dxgi.dll beside the test (tools\test-nr-reset.cmd).
 //
-//   nr_reset_smoke.exe <d3d12|d3d11> [cut | exit <return|exitprocess|inflight|freelibrary>]
+//   nr_reset_smoke.exe <d3d12|d3d11> [cut | live | exit <return|exitprocess|inflight|freelibrary>]
 //
+// live: [DlssNr] Enabled=false; the NR is switched on after 60 frames, as the menu does, and off and on again later.
 // cut: [DlssNr] SceneCutReset=true; another picture without a reset has to restart the history within four frames.
 // exit: the process ends after 30 frames of NR (tools\test-nr-exit.ps1), and its exit code is the result: 0 when it ended
 // in order, 3 when the NR did not run, the exception's otherwise. inflight: with the GPU still on the last frame.
@@ -14,6 +15,9 @@
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#define _NO_CVCONST_H
+#include <dbghelp.h>
+#include "opti_config.h"
 #include <d3d11.h>
 #include <d3d12.h>
 #include <dxgi1_6.h>
@@ -29,6 +33,7 @@
 #include <string>
 #include <vector>
 
+#pragma comment(lib, "dbghelp.lib")
 #pragma comment(lib, "d3d11.lib")
 #pragma comment(lib, "d3d12.lib")
 #pragma comment(lib, "dxgi.lib")
@@ -525,6 +530,26 @@ int main(int argc, char** argv)
             std::printf("%s (%d failed)\n", failures ? "FAILED" : "PASSED", failures);
             std::fflush(stdout);
             TerminateProcess(GetCurrentProcess(), UINT(failures));
+        }
+        const bool live = argc > 2 && !strcmp(argv[2], "live");
+        if (live)
+        {
+            for (int i = 0; i < 60; ++i)
+                g.Frame({});
+            if (GetModuleHandleW(L"MochizukiNrRuntime.dll"))
+                throw std::runtime_error("the NR runs before it is switched on");
+            SetOptiConfig(g.opti, L"DlssNrEnabled", true);
+            Scenario(g, "switched on during the game", [] {}, true);
+            const auto frames = reinterpret_cast<int (*)()>(
+                GetProcAddress(GetModuleHandleW(L"MochizukiNrRuntime.dll"), "NrStubFrames"));
+            SetOptiConfig(g.opti, L"DlssNrEnabled", false);
+            const int ran = frames();
+            for (int i = 0; i < 60; ++i)
+                g.Frame({});
+            const bool off = frames() == ran;
+            failures += !off;
+            std::printf("%s switched off: the NR ran on %d of 60 frames\n", off ? "PASS" : "FAIL", frames() - ran);
+            SetOptiConfig(g.opti, L"DlssNrEnabled", true);
         }
         Scenario(g, "a reset on a frame NR runs on", [&] { g.Frame({ .reset = true }); });
         Scenario(g, "a reset while the network is being built",

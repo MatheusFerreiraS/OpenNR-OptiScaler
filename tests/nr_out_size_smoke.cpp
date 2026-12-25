@@ -2,8 +2,10 @@
 // settings callback overwrote with the render size, as Streamline does each time a game asks for them (The Witcher 3 in
 // a cutscene): the model must keep the whole output.
 //
-//   nr_out_size_smoke.exe <rw> <rh> <ow> <oh> <seconds> [--mvhi] [--pad W H] [--shrink W H]
+//   nr_out_size_smoke.exe <rw> <rh> <ow> <oh> <seconds> [--mvhi] [--pad W H] [--shrink W H] [--live]
 //
+// --live: with [DlssNr] Enabled=false in the INI, 60 frames without NR, then it is switched on as the menu does (needs
+// OptiScaler.pdb); off and on again before the second phase.
 // --mvhi: motion vectors at output size, without MVLowRes. --pad: the output texture is this much larger than the
 // output. --shrink: the render subrect of the last phase (dynamic resolution).
 // The folder holds OptiScaler.dll, OptiScaler.ini ([DlssNr] Enabled=true, NrBackend, MochizukiPlacement=after, [Log]
@@ -13,6 +15,9 @@
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#define _NO_CVCONST_H
+#include <dbghelp.h>
+#include "opti_config.h"
 #include <d3d12.h>
 #include <dxgi1_6.h>
 
@@ -28,6 +33,7 @@
 #include <string>
 #include <vector>
 
+#pragma comment(lib, "dbghelp.lib")
 #pragma comment(lib, "d3d12.lib")
 #pragma comment(lib, "dxgi.lib")
 
@@ -115,11 +121,13 @@ int main(int argc, char** argv)
         int flags = NVSDK_NGX_DLSS_Feature_Flags_IsHDR | NVSDK_NGX_DLSS_Feature_Flags_MVLowRes |
                     NVSDK_NGX_DLSS_Feature_Flags_DepthInverted;
         uint32_t sw = rw, sh = rh, padW = 0, padH = 0, shrinkW = 0, shrinkH = 0;
-        bool mvhi = false;
+        bool mvhi = false, live = false;
         for (int i = 6; i < argc; ++i)
         {
             if (!strcmp(argv[i], "--mvhi"))
                 mvhi = true, flags &= ~NVSDK_NGX_DLSS_Feature_Flags_MVLowRes;
+            else if (!strcmp(argv[i], "--live"))
+                live = true;
             else if (!strcmp(argv[i], "--pad") && i + 2 < argc)
                 padW = atoi(argv[i + 1]), padH = atoi(argv[i + 2]), i += 2;
             else if (!strcmp(argv[i], "--shrink") && i + 2 < argc)
@@ -270,11 +278,11 @@ int main(int argc, char** argv)
 
         std::vector<float> shot[3];
         int fi = 0;
-        auto run = [&](double secs, std::vector<float>& keep)
+        auto run = [&](double secs, std::vector<float>& keep, bool nr = true)
         {
             const ULONGLONG end = GetTickCount64() + ULONGLONG(secs * 1000);
             const int first = fi;
-            const bool ranBefore = NetworkRuns();
+            const bool ranBefore = !nr || NetworkRuns();
             for (bool last = false; !last; ++fi)
             {
                 last = GetTickCount64() >= end;
@@ -324,7 +332,7 @@ int main(int argc, char** argv)
             printf("  %d frames, black %.2f%% of the %ux%u output (%.2f%% of its top left %ux%u)\n", fi - first,
                    100. * black / keep.size(), ow, oh, 100. * blackIn / (double(rw) * rh), rw, rh);
             // Before the first phase it is still being made
-            if (!NetworkRuns() || (first && !ranBefore))
+            if (nr && (!NetworkRuns() || (first && !live && !ranBefore)))
                 throw std::runtime_error("the network did not run (LogToFile off, or a cold cache: raise <seconds>)");
             return black;
         };
@@ -349,7 +357,22 @@ int main(int argc, char** argv)
             p->Get(NVSDK_NGX_Parameter_OutHeight, &h);
             printf("GetOptimalSettings(%ux%u): the block's OutWidth x OutHeight is now %ux%u\n", ow, oh, w, h);
         };
+        std::vector<float> off[2];
+        if (live)
+        {
+            run(1, off[0], false);
+            SetOptiConfig(opti, L"DlssNrEnabled", true);
+        }
         const size_t before = run(seconds, shot[0]);
+        if (live)
+        {
+            SetOptiConfig(opti, L"DlssNrEnabled", false);
+            run(1, off[1], false);
+            printf("%s: mean luminance change by NR %.5f, back off %.5f\n",
+                   difference(off[0], shot[0]) > 0.0005 && difference(off[0], off[1]) < 0.0005 ? "PASS" : "FAIL",
+                   difference(off[0], shot[0]), difference(off[0], off[1]));
+            SetOptiConfig(opti, L"DlssNrEnabled", true);
+        }
         optimal();
         const size_t after = run(3, shot[1]);
         const double moved = difference(shot[0], shot[1]);

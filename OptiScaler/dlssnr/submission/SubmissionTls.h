@@ -16,6 +16,18 @@ struct SuppressProxyWrap
     SuppressProxyWrap& operator=(const SuppressProxyWrap&) = delete;
 };
 
+// While non-zero, the calls this thread makes on a list go to the list itself, not to the recording of an adopted one
+// (LiveLists.h).
+inline thread_local int g_nativeCalls = 0;
+
+struct NativeScope
+{
+    NativeScope() { ++g_nativeCalls; }
+    ~NativeScope() { --g_nativeCalls; }
+    NativeScope(const NativeScope&) = delete;
+    NativeScope& operator=(const NativeScope&) = delete;
+};
+
 // Detours trampoline captured AFTER a successful attachment transaction.
 // LogicalList must use this for producer/continuation submits so AmdBridge::Submitted
 // does not re-enter and ClearPendingEnqueue before the HIP between-slot runs.

@@ -32,6 +32,7 @@
 "MochizukiPlacement runs NR elsewhere",
 "NR is off",
 // NR
+"NR can't start while this game is running. Press Save Settings, then close the game and open it again.",
 "AMD pre-SR: idle",
 "AMD pre-SR: not initialized",
 "Completed AMD pre-SR passes={} at {}x{}",

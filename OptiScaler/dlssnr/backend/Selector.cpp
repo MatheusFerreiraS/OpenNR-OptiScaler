@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "Selector.h"
+#include "../submission/LiveLists.h"
 #include <Config.h>
 #include <State.h>
 #include <Util.h>
@@ -91,7 +92,7 @@ bool OpenNrRrSplits()
 
 // The runtimes that run between the two halves of the game's command list need the split: lmxxf, mochizuki and
 // OpenRR. Like NrBackend, OpenRR's and NR's Enabled count as the game started with them: NR off at launch leaves
-// the game's lists unwrapped for the session. OpenRR is on by default, so it only counts with its runtime installed.
+// the game's lists alone until it is switched on (LiveLists.h, armed by AmdBridge). OpenRR is on by default, so it only counts with its runtime installed.
 // Under Proton OpenRR does not arm them (vkd3d-proton), so mochizuki counts with NR off too: NR switched on in the
 // menu then finds the split, as it does on Windows through OpenRR.
 bool SubmissionHooksWanted()
@@ -112,7 +113,8 @@ bool SubmissionHooksWanted()
                      "can be switched on in the menu");
         return true;
     }
-    return (nr && ((LmxxfWired() && kind == Kind::Lmxxf) || kind == Kind::Mochizuki)) || (openNrRr && OpenNrRrSplits());
+    return (nr && ((LmxxfWired() && kind == Kind::Lmxxf) || kind == Kind::Mochizuki)) ||
+           (openNrRr && OpenNrRrSplits()) || Submission::Live::g_armed.load(std::memory_order_acquire);
 }
 
 bool PresentRuntimeSupported()

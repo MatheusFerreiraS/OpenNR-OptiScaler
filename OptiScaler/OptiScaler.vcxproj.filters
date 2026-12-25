@@ -982,6 +982,9 @@
     <ClInclude Include="dlssnr\submission\SubmissionHooks.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="dlssnr\submission\LiveLists.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="dlssnr\submission\SubmissionTls.h">
       <Filter>Header Files</Filter>
     </ClInclude>

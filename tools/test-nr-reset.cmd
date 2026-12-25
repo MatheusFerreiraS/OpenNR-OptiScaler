@@ -2,7 +2,8 @@
 rem The game's history resets and the NR's network: builds tests\nr_reset_smoke.cpp and its stand-in for the mochizuki
 rem runtime (tests\nr_reset_runtime.cpp, no model, no network), stages them with the built OptiScaler.dll as dxgi.dll and
 rem runs the test on D3D12 and D3D11 (FSR 2.2 w/Dx12), NR before and after the upscaler, and on Vulkan
-rem (tests\vulkan_seam_smoke.cpp reset). Needs an AMD GPU.
+rem (tests\vulkan_seam_smoke.cpp reset). live: the game starts with NR off and it is switched on later (needs
+rem OptiScaler.pdb beside the DLL). Needs an AMD GPU.
 rem   tools\test-nr-reset.cmd [OptiScaler.dll]
 setlocal
 cd /d "%~dp0.."
@@ -25,6 +26,8 @@ copy /y "%DLL%" "%OUT%\dxgi.dll" >nul || exit /b 1
 set "FAILED=0"
 for %%P in (auto after) do for %%A in (d3d12 d3d11) do call :run %%A %%P false
 for %%P in (auto after) do for %%A in (d3d12 d3d11) do call :run %%A %%P true cut
+copy /y "%DLL:.dll=.pdb%" "%OUT%\" >nul || exit /b 1
+for %%P in (auto after) do for %%A in (d3d12 d3d11) do call :run %%A %%P false live
 call :vulkan
 if "%FAILED%"=="0" (echo ALL PASSED) else (echo SOME FAILED)
 exit /b %FAILED%
@@ -34,7 +37,7 @@ exit /b %FAILED%
   echo Dx12Upscaler=fsr22
   echo Dx11Upscaler=fsr22_12
   echo [DlssNr]
-  echo Enabled=true
+  if "%4"=="live" (echo Enabled=false) else echo Enabled=true
   echo NrBackend=mochizuki
   echo MochizukiPlacement=%2
   echo PresentWithoutUpscaler=false
