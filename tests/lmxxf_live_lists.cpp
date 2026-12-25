@@ -171,6 +171,13 @@ int main(int argc, char** argv)
         made1.Frame(true);
         Check(!Logical(open.list) && !open.wrong && !made1.wrong, "NR off: the lists are native");
 
+        {
+            CommandListProxy* wrapper = nullptr;
+            Must(CommandListProxy::Create(device, idle.alloc, idle.list, &wrapper), "wrapper");
+            Check(Live::Arm(wrapper) != nullptr && !Live::g_armed, "a list under a wrapper it does not know is refused");
+            wrapper->Release();
+        }
+
         // Switched on while eight threads record
         std::atomic<bool> stop { false };
         std::vector<std::unique_ptr<Recorder>> games;

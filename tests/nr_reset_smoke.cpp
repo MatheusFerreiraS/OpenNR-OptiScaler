@@ -540,6 +540,8 @@ int main(int argc, char** argv)
                 throw std::runtime_error("the NR runs before it is switched on");
             SetOptiConfig(g.opti, L"DlssNrEnabled", true);
             Scenario(g, "switched on during the game", [] {}, true);
+            if (failures)
+                throw std::runtime_error("the NR does not run");
             const auto frames = reinterpret_cast<int (*)()>(
                 GetProcAddress(GetModuleHandleW(L"MochizukiNrRuntime.dll"), "NrStubFrames"));
             SetOptiConfig(g.opti, L"DlssNrEnabled", false);
