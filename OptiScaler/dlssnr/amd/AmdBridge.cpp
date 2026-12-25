@@ -219,8 +219,14 @@ static AwaitingListTracker s_awaitingTracker;
 
 void SetConfirmedRenderQueueInternal(ID3D12CommandQueue* q) { s_confirmedRenderQueue.Set(q); }
 
-void ExecuteBatch(ID3D12CommandQueue* q, UINT n, ID3D12CommandList* const* c)
+void ExecuteBatch(ID3D12CommandQueue* q, UINT n, ID3D12CommandList* const* given)
 {
+    // A layer over the game's lists (ReShade) may hand the queue its wrappers: Run knows the list under them
+    std::vector<ID3D12CommandList*> own;
+    if (DlssNr::Submission::Live::g_armed.load(std::memory_order_acquire))
+        for (UINT i = 0; i < n; ++i)
+            own.push_back(DlssNr::Submission::Live::Own(given[i]));
+    ID3D12CommandList* const* c = own.empty() ? given : own.data();
     if (q && q->GetDesc().Type == D3D12_COMMAND_LIST_TYPE_DIRECT)
     {
         ID3D12GraphicsCommandList* matched = s_awaitingTracker.MatchAndRemove(n, c);
@@ -244,10 +250,10 @@ void ExecuteBatch(ID3D12CommandQueue* q, UINT n, ID3D12CommandList* const* c)
         // Past the exit hook nothing is enqueued between a list's halves; both still run, in order.
         const auto between =
             Exiting() ? DlssNr::Submission::Hooks::BetweenState {} : DlssNr::Submission::Hooks::GetBetween();
-        DlssNr::Submission::Hooks::ExecuteExpanded(q, n, c, between.fn, between.ctx, executeOriginal);
+        DlssNr::Submission::Hooks::ExecuteExpanded(q, n, given, between.fn, between.ctx, executeOriginal);
     }
     else
-        executeOriginal(q, n, c);
+        executeOriginal(q, n, given);
     // Published before the backend: a capture person protection recorded on one of these lists reads back after this.
     if (b && person)
         person->Submitted(q, n, c);

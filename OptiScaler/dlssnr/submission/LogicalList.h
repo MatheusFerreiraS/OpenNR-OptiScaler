@@ -250,7 +250,8 @@ class LogicalList
     using BetweenCallback = void (*)(ID3D12CommandQueue* queue, void* ctx);
 
     // Closed lists may be re-submitted after prior GPU work (D3D12 allows multiple Execute).
-    HRESULT Execute(ID3D12CommandQueue* queue, BetweenCallback between = nullptr, void* betweenCtx = nullptr)
+    HRESULT Execute(ID3D12CommandQueue* queue, BetweenCallback between = nullptr, void* betweenCtx = nullptr,
+                    ID3D12CommandList* asGiven = nullptr)
     {
         if (!queue || !producer)
             return E_INVALIDARG;
@@ -270,7 +271,7 @@ class LogicalList
         // Bypass Detoured ECL (AmdBridge Submitted / expand). Internal producer submit
         // must not ClearPendingEnqueue before the HIP between-slot runs.
         LogicalExecuteScope logicalExecScope;
-        ID3D12CommandList* first = producer;
+        ID3D12CommandList* first = asGiven ? asGiven : producer;
         if (g_rawExecuteCommandLists)
             g_rawExecuteCommandLists(queue, 1, &first);
         else

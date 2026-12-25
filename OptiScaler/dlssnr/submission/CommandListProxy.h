@@ -29,8 +29,11 @@ ILogicalCommandList : public IUnknown
     virtual HRESULT STDMETHODCALLTYPE SplitSegments(void) = 0;
     virtual HRESULT STDMETHODCALLTYPE ExecuteOn(ID3D12CommandQueue * queue) = 0;
     // HIP / NR slot between producer and continuation Executes. Pass nullptr for no-op.
+    // asGiven: what the queue was handed for an adopted list, that list or a layer's wrapper of it, which the layer
+    // has to see executed.
     virtual HRESULT STDMETHODCALLTYPE ExecuteOnWithBetween(ID3D12CommandQueue * queue, BetweenCallback between,
-                                                           void* betweenCtx) = 0;
+                                                           void* betweenCtx,
+                                                           ID3D12CommandList* asGiven = nullptr) = 0;
     virtual bool STDMETHODCALLTYPE IsSplitIneligible(void) = 0;
     // Harness: viewport count captured for continuation seed (0 if never set).
     virtual UINT STDMETHODCALLTYPE CapturedViewportCount(void) = 0;
@@ -44,6 +47,8 @@ ILogicalCommandList : public IUnknown
     virtual const char* STDMETHODCALLTYPE SplitRejectionReason(void) = 0;
     // Borrowed pointer: the native list being recorded now (the continuation after a split).
     virtual ID3D12GraphicsCommandList* STDMETHODCALLTYPE CurrentNativeList(void) = 0;
+    // Borrowed pointer: the game's own list when this is the recording of one (LiveLists.h), else null.
+    virtual ID3D12GraphicsCommandList* STDMETHODCALLTYPE AdoptedList(void) = 0;
 };
 
 class CommandListProxy final : public ID3D12GraphicsCommandList10, public ILogicalCommandList
@@ -300,9 +305,13 @@ class CommandListProxy final : public ID3D12GraphicsCommandList10, public ILogic
     }
     HRESULT STDMETHODCALLTYPE ExecuteOn(ID3D12CommandQueue* queue) override { return logical.Execute(queue); }
     HRESULT STDMETHODCALLTYPE ExecuteOnWithBetween(ID3D12CommandQueue* queue, BetweenCallback between,
-                                                   void* betweenCtx) override
+                                                   void* betweenCtx, ID3D12CommandList* asGiven) override
     {
-        return logical.Execute(queue, between, betweenCtx);
+        return logical.Execute(queue, between, betweenCtx, asGiven);
+    }
+    ID3D12GraphicsCommandList* STDMETHODCALLTYPE AdoptedList() override
+    {
+        return adopted ? logical.Producer() : nullptr;
     }
     bool STDMETHODCALLTYPE IsSplitIneligible() override
     {

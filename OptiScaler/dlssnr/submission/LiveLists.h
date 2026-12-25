@@ -98,6 +98,20 @@ inline void Adopt(ID3D12GraphicsCommandList* list, ID3D12CommandAllocator* alloc
     device->Release();
 }
 
+// The adopted list under a layer's wrapper, the one Evaluate records on; any other list as it came.
+inline ID3D12CommandList* Own(ID3D12CommandList* list)
+{
+    ILogicalCommandList* logical = nullptr;
+    ID3D12CommandList* own = nullptr;
+    if (list && !Find(list) &&
+        SUCCEEDED(list->QueryInterface(__uuidof(ILogicalCommandList), reinterpret_cast<void**>(&logical))) && logical)
+    {
+        own = logical->AdoptedList();
+        logical->Release();
+    }
+    return own ? own : list;
+}
+
 inline bool Wanted(D3D12_COMMAND_LIST_TYPE type)
 {
     return type == D3D12_COMMAND_LIST_TYPE_DIRECT && !g_suppressProxyWrap &&
