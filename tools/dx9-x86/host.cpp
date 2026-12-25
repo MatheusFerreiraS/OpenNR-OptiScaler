@@ -255,7 +255,7 @@ float4 ps(float4 at : SV_Position) : SV_Target
                 return Result::Failed;
         }
         auto format = static_cast<DXGI_FORMAT>(request.format);
-        if (request.format == HalfFormat)
+        if (request.format == HalfFormat && !request.hdr)
         {
             format = DXGI_FORMAT_R10G10B10A2_UNORM;
             if (!MakeHalf())
@@ -319,7 +319,8 @@ float4 ps(float4 at : SV_Position) : SV_Target
             }
         }
         built = true;
-        Log("stage %llu: %ux%u format %u through %s", request.generation, request.width, request.height, request.format,
+        Log("stage %llu: %ux%u format %u%s through %s", request.generation, request.width, request.height, request.format,
+            request.hdr ? " (HDR)" : "",
             request.transport == Transport::SharedTexture ? "a shared texture" : "shared memory");
         return Result::Ready;
     }

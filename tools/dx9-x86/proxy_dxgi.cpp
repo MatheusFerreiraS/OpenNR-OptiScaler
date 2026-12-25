@@ -81,7 +81,7 @@ ResizeChain resizeBuffers = nullptr;
 GetFullscreen getFullscreen = nullptr;
 ResizeTarget resizeTarget = nullptr;
 
-// The UNORM twin of a back buffer format the host's flip swap chain takes, or half floats, which it encodes; 0 for the
+// The UNORM twin of a back buffer format the host's flip swap chain takes, or half floats; 0 for the
 // formats it does not.
 uint32_t Wire(uint32_t format)
 {
@@ -101,7 +101,7 @@ uint32_t Wire(uint32_t format)
     return 0;
 }
 // Whether the display the swap chain's window is on shows HDR. On one that does not, Windows shows a half float back
-// buffer clipped to SDR white, as the host does; on one that does, the host would lose the light above it.
+// buffer clipped to SDR white, and so does the host.
 bool HdrDisplay(IDXGISwapChain* swap)
 {
     ComPtr<IDXGIOutput> output;
@@ -176,6 +176,7 @@ struct Dxgi
         void* view = nullptr;
         UINT width = 0, height = 0;
         uint32_t format = 0, wire = 0;
+        bool hdr = false;
 
         void Release()
         {
@@ -271,11 +272,7 @@ struct Dxgi
                 Log("back buffer format %u cannot cross to the host", f);
                 return false;
             }
-            if (wire == HalfFormat && HdrDisplay(swap))
-            {
-                Log("a half float back buffer on an HDR display cannot cross to the host");
-                return false;
-            }
+            hdr = wire == HalfFormat && HdrDisplay(swap);
             if (FAILED(swap->GetDevice(IID_PPV_ARGS(&owner))))
                 return false;
             if (SUCCEEDED(owner.As(&d3d11)))

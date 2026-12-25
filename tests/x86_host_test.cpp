@@ -47,7 +47,8 @@ int main()
                     unsigned(desc.Format));
         failures += !ok;
     }
-    // Half floats in linear light: 0.5, 2 (above SDR white), 0.
+    // Half floats in linear light: 0.5, 2 (above SDR white), 0. An SDR picture of them, and the same light on an HDR
+    // display.
     dx9wire::Build request = host.build;
     request.generation = ++generation;
     request.format = HalfFormat;
@@ -55,7 +56,9 @@ int main()
     const HANDLE section = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, 320 * 200 * 8, nullptr);
     auto texels = static_cast<uint64_t*>(MapViewOfFile(section, FILE_MAP_WRITE, 0, 0, 0));
     std::fill_n(texels, 320 * 200, 0x3C00'0000'4000'3800ull);
-    request.handle = reinterpret_cast<uintptr_t>(section);
+    HANDLE sent = nullptr; // the host closes the handle it is given
+    DuplicateHandle(GetCurrentProcess(), section, GetCurrentProcess(), &sent, 0, FALSE, DUPLICATE_SAME_ACCESS);
+    request.handle = reinterpret_cast<uintptr_t>(sent);
     uint32_t red = 0, green = 0, blue = 1;
     ComPtr<ID3D11Texture2D> back, copy;
     if (host.Build(request) == Result::Ready && SUCCEEDED(host.swap->GetBuffer(0, IID_PPV_ARGS(&back))) &&
@@ -80,5 +83,29 @@ int main()
     const bool half = red >= 751 && red <= 753 && green == 1023 && blue == 0;
     std::printf("%s a half float back buffer of 0.5, 2 and 0: %u, %u and %u of 1023\n", half ? "PASS" : "FAIL", red,
                 green, blue);
-    return failures + !half;
+    request.generation = ++generation;
+    request.hdr = 1;
+    DuplicateHandle(GetCurrentProcess(), section, GetCurrentProcess(), &sent, 0, FALSE, DUPLICATE_SAME_ACCESS);
+    request.handle = reinterpret_cast<uintptr_t>(sent);
+    uint64_t light = 0;
+    back.Reset();
+    copy.Reset();
+    if (host.Build(request) == Result::Ready && !host.half && SUCCEEDED(host.swap->GetBuffer(0, IID_PPV_ARGS(&back))))
+    {
+        host.context->UpdateSubresource(back.Get(), 0, nullptr, host.view, request.pitch, 0);
+        D3D11_TEXTURE2D_DESC desc {};
+        back->GetDesc(&desc);
+        desc.BindFlags = desc.MiscFlags = 0;
+        desc.Usage = D3D11_USAGE_STAGING;
+        desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        D3D11_MAPPED_SUBRESOURCE map {};
+        host.device->CreateTexture2D(&desc, nullptr, &copy);
+        host.context->CopyResource(copy.Get(), back.Get());
+        if (desc.Format == DXGI_FORMAT_R16G16B16A16_FLOAT &&
+            SUCCEEDED(host.context->Map(copy.Get(), 0, D3D11_MAP_READ, 0, &map)))
+            light = static_cast<uint64_t*>(map.pData)[100 * map.RowPitch / 8 + 160];
+    }
+    const bool hdr = light == 0x3C00'0000'4000'3800ull;
+    std::printf("%s the same one on an HDR display: %016llX\n", hdr ? "PASS" : "FAIL", light);
+    return failures + !half + !hdr;
 }
