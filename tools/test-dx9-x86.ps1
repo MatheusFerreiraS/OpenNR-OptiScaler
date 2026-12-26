@@ -1,11 +1,12 @@
 # Runs tests\dx9_x86_smoke.cpp against the 32-bit D3D9 bridge staged in exports\dx9-x86 (see
 # tools\test-dx9-x86.cmd, which builds it first). Each case writes its own OptiScaler.ini beside the
 # host, clears the logs, runs the smoke program and checks its exit code and the logs. The whole set
-# holds the GPU lock (wt\locks\gpu).
+# holds the GPU lock (wt\locks\gpu beside this checkout). -Runtime and -Weights are the danielblnc runtime and its
+# weights, -XeFG a folder with libxess_fg.dll and libxell.dll.
 param(
-    [string]$Runtime = 'E:\Games\The Sims 4\Game\Bin\dlssnr_amd_pass1.dll',
-    [string]$Weights = 'E:\Games\The Sims 4\Game\Bin\dlssnr_on_amd_weights.bin',
-    [string]$XeFG = 'E:\Projetos\opti_rr_dlss5\opti\dist\OptiScaler-0.4.9-amd-nr\OptiScaler',
+    [Parameter(Mandatory)][string]$Runtime,
+    [Parameter(Mandatory)][string]$Weights,
+    [Parameter(Mandatory)][string]$XeFG,
     [string]$OptiScaler = '',
     # A folder with OpenFgRuntime.dll, openfg\ and OptiScaler\ (an installed OptiScaler64\) and NVIDIA's
     # nvngx_dlssg.dll: the close-* menu cases then also run with OpenFG, and the pan cases read the motion NR gets.
@@ -19,7 +20,7 @@ $root = Split-Path $PSScriptRoot -Parent
 $stage = Join-Path $root 'exports\dx9-x86'
 $host64 = Join-Path $stage 'OptiScaler64'
 $smoke = Join-Path $stage 'dx9_x86_smoke.exe'
-$lock = 'E:\Projetos\opti_rr_dlss5\wt\locks\gpu'
+$lock = Join-Path $root '..\wt\locks\gpu'
 
 if (-not $OptiScaler) { $OptiScaler = Join-Path $root 'exports\release-local\OptiScaler.dll' }
 Copy-Item $OptiScaler (Join-Path $host64 'OptiScaler.dll') -Force

@@ -12,8 +12,8 @@ import concurrent.futures as cf, os, subprocess, sys, tempfile, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import make_record
 
-# The work folder with the Mesa build and nr_aco_capture.exe (HANDOFF-rdna3-aco.md, record generation).
-TOOLS = os.environ.get('NR_ACO_TOOLS', r'E:\Projetos\opti_rr_dlss5\aco-tools')
+# The work folder with the Mesa build and nr_aco_capture.exe: NR_ACO_TOOLS, or aco-tools beside this checkout.
+TOOLS = os.environ.get('NR_ACO_TOOLS') or os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'aco-tools'))
 RADV = os.path.join(TOOLS, 'build', 'radv', 'src', 'amd', 'vulkan', 'vulkan_radeon.dll')
 CAPTURE = os.path.join(TOOLS, 'producer', 'nr_aco_capture.exe')
 
