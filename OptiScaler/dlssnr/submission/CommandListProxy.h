@@ -29,8 +29,11 @@ ILogicalCommandList : public IUnknown
     virtual HRESULT STDMETHODCALLTYPE SplitSegments(void) = 0;
     virtual HRESULT STDMETHODCALLTYPE ExecuteOn(ID3D12CommandQueue * queue) = 0;
     // HIP / NR slot between producer and continuation Executes. Pass nullptr for no-op.
+    // asGiven: what the queue was handed for an adopted list, that list or a layer's wrapper of it, which the layer
+    // has to see executed.
     virtual HRESULT STDMETHODCALLTYPE ExecuteOnWithBetween(ID3D12CommandQueue * queue, BetweenCallback between,
-                                                           void* betweenCtx) = 0;
+                                                           void* betweenCtx,
+                                                           ID3D12CommandList* asGiven = nullptr) = 0;
     virtual bool STDMETHODCALLTYPE IsSplitIneligible(void) = 0;
     // Harness: viewport count captured for continuation seed (0 if never set).
     virtual UINT STDMETHODCALLTYPE CapturedViewportCount(void) = 0;
@@ -44,6 +47,8 @@ ILogicalCommandList : public IUnknown
     virtual const char* STDMETHODCALLTYPE SplitRejectionReason(void) = 0;
     // Borrowed pointer: the native list being recorded now (the continuation after a split).
     virtual ID3D12GraphicsCommandList* STDMETHODCALLTYPE CurrentNativeList(void) = 0;
+    // Borrowed pointer: the game's own list when this is the recording of one (LiveLists.h), else null.
+    virtual ID3D12GraphicsCommandList* STDMETHODCALLTYPE AdoptedList(void) = 0;
 };
 
 class CommandListProxy final : public ID3D12GraphicsCommandList10, public ILogicalCommandList
@@ -54,6 +59,7 @@ class CommandListProxy final : public ID3D12GraphicsCommandList10, public ILogic
     ResourceStateBook resBook;
     QueryStateBook queryBook;
     bool splitIneligible = false;
+    bool adopted = false; // the game holds the native list, never this object (LiveLists.h)
     std::atomic<bool> rawInterfaceEscaped { false }; // Lifetime-wide; an alias can outlive Reset.
     const char* splitIneligibleReason = nullptr;
     char openQueryReason[80] {};
@@ -82,7 +88,8 @@ class CommandListProxy final : public ID3D12GraphicsCommandList10, public ILogic
     void NotifyRecycled()
     {
         if (auto* listener = Hooks::g_onListRecycled.load(std::memory_order_acquire))
-            listener(static_cast<ID3D12CommandList*>(static_cast<ID3D12GraphicsCommandList10*>(this)));
+            listener(adopted ? static_cast<ID3D12CommandList*>(logical.Producer())
+                             : static_cast<ID3D12GraphicsCommandList10*>(this));
     }
 
     template <typename TIface> TIface* CurAs() const
@@ -115,6 +122,19 @@ class CommandListProxy final : public ID3D12GraphicsCommandList10, public ILogic
         return S_OK;
     }
 
+    // The recording of a native list the game keeps using itself (LiveLists.h).
+    static HRESULT Adopt(ID3D12Device* device, ID3D12CommandAllocator* alloc, ID3D12GraphicsCommandList* real,
+                         ID3D12PipelineState* initial, CommandListProxy** out)
+    {
+        const HRESULT hr = Create(device, alloc, real, out, initial);
+        if (SUCCEEDED(hr))
+        {
+            (*out)->logical.BorrowProducer();
+            (*out)->adopted = true;
+        }
+        return hr;
+    }
+
     // CreateCommandList1: real list is closed; allocator bound on first Reset.
     static HRESULT CreateClosed(ID3D12Device* device, ID3D12GraphicsCommandList* real, CommandListProxy** out)
     {
@@ -136,6 +156,7 @@ class CommandListProxy final : public ID3D12GraphicsCommandList10, public ILogic
         if (!ppv)
             return E_POINTER;
         *ppv = nullptr;
+        NativeScope native;
         // COM identity: IUnknown / list IIDs / our logical face stay on the proxy.
         if (riid == IID_IUnknown || riid == __uuidof(ID3D12Object) || riid == __uuidof(ID3D12DeviceChild) ||
             riid == __uuidof(ID3D12CommandList) || riid == __uuidof(ID3D12GraphicsCommandList) ||
@@ -145,6 +166,8 @@ class CommandListProxy final : public ID3D12GraphicsCommandList10, public ILogic
             riid == __uuidof(ID3D12GraphicsCommandList7) || riid == __uuidof(ID3D12GraphicsCommandList8) ||
             riid == __uuidof(ID3D12GraphicsCommandList9) || riid == __uuidof(ID3D12GraphicsCommandList10))
         {
+            if (adopted)
+                return logical.Producer()->QueryInterface(riid, ppv);
             // Do not advertise interface versions unsupported by the native list.
             IUnknown* supported = nullptr;
             if (!Cur() || FAILED(Cur()->QueryInterface(riid, reinterpret_cast<void**>(&supported))))
@@ -258,6 +281,7 @@ class CommandListProxy final : public ID3D12GraphicsCommandList10, public ILogic
     }
     HRESULT STDMETHODCALLTYPE SplitSegments() override
     {
+        NativeScope native;
         if (IsSplitIneligible())
             return HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
         const char* why = nullptr;
@@ -281,9 +305,13 @@ class CommandListProxy final : public ID3D12GraphicsCommandList10, public ILogic
     }
     HRESULT STDMETHODCALLTYPE ExecuteOn(ID3D12CommandQueue* queue) override { return logical.Execute(queue); }
     HRESULT STDMETHODCALLTYPE ExecuteOnWithBetween(ID3D12CommandQueue* queue, BetweenCallback between,
-                                                   void* betweenCtx) override
+                                                   void* betweenCtx, ID3D12CommandList* asGiven) override
     {
-        return logical.Execute(queue, between, betweenCtx);
+        return logical.Execute(queue, between, betweenCtx, asGiven);
+    }
+    ID3D12GraphicsCommandList* STDMETHODCALLTYPE AdoptedList() override
+    {
+        return adopted ? logical.Producer() : nullptr;
     }
     bool STDMETHODCALLTYPE IsSplitIneligible() override
     {

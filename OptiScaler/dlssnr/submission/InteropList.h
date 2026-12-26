@@ -5,16 +5,9 @@
 
 namespace DlssNr::Submission
 {
-// vkd3d-proton's BeginVkCommandBufferInterop takes only its own lists. Under Proton the list OpenSR, OpenRR or OpenFG
-// gets may be Streamline's or ReShade's wrapper, or our proxy (armed by mochizuki): hand the runtime the vkd3d-proton
-// list underneath, the one being recorded now. Anywhere else the list is returned as it came.
-inline ID3D12GraphicsCommandList* InteropList(ID3D12GraphicsCommandList* list)
+// The list under Streamline's or ReShade's wrapper or our proxy, the one being recorded now
+inline ID3D12GraphicsCommandList* NativeList(ID3D12GraphicsCommandList* list)
 {
-    static const bool vkd3d = IdentifyGpu::getPrimaryGpu().d3d12IsVkd3dProton;
-
-    if (!vkd3d || list == nullptr)
-        return list;
-
     // {ADEC44E2-61F0-45C3-AD9F-1B37379284FF}: Streamline's interposer gives its base interface for it
     static constexpr GUID kStreamlineBase = {
         0xADEC44E2, 0x61F0, 0x45C3, { 0xAD, 0x9F, 0x1B, 0x37, 0x37, 0x92, 0x84, 0xFF }
@@ -62,5 +55,15 @@ inline ID3D12GraphicsCommandList* InteropList(ID3D12GraphicsCommandList* list)
     }
 
     return list;
+}
+
+// vkd3d-proton's BeginVkCommandBufferInterop takes only its own lists. Under Proton the list OpenSR, OpenRR or OpenFG
+// gets may be wrapped (our proxy is armed by mochizuki): hand the runtime the vkd3d-proton list underneath. Anywhere
+// else the list is returned as it came.
+inline ID3D12GraphicsCommandList* InteropList(ID3D12GraphicsCommandList* list)
+{
+    static const bool vkd3d = IdentifyGpu::getPrimaryGpu().d3d12IsVkd3dProton;
+
+    return vkd3d && list != nullptr ? NativeList(list) : list;
 }
 } // namespace DlssNr::Submission

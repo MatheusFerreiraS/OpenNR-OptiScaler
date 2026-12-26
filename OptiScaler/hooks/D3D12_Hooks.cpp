@@ -7,6 +7,7 @@
 #include <dlssnr/backend/LmxxfGenerationObserver.h>
 #include <dlssnr/backend/LmxxfColorProbe.h>
 #include <dlssnr/amd/AmdBridge.h>
+#include <dlssnr/submission/LiveLists.h>
 #include <dlssnr/submission/SubmissionHooks.h>
 #include "Sampler_Overrides.h"
 
@@ -2008,6 +2009,10 @@ void D3D12Hooks::RestoreRoot(ID3D12GraphicsCommandList* cmdList)
 
     // Restore calls must not be recorded (and must not take locks if they hit a chained hook)
     SuppressRecordingScope suppress;
+
+    // The hooks' originals take the list that records now: after NR split it, the other half
+    if (auto* adopted = DlssNr::Submission::Live::Find(cmdList))
+        cmdList = adopted->CurrentNativeList();
 
     const bool extended = config->ExtendedStateRestore.value_or_default();
 

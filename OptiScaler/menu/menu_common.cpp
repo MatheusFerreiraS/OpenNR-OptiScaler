@@ -2860,6 +2860,18 @@ void MenuCommon::HandleMenuShortcuts(RenderMenuContext& ctx)
             shownStandDown = std::move(note);
         }
 
+        // NR switched on in a game it can only start with: every time, since nothing changes on the screen.
+        static bool shownRestart = false;
+        const std::string restart = DlssNr::AmdBridge::RestartNote();
+        if (!restart.empty() && !shownRestart)
+        {
+            ImGuiToast toast { ImGuiToastType::Warning, 15000 };
+            toast.setTitle("Restart the game to use NR");
+            toast.setContent("%s", MenuLocale::Status(restart).c_str());
+            ImGui::InsertNotification(toast);
+        }
+        shownRestart = !restart.empty();
+
         if (inputFpsCycle && config->ShowFps.value_or_default())
             config->FpsOverlayType = (FpsOverlay) ((config->FpsOverlayType.value_or_default() + 1) % FpsOverlay_COUNT);
 

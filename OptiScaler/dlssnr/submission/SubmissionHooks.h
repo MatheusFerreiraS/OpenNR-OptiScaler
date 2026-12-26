@@ -275,9 +275,10 @@ inline void ExecuteExpanded(ID3D12CommandQueue* queue, UINT num, ID3D12CommandLi
             run.push_back(lists[i]);
             continue;
         }
+        ID3D12CommandList* own = logical->AdoptedList();
         if (auto* native = logical->UnsplitNativeList())
         {
-            run.push_back(native);
+            run.push_back(own ? lists[i] : native);
             g_unsplitProxySubmissions.fetch_add(1, std::memory_order_relaxed);
         }
         else
@@ -288,14 +289,15 @@ inline void ExecuteExpanded(ID3D12CommandQueue* queue, UINT num, ID3D12CommandLi
                 BetweenFn fn;
                 ID3D12CommandList* list;
                 void* ctx;
-            } invocation { between, lists[i], betweenCtx };
+            } invocation { between, own ? own : lists[i], betweenCtx };
             const BetweenCallback invoke = [](ID3D12CommandQueue* q, void* ctx)
             {
                 auto* call = static_cast<Invocation*>(ctx);
                 call->fn(q, call->list, call->ctx);
             };
             const HRESULT hr =
-                logical->ExecuteOnWithBetween(queue, between ? invoke : nullptr, between ? &invocation : nullptr);
+                logical->ExecuteOnWithBetween(queue, between ? invoke : nullptr, between ? &invocation : nullptr,
+                                              own ? lists[i] : nullptr);
             if (FAILED(hr))
                 g_submissionFailures.fetch_add(1, std::memory_order_relaxed);
         }

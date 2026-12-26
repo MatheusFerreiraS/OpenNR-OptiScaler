@@ -20,6 +20,9 @@
 #include "../backend/LmxxfEvaluateCut.h"
 #include "../backend/LmxxfGenerationObserver.h"
 #include "../submission/SubmissionHooks.h"
+#include "../submission/LiveLists.h"
+#include "../submission/InteropList.h"
+#include "GraphicsTracker.h"
 #include <State.h>
 #include <Util.h>
 #include <misc/SkipSpoof.h>
@@ -226,8 +229,14 @@ static AwaitingListTracker s_awaitingTracker;
 
 void SetConfirmedRenderQueueInternal(ID3D12CommandQueue* q) { s_confirmedRenderQueue.Set(q); }
 
-void ExecuteBatch(ID3D12CommandQueue* q, UINT n, ID3D12CommandList* const* c)
+void ExecuteBatch(ID3D12CommandQueue* q, UINT n, ID3D12CommandList* const* given)
 {
+    // A layer over the game's lists (ReShade) may hand the queue its wrappers: Run knows the list under them
+    std::vector<ID3D12CommandList*> own;
+    if (DlssNr::Submission::Live::g_armed.load(std::memory_order_acquire))
+        for (UINT i = 0; i < n; ++i)
+            own.push_back(DlssNr::Submission::Live::Own(given[i]));
+    ID3D12CommandList* const* c = own.empty() ? given : own.data();
     if (q && q->GetDesc().Type == D3D12_COMMAND_LIST_TYPE_DIRECT)
     {
         ID3D12GraphicsCommandList* matched = s_awaitingTracker.MatchAndRemove(n, c);
@@ -251,10 +260,10 @@ void ExecuteBatch(ID3D12CommandQueue* q, UINT n, ID3D12CommandList* const* c)
         // Past the exit hook nothing is enqueued between a list's halves; both still run, in order.
         const auto between =
             Exiting() ? DlssNr::Submission::Hooks::BetweenState {} : DlssNr::Submission::Hooks::GetBetween();
-        DlssNr::Submission::Hooks::ExecuteExpanded(q, n, c, between.fn, between.ctx, executeOriginal);
+        DlssNr::Submission::Hooks::ExecuteExpanded(q, n, given, between.fn, between.ctx, executeOriginal);
     }
     else
-        executeOriginal(q, n, c);
+        executeOriginal(q, n, given);
     // Published before the backend: a capture person protection recorded on one of these lists reads back after this.
     if (b && person)
         person->Submitted(q, n, c);
@@ -316,7 +325,8 @@ bool InstallSubmissionHook(ID3D12Device* device, ID3D12CommandQueue* q)
 {
     if (submissionHookReady)
         return true;
-    executeOriginal = reinterpret_cast<ExecuteFn>((*reinterpret_cast<void***>(q))[10]);
+    if (q)
+        executeOriginal = reinterpret_cast<ExecuteFn>((*reinterpret_cast<void***>(q))[10]);
     // FG can expose a proxy present queue. Hook the device's execution
     // implementation so actual render submissions are still observed.
     ID3D12CommandQueue* probe = nullptr;
@@ -326,6 +336,8 @@ bool InstallSubmissionHook(ID3D12Device* device, ID3D12CommandQueue* q)
         executeOriginal = reinterpret_cast<ExecuteFn>((*reinterpret_cast<void***>(probe))[10]);
         probe->Release();
     }
+    if (!executeOriginal)
+        return false;
     exitOriginal = reinterpret_cast<ExitFn>(GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "RtlExitUserProcess"));
     LONG err = DetourTransactionBegin();
     if (err == NO_ERROR)
@@ -346,6 +358,40 @@ bool InstallSubmissionHook(ID3D12Device* device, ID3D12CommandQueue* q)
     DlssNr::Submission::NoteRawExecuteCommandLists(executeOriginal);
     submissionHookReady = true;
     return true;
+}
+std::atomic<bool> restartNeeded { false };
+// The game started with NR off, so its command lists were never wrapped, and lmxxf and mochizuki need the upscaler's
+// split in two. split: this evaluate's list can be. Caller holds frameMutex.
+void SplitFromNowOn(ID3D12GraphicsCommandList* cmd, bool split)
+{
+    using namespace DlssNr::Submission;
+    static int missed = 0;
+    if (split)
+    {
+        missed = 0;
+        restartNeeded = false;
+    }
+    else if (restartNeeded || cmd->GetType() != D3D12_COMMAND_LIST_TYPE_DIRECT)
+        return;
+    else if (!DlssNr::Backend::SubmissionHooksWanted())
+    {
+        const char* why = Live::Arm(NativeList(cmd));
+        if (why)
+        {
+            restartNeeded = true;
+            LOG_WARN("AMD neural: NR switched on during the game, and its command lists cannot be split: {}", why);
+            return;
+        }
+        // danielblnc's tracker, on with NR off at launch, does not know lists in two halves
+        AmdPreSr::GraphicsSnap::GraphicsTracker().SetEnabled(false);
+        LOG_INFO("AMD neural: NR switched on during the game: its command lists are split from their next Reset on");
+    }
+    // A game that never resets the list, or a layer NR does not know between the two
+    else if (Live::g_armed.load(std::memory_order_acquire) && ++missed == 120)
+    {
+        restartNeeded = true;
+        LOG_WARN("AMD neural: NR switched on during the game: 120 frames later the upscaler's list is still not split");
+    }
 }
 std::filesystem::path Directory() { return Util::DllPath().parent_path(); }
 ID3D12Resource* Resource(NVSDK_NGX_Parameter* p, const char* name)
@@ -1015,6 +1061,7 @@ static bool Run(ID3D12GraphicsCommandList* cmd, NVSDK_NGX_Parameter* params, IFe
         }
         logical->Release();
     }
+    const bool splits = logical != nullptr;
     // Process exit has begun: the original colour goes to SR.
     if (Exiting())
         return true;
@@ -1059,6 +1106,8 @@ static bool Run(ID3D12GraphicsCommandList* cmd, NVSDK_NGX_Parameter* params, IFe
         device->Release();
         return false;
     }
+    if (active != DlssNr::Backend::Kind::Daniel)
+        SplitFromNowOn(cmd, splits);
     // NR without upscaling's mochizuki network goes before this path builds its own (or uses the one it kept).
     AmdPresentExperimental::ReleaseForUpscaler();
     ID3D12CommandQueue* confirmedQ = nullptr;
@@ -1074,7 +1123,14 @@ static bool Run(ID3D12GraphicsCommandList* cmd, NVSDK_NGX_Parameter* params, IFe
                 IUnknown* devId2 = nullptr;
                 device->QueryInterface(IID_IUnknown, reinterpret_cast<void**>(&devId1));
                 qDev->QueryInterface(IID_IUnknown, reinterpret_cast<void**>(&devId2));
+                const LUID queueAdapter = qDev->GetAdapterLuid();
                 if (devId1 && devId2 && devId1 == devId2)
+                {
+                    q = confirmedQ;
+                }
+                // An adopted list is the native one, and with ReShade the queue is its wrapper's: by adapter, as below
+                else if (DlssNr::Submission::Live::g_armed && queueAdapter.HighPart == adapter.HighPart &&
+                         queueAdapter.LowPart == adapter.LowPart)
                 {
                     q = confirmedQ;
                 }
@@ -1099,7 +1155,7 @@ static bool Run(ID3D12GraphicsCommandList* cmd, NVSDK_NGX_Parameter* params, IFe
         if (!submissionHookReady)
         {
             auto* fallback = reinterpret_cast<ID3D12CommandQueue*>(State::Instance().currentCommandQueue);
-            if (fallback)
+            if (fallback || DlssNr::Submission::Live::g_armed)
                 InstallSubmissionHook(device, fallback);
         }
         device->Release();
@@ -1851,6 +1907,14 @@ std::string StandDownNote()
 {
     std::lock_guard lock(standDownMutex);
     return standDown;
+}
+
+const char* RestartNote()
+{
+    return restartNeeded && Config::Instance()->DlssNrEnabled.value_or_default() &&
+                   DlssNr::Backend::MochizukiPlacementNow() != DlssNr::Backend::MochizukiPlace::Present
+               ? "NR can't start while this game is running. Press Save Settings, then close the game and open it again."
+               : "";
 }
 
 std::string Status()

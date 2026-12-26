@@ -41,6 +41,7 @@ class LogicalList
     Phase phase = Phase::Idle;
     bool split = false;
     bool executed = false;
+    bool borrowed = false; // no reference held on the producer
 
     static void ReleaseIf(IUnknown*& p)
     {
@@ -191,8 +192,16 @@ class LogicalList
         return S_OK;
     }
 
+    // An adopted list (LiveLists.h) owns this one: the producer goes first, and a reference would keep it alive.
+    void BorrowProducer()
+    {
+        producer->Release();
+        borrowed = true;
+    }
+
     HRESULT Split()
     {
+        NativeScope native;
         if (phase != Phase::RecordingProducer || !device || !producer)
             return E_UNEXPECTED;
         // Allocate before closing the producer: allocation failure must leave recording usable.
@@ -225,6 +234,7 @@ class LogicalList
 
     HRESULT Close()
     {
+        NativeScope native;
         ID3D12GraphicsCommandList* cur = Current();
         if (!cur)
             return phase == Phase::Closed ? S_OK : E_UNEXPECTED;
@@ -240,7 +250,8 @@ class LogicalList
     using BetweenCallback = void (*)(ID3D12CommandQueue* queue, void* ctx);
 
     // Closed lists may be re-submitted after prior GPU work (D3D12 allows multiple Execute).
-    HRESULT Execute(ID3D12CommandQueue* queue, BetweenCallback between = nullptr, void* betweenCtx = nullptr)
+    HRESULT Execute(ID3D12CommandQueue* queue, BetweenCallback between = nullptr, void* betweenCtx = nullptr,
+                    ID3D12CommandList* asGiven = nullptr)
     {
         if (!queue || !producer)
             return E_INVALIDARG;
@@ -260,7 +271,7 @@ class LogicalList
         // Bypass Detoured ECL (AmdBridge Submitted / expand). Internal producer submit
         // must not ClearPendingEnqueue before the HIP between-slot runs.
         LogicalExecuteScope logicalExecScope;
-        ID3D12CommandList* first = producer;
+        ID3D12CommandList* first = asGiven ? asGiven : producer;
         if (g_rawExecuteCommandLists)
             g_rawExecuteCommandLists(queue, 1, &first);
         else
@@ -295,6 +306,7 @@ class LogicalList
         // Still recording: cannot Reset (matches "must be closed" spirit).
         if (phase == Phase::RecordingProducer || phase == Phase::RecordingContinuation)
             return E_UNEXPECTED;
+        NativeScope native;
         // A rejected Reset must preserve the closed generation (including its continuation).
         const HRESULT hr = producer->Reset(alloc, initial);
         if (FAILED(hr))
@@ -354,7 +366,7 @@ class LogicalList
         }
         IUnknown* cont = continuation;
         IUnknown* ca = contAlloc;
-        IUnknown* prod = producer;
+        IUnknown* prod = borrowed ? nullptr : producer;
         IUnknown* pa = producerAlloc;
         IUnknown* dev = device;
         IUnknown* ff = retireFence;
