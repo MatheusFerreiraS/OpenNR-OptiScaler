@@ -2,10 +2,11 @@
 // settings callback overwrote with the render size, as Streamline does each time a game asks for them (The Witcher 3 in
 // a cutscene): the model must keep the whole output.
 //
-//   nr_out_size_smoke.exe <rw> <rh> <ow> <oh> <seconds> [--mvhi] [--pad W H] [--shrink W H] [--live]
+//   nr_out_size_smoke.exe <rw> <rh> <ow> <oh> <seconds> [--mvhi] [--pad W H] [--shrink W H] [--live] [--swap]
 //
 // --live: with [DlssNr] Enabled=false in the INI, 60 frames without NR, then it is switched on as the menu does (needs
 // OptiScaler.pdb); off and on again before the second phase.
+// --swap: a swapchain on a hidden window, presented after every frame, as a game has.
 // --mvhi: motion vectors at output size, without MVLowRes. --pad: the output texture is this much larger than the
 // output. --shrink: the render subrect of the last phase (dynamic resolution).
 // The folder holds OptiScaler.dll, OptiScaler.ini ([DlssNr] Enabled=true, NrBackend, MochizukiPlacement=after, [Log]
@@ -36,6 +37,7 @@
 #pragma comment(lib, "dbghelp.lib")
 #pragma comment(lib, "d3d12.lib")
 #pragma comment(lib, "dxgi.lib")
+#pragma comment(lib, "user32.lib")
 
 static void check(HRESULT hr, const char* w)
 {
@@ -121,13 +123,15 @@ int main(int argc, char** argv)
         int flags = NVSDK_NGX_DLSS_Feature_Flags_IsHDR | NVSDK_NGX_DLSS_Feature_Flags_MVLowRes |
                     NVSDK_NGX_DLSS_Feature_Flags_DepthInverted;
         uint32_t sw = rw, sh = rh, padW = 0, padH = 0, shrinkW = 0, shrinkH = 0;
-        bool mvhi = false, live = false;
+        bool mvhi = false, live = false, swap = false;
         for (int i = 6; i < argc; ++i)
         {
             if (!strcmp(argv[i], "--mvhi"))
                 mvhi = true, flags &= ~NVSDK_NGX_DLSS_Feature_Flags_MVLowRes;
             else if (!strcmp(argv[i], "--live"))
                 live = true;
+            else if (!strcmp(argv[i], "--swap"))
+                swap = true;
             else if (!strcmp(argv[i], "--pad") && i + 2 < argc)
                 padW = atoi(argv[i + 1]), padH = atoi(argv[i + 2]), i += 2;
             else if (!strcmp(argv[i], "--shrink") && i + 2 < argc)
@@ -174,11 +178,27 @@ int main(int argc, char** argv)
         ID3D12Fence* fence = nullptr;
         check(dev->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence)), "fence");
         uint64_t fv = 0;
+        IDXGISwapChain1* swapchain = nullptr;
+        if (swap)
+        {
+            HWND hwnd = CreateWindowExW(0, L"STATIC", L"nr_out_size_smoke", WS_OVERLAPPEDWINDOW, 0, 0, 640, 360, nullptr,
+                                        nullptr, nullptr, nullptr);
+            DXGI_SWAP_CHAIN_DESC1 sd {};
+            sd.Width = 640, sd.Height = 360, sd.Format = DXGI_FORMAT_R8G8B8A8_UNORM, sd.SampleDesc = { 1, 0 };
+            sd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT, sd.BufferCount = 2;
+            sd.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
+            check(f->CreateSwapChainForHwnd(q, hwnd, &sd, nullptr, nullptr, &swapchain), "swapchain");
+        }
         auto submit = [&]
         {
             check(cl->Close(), "close");
             ID3D12CommandList* l = cl;
             q->ExecuteCommandLists(1, &l);
+            if (swapchain)
+                check(swapchain->Present(0, 0), "present");
+            MSG msg;
+            while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE))
+                DispatchMessageW(&msg);
             check(q->Signal(fence, ++fv), "signal");
             HANDLE ev = CreateEventW(nullptr, FALSE, FALSE, nullptr);
             fence->SetEventOnCompletion(fv, ev);

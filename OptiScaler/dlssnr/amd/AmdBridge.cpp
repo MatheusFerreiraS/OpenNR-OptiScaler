@@ -1105,10 +1105,25 @@ static bool Run(ID3D12GraphicsCommandList* cmd, NVSDK_NGX_Parameter* params, IFe
             ID3D12Device* qDev = nullptr;
             if (SUCCEEDED(confirmedQ->GetDevice(IID_PPV_ARGS(&qDev))))
             {
-                // By adapter, as below: with ReShade the queue is its wrapper's and the list may be the native one
+                IUnknown* devId1 = nullptr;
+                IUnknown* devId2 = nullptr;
+                device->QueryInterface(IID_IUnknown, reinterpret_cast<void**>(&devId1));
+                qDev->QueryInterface(IID_IUnknown, reinterpret_cast<void**>(&devId2));
                 const LUID queueAdapter = qDev->GetAdapterLuid();
-                if (queueAdapter.HighPart == adapter.HighPart && queueAdapter.LowPart == adapter.LowPart)
+                if (devId1 && devId2 && devId1 == devId2)
+                {
                     q = confirmedQ;
+                }
+                // An adopted list is the native one, and with ReShade the queue is its wrapper's: by adapter, as below
+                else if (DlssNr::Submission::Live::g_armed && queueAdapter.HighPart == adapter.HighPart &&
+                         queueAdapter.LowPart == adapter.LowPart)
+                {
+                    q = confirmedQ;
+                }
+                if (devId1)
+                    devId1->Release();
+                if (devId2)
+                    devId2->Release();
                 qDev->Release();
             }
             if (!q)
@@ -1124,7 +1139,11 @@ static bool Run(ID3D12GraphicsCommandList* cmd, NVSDK_NGX_Parameter* params, IFe
         // Register cmd as awaiting observation, and bypass NR this frame (original Color to SR).
         s_awaitingTracker.Add(cmd);
         if (!submissionHookReady)
-            InstallSubmissionHook(device, reinterpret_cast<ID3D12CommandQueue*>(State::Instance().currentCommandQueue));
+        {
+            auto* fallback = reinterpret_cast<ID3D12CommandQueue*>(State::Instance().currentCommandQueue);
+            if (fallback || DlssNr::Submission::Live::g_armed)
+                InstallSubmissionHook(device, fallback);
+        }
         device->Release();
         static bool s_loggedWait = false;
         if (!s_loggedWait)
