@@ -7,12 +7,14 @@
 // frame on every other one only), hudgap (misses it on one in 8), hudrun (misses 4 in a row, finds the next 4), hudrc,
 // hudaltrc, hudgaprc, hudrunrc (the same with OpenFG's HUD recompose on), hudrace / offrace (every other frame presented
 // after the next one's upscaler was recorded, HUDFix on / off), hudahead / offahead (every frame), hudsent / offsent
-// (every frame, that upscaler already submitted), huddup / offdup (two upscaler calls on one list), hudpan / offpan
-// (none), these with uneven motion; off (FG off). Each prints the real and presented rates and the spacing of the
-// presents; dump compares generated frames with what they should show, from OpenFG's own dump (openfg-dump): the still
-// HUD with the real frame's, the scene (speed * 1.5 / x whole, x OpenFG's multiplier) with the real frame's moved back to
-// the last generated one. enhanced: the backbuffer's barriers through ID3D12GraphicsCommandList7::Barrier.
-// behind: the window under the others.
+// (every frame, that upscaler already submitted), huddup / offdup (two calls of the one upscaler on one list), huddup2 /
+// offdup2 (of two upscalers, as two views have; needs "views"), hudpan / offpan (none), these with uneven motion; off
+// (FG off). Each prints the real and presented rates and the spacing of the presents; dump compares generated frames with
+// what they should show, from OpenFG's own dump (openfg-dump): the still HUD with the real frame's, the scene (speed *
+// 1.5 / x whole, x OpenFG's multiplier) with the real frame's moved back to the last generated one, and the real frame
+// with the previous one's moved ("real to real": what the upscaler itself changes, a floor for the scene's error).
+// enhanced: the backbuffer's barriers through ID3D12GraphicsCommandList7::Barrier. behind: the window under the others.
+// views: a second upscaler, for the dup2 phases.
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -170,18 +172,19 @@ struct App
     ID3D12PipelineState *scene = nullptr, *load = nullptr, *tonemap = nullptr, *copy = nullptr, *hud = nullptr, *thin = nullptr;
     ID3D12CommandAllocator *ca[FRAMES] {}, *ca2[FRAMES] {};
     ID3D12GraphicsCommandList* cl = nullptr;
-    bool enhanced = false, behind = false;
+    bool enhanced = false, behind = false, views = false;
     ID3D12Fence* fence = nullptr;
     HANDLE event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     uint64_t fv = 0, done[FRAMES] {};
-    ID3D12Resource *colour = nullptr, *depth = nullptr, *motion = nullptr, *output = nullptr, *ldr = nullptr, *bb[BUFFERS] {};
+    ID3D12Resource *colour = nullptr, *depth = nullptr, *motion = nullptr, *output = nullptr, *output2 = nullptr, *ldr = nullptr, *bb[BUFFERS] {};
     decltype(&NVSDK_NGX_D3D12_EvaluateFeature) evaluate = nullptr;
     NVSDK_NGX_Parameter* p = nullptr;
-    NVSDK_NGX_Handle* handle = nullptr;
+    NVSDK_NGX_Handle *handle = nullptr, *handle2 = nullptr; // the second one: another view's upscaler
     UINT inc = 0, rinc = 0, loops = 0, every = 0; // HUDFix finds nothing on one frame in "every" (1: on 4 of every 8, in a row)
     bool* hudfix = nullptr;
     bool race = false, ahead = false, late = false; // every other / every frame presented after the next one's upscaler was recorded
-    bool sent = false, dup = false; // ahead with that upscaler already on the queue / two upscaler calls on one list
+    // ahead with that upscaler already on the queue / two upscaler calls on one list, of one upscaler / of two
+    bool sent = false, dup = false, two = false;
     bool uneven = false; // the scene moves 1x and 3x speed on alternate frames, so another frame's motion shows
     uint32_t frame = 0;
     double cap = 0;
@@ -329,6 +332,7 @@ struct App
         depth = Tex(RW, RH, DXGI_FORMAT_R32_FLOAT, SR, U);
         motion = Tex(RW, RH, DXGI_FORMAT_R16G16_FLOAT, SR, U);
         output = Tex(W, H, DXGI_FORMAT_R16G16B16A16_FLOAT, UA, U);
+        output2 = Tex(W, H, DXGI_FORMAT_R16G16B16A16_FLOAT, UA, U);
         ldr = Tex(W, H, DXGI_FORMAT_R8G8B8A8_UNORM, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET);
         auto cpu = srvs->GetCPUDescriptorHandleForHeapStart();
         for (auto* r : { colour, depth, motion })
@@ -362,8 +366,9 @@ struct App
         p->Set(NVSDK_NGX_Parameter_OutHeight, H);
         p->Set(NVSDK_NGX_Parameter_PerfQualityValue, (int) NVSDK_NGX_PerfQuality_Value_MaxQuality);
         p->Set(NVSDK_NGX_Parameter_DLSS_Feature_Create_Flags, (int) (NVSDK_NGX_DLSS_Feature_Flags_IsHDR | NVSDK_NGX_DLSS_Feature_Flags_MVLowRes));
-        if (NVSDK_NGX_FAILED(create(cl, NVSDK_NGX_Feature_SuperSampling, p, &handle)) || !handle)
-            throw std::runtime_error("CreateFeature failed");
+        for (auto* h : { &handle, &handle2 })
+            if ((h == &handle || views) && (NVSDK_NGX_FAILED(create(cl, NVSDK_NGX_Feature_SuperSampling, p, h)) || !*h))
+                throw std::runtime_error("CreateFeature failed");
         check(cl->Close(), "close");
         ID3D12CommandList* l = cl;
         q->ExecuteCommandLists(1, &l);
@@ -443,8 +448,10 @@ struct App
         if (dup) // another view first, its motion the other way
         {
             p->Set(NVSDK_NGX_Parameter_MV_Scale_X, -1.0f);
-            if (NVSDK_NGX_FAILED(evaluate(cl, handle, p, nullptr)))
+            p->Set(NVSDK_NGX_Parameter_Output, two ? output2 : output);
+            if (NVSDK_NGX_FAILED(evaluate(cl, two ? handle2 : handle, p, nullptr)))
                 ++failures;
+            p->Set(NVSDK_NGX_Parameter_Output, output);
             p->Set(NVSDK_NGX_Parameter_MV_Scale_X, 1.0f);
         }
         if (NVSDK_NGX_FAILED(evaluate(cl, handle, p, nullptr)))
@@ -523,6 +530,7 @@ struct App
             // the HUD's ink, the text's ink, the scene 64 px around both, the scene far from them
             double sum[4] {};
             size_t n[4] {}, same = 0;
+            double drift = 0; // the real frame against the previous one moved: the upscaler's own change, a floor for the scene's error
             for (LONG y = 0; y < LONG(H); ++y)
                 for (LONG x = back; x < LONG(W); ++x)
                 {
@@ -544,8 +552,11 @@ struct App
                         d += abs(int(g[o + c]) - int(r[from + c]));
                     sum[k] += d / 3.0, ++n[k];
                     same += k == 3 && !memcmp(&g[o], &r[o], 3);
+                    if (k == 3 && x >= moved)
+                        for (int c = 0; c < 3; ++c)
+                            drift += abs(int(r[o - moved * 4 + c]) - int(before[o + c])) / 3.0;
                 }
-            printf("%-8s f%d: panel %.2f, text %.2f, scene around the HUD %.2f, scene %.2f / 255%s\n", name, f, sum[0] / n[0], sum[1] / n[1], sum[2] / n[2], sum[3] / n[3], same > n[3] * 95 / 100 ? " (the real frame again)" : "");
+            printf("%-8s f%d: panel %.2f, text %.2f, scene around the HUD %.2f, scene %.2f / 255, real to real %.2f%s\n", name, f, sum[0] / n[0], sum[1] / n[1], sum[2] / n[2], sum[3] / n[3], uneven ? drift / n[3] : 0.0, same > n[3] * 95 / 100 ? " (the real frame again)" : "");
         }
     }
 
@@ -555,7 +566,7 @@ struct App
         SetConfig(L"OpenFGEnabled", name != "off");
         hudfix = SetConfig(L"FGHUDFix", name != "hudoff" && !name.starts_with("off"));
         every = name.starts_with("hudalt") ? 2 : name.starts_with("hudgap") ? 8 : name.starts_with("hudrun") ? 1 : 0;
-        race = name.ends_with("race"), sent = name.ends_with("sent"), dup = name.ends_with("dup");
+        race = name.ends_with("race"), sent = name.ends_with("sent"), two = name.ends_with("dup2"), dup = two || name.ends_with("dup");
         ahead = name.ends_with("ahead") || sent, uneven = race || ahead || dup || name.ends_with("pan");
         SetConfig(L"OpenFGUiRecompose", name.ends_with("rc"));
         for (const auto t = Clock::now(); Ms(Clock::now() - t) < 3000;)
@@ -647,6 +658,11 @@ int main(int argc, char** argv)
             app.enhanced = true;
         else if (!strcmp(argv[i], "behind"))
             app.behind = true;
+        else if (!strcmp(argv[i], "views"))
+            app.views = true;
+    // OpenFG 0.1.4 and later read and write the textures in place, and then its dump has no frames in it
+    if (dump)
+        SetEnvironmentVariableA("OFG_DIRECT", "0");
     try
     {
         app.Init();

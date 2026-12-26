@@ -1023,6 +1023,15 @@ static void SetForcedHDRColorSpace(IDXGISwapChain* owner, IDXGISwapChain3* swapc
     LOG_INFO("HDR color space is set");
 }
 
+static std::mutex liveSwapchainsMutex;
+static std::vector<WrappedIDXGISwapChain4*> liveSwapchains;
+
+bool WrappedIDXGISwapChain4::PresentsOn(IUnknown* queue)
+{
+    std::scoped_lock lock(liveSwapchainsMutex);
+    return std::ranges::any_of(liveSwapchains, [&](const auto* swapchain) { return swapchain->_device == queue; });
+}
+
 WrappedIDXGISwapChain4::WrappedIDXGISwapChain4(IDXGISwapChain* real, IUnknown* pDevice, HWND hWnd, UINT flags,
                                                bool isUWP, IUnknown* owner, bool isComposition)
     : _real(real), _owner(owner != nullptr ? owner : real), _device(pDevice), _handle(hWnd), _refcount(1), _uwp(isUWP),
@@ -1030,6 +1039,11 @@ WrappedIDXGISwapChain4::WrappedIDXGISwapChain4(IDXGISwapChain* real, IUnknown* p
 {
     _id = ++scCount;
     _lastFlags = flags;
+
+    {
+        std::scoped_lock lock(liveSwapchainsMutex);
+        liveSwapchains.push_back(this);
+    }
 
     _real->QueryInterface(IID_PPV_ARGS(&_real1));
     if (_real1 != nullptr)
@@ -1233,6 +1247,11 @@ ULONG STDMETHODCALLTYPE WrappedIDXGISwapChain4::Release()
 
     if (ret == 0)
     {
+        {
+            std::scoped_lock lock(liveSwapchainsMutex);
+            std::erase(liveSwapchains, this);
+        }
+
         {
 #ifdef USE_LOCAL_MUTEX
             OwnedLockGuard lock(_localMutex, 999);
@@ -2093,7 +2112,10 @@ HRESULT STDMETHODCALLTYPE WrappedIDXGISwapChain4::ResizeBuffers1(UINT BufferCoun
         if (!Util::CheckForRealObject(__FUNCTION__, *ppPresentQueue, &realQueue))
             realQueue = *ppPresentQueue;
 
-        _device = realQueue;
+        {
+            std::scoped_lock lock(liveSwapchainsMutex);
+            _device = realQueue;
+        }
 
         if (IsCurrentSwapchain(this))
             State::Instance().currentCommandQueue = (ID3D12CommandQueue*) realQueue;
