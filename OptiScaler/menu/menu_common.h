@@ -219,6 +219,9 @@ class MenuCommon
     static void RenderNotifications(RenderMenuContext& ctx);
     static void UpdateFrameTimeAverages(RenderMenuContext& ctx);
     static void RenderPerformanceOverlay(RenderMenuContext& ctx);
+    static void StartBenchmark(RenderMenuContext& ctx);
+    static void UpdateBenchmark(RenderMenuContext& ctx);
+    static void RenderBenchmark(RenderMenuContext& ctx);
 
     // Labels for the Neural Rendering comparison views. Drawn every frame, into the frame plane,
     // so a screenshot keeps them and the wipe reveals and hides them like the images.
