@@ -276,6 +276,13 @@ static DXGI_FORMAT VkFormatToDxgiFormat(VkFormat vkFormat)
     }
 }
 
+// Format of the Vulkan side of a shared texture: DXGI has no 10-bit format with blue in the low bits, so the copy
+// between the game's texture and the shared one has to convert
+static VkFormat SharedFormat(VkFormat format)
+{
+    return format == VK_FORMAT_A2R10G10B10_UNORM_PACK32 ? VK_FORMAT_A2B10G10R10_UNORM_PACK32 : format;
+}
+
 void IFeature_VkwDx12::ResourceBarrier(ID3D12GraphicsCommandList* commandList, ID3D12Resource* resource,
                                        D3D12_RESOURCE_STATES beforeState, D3D12_RESOURCE_STATES afterState)
 {
@@ -641,7 +648,8 @@ bool IFeature_VkwDx12::CopyTextureFromVkToDx12(VkCommandBuffer InCmdBuffer, NVSD
         VkImageCreateInfo imageCreateInfo = {};
         imageCreateInfo.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
         imageCreateInfo.imageType = VK_IMAGE_TYPE_2D;
-        imageCreateInfo.format = !isDepthFormat ? InParam->Resource.ImageViewInfo.Format : VK_FORMAT_R32_SFLOAT;
+        imageCreateInfo.format =
+            !isDepthFormat ? SharedFormat(InParam->Resource.ImageViewInfo.Format) : VK_FORMAT_R32_SFLOAT;
         imageCreateInfo.extent.width = InParam->Resource.ImageViewInfo.Width;
         imageCreateInfo.extent.height = InParam->Resource.ImageViewInfo.Height;
         imageCreateInfo.extent.depth = 1;
@@ -819,7 +827,7 @@ bool IFeature_VkwDx12::CopyTextureFromVkToDx12(VkCommandBuffer InCmdBuffer, NVSD
                 dstViewInfo.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
                 dstViewInfo.image = OutResource->VkSharedImage;
                 dstViewInfo.viewType = VK_IMAGE_VIEW_TYPE_2D;
-                dstViewInfo.format = InParam->Resource.ImageViewInfo.Format;
+                dstViewInfo.format = SharedFormat(InParam->Resource.ImageViewInfo.Format);
                 dstViewInfo.subresourceRange = InParam->Resource.ImageViewInfo.SubresourceRange;
 
                 if (vkCreateImageView(VulkanDevice, &dstViewInfo, nullptr, &OutResource->VkSharedImageView) !=
@@ -831,7 +839,9 @@ bool IFeature_VkwDx12::CopyTextureFromVkToDx12(VkCommandBuffer InCmdBuffer, NVSD
             }
 
             {
-                if (!Config::Instance()->VulkanUseCopyForInputs.value_or_default())
+                const auto format = InParam->Resource.ImageViewInfo.Format;
+
+                if (!Config::Instance()->VulkanUseCopyForInputs.value_or_default() || SharedFormat(format) != format)
                 {
                     VkImageMemoryBarrier imageBarrier = {};
                     imageBarrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
@@ -1551,7 +1561,7 @@ bool IFeature_VkwDx12::CopyBackOutput(VkCommandBuffer InCmdBuffer, const Subrect
                              static_cast<uint32_t>(imageBarriers.size()), imageBarriers.data());
     }
 
-    if (!Config::Instance()->VulkanUseCopyForOutput.value_or_default())
+    if (!Config::Instance()->VulkanUseCopyForOutput.value_or_default() || SharedFormat(vkOut.Format) != vkOut.Format)
     {
         VkImageMemoryBarrier imageBarrier = {};
         imageBarrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
@@ -1586,7 +1596,7 @@ bool IFeature_VkwDx12::CopyBackOutput(VkCommandBuffer InCmdBuffer, const Subrect
             srcViewInfo.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
             srcViewInfo.image = vkOut.VkSharedImage;
             srcViewInfo.viewType = VK_IMAGE_VIEW_TYPE_2D;
-            srcViewInfo.format = vkOut.Format;
+            srcViewInfo.format = SharedFormat(vkOut.Format);
             srcViewInfo.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
             srcViewInfo.subresourceRange.baseMipLevel = 0;
             srcViewInfo.subresourceRange.levelCount = 1;

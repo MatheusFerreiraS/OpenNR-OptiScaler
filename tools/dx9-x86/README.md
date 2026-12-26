@@ -26,8 +26,8 @@ them. This folder holds a pair that brings the 64-bit OptiScaler to such a game 
   (resolved first when multisampled) to the same host through a texture shared by handle, copied on the
   game's own device (for D3D11, on its immediate context). Swap chains of other devices (a D3D12 queue's) and
   swap chains with a frame latency waitable object are presented natively. Half float back buffers (scRGB) cross as
-  they are and the host encodes them to a 10-bit sRGB picture, on a display without HDR only: there Windows clips them
-  to SDR white too. On an HDR display they are presented natively.
+  they are. On an HDR display the host presents them so, and final-image NR works on their light up to SDR white; on
+  another it encodes them to a 10-bit sRGB picture, clipped at SDR white as Windows clips them there.
 - `proxy_gl.cpp` builds a 32-bit `opengl32.dll` for OpenGL games (`exports\gl-x86`), forwarding every
   export (`exports_opengl32.inc`) to the system one. Its `wglSwapBuffers` (gdi32's `SwapBuffers` reaches it
   too) and `wglSwapLayerBuffers` hand the default framebuffer to the same host. The frame crosses through a

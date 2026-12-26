@@ -980,6 +980,8 @@ template <class Api> struct Bridge
         request.height = stage.height;
         request.format = stage.wire;
         request.pitch = stage.width * TexelBytes(stage.wire);
+        if constexpr (requires { stage.hdr; })
+            request.hdr = stage.hdr;
         if (stage.shared)
         {
             request.transport = Transport::SharedTexture;

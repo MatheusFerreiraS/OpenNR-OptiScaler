@@ -62,18 +62,19 @@ inline void Check(HRESULT h)
     if (FAILED(h))
         throw std::runtime_error("NR without upscaling: D3D12 failure " + std::to_string((UINT) h));
 }
-// The backbuffers NR takes: 8-bit, and 10-bit while the game presents it as sRGB. A 10-bit one in HDR10 (ST.2084)
-// holds PQ values the runtimes would take for sRGB, so it is left alone.
-inline bool SdrBackBuffer(DXGI_FORMAT f)
+// The backbuffers NR takes: 8-bit, half floats (scRGB, see ScRgb), and 10-bit while the game presents it as sRGB. A
+// 10-bit one in HDR10 (ST.2084) holds PQ values the runtimes would take for sRGB, so it is left alone.
+inline bool SupportedBackBuffer(DXGI_FORMAT f)
 {
-    if (f == DXGI_FORMAT_R8G8B8A8_UNORM || f == DXGI_FORMAT_B8G8R8A8_UNORM)
+    if (f == DXGI_FORMAT_R8G8B8A8_UNORM || f == DXGI_FORMAT_B8G8R8A8_UNORM || f == DXGI_FORMAT_R16G16B16A16_FLOAT)
         return true;
     return f == DXGI_FORMAT_R10G10B10A2_UNORM &&
            State::Instance().outputColorSpace.dxgiColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
 }
 inline const char* UnsupportedNote(DXGI_FORMAT f)
 {
-    return f == DXGI_FORMAT_R10G10B10A2_UNORM ? "10-bit in an HDR colour space" : "not RGBA8, BGRA8 or 10-bit SDR";
+    return f == DXGI_FORMAT_R10G10B10A2_UNORM ? "10-bit in an HDR colour space"
+                                              : "not RGBA8, BGRA8, 10-bit SDR or half floats";
 }
 inline void Transition(ID3D12GraphicsCommandList* c, ID3D12Resource* r, D3D12_RESOURCE_STATES a,
                        D3D12_RESOURCE_STATES b)
@@ -83,6 +84,90 @@ inline void Transition(ID3D12GraphicsCommandList* c, ID3D12Resource* r, D3D12_RE
     v.Transition = { r, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, a, b };
     c->ResourceBarrier(1, &v);
 }
+// A half float backbuffer in linear light (scRGB, 1.0 = SDR white). NR works on its sRGB picture up to SDR white, and
+// what NR changed there is added to the game's own light, so highlights and colours outside sRGB stay.
+struct ScRgb
+{
+    ComPtr<ID3D12RootSignature> root;
+    ComPtr<ID3D12PipelineState> encode, decode;
+    ComPtr<ID3D12DescriptorHeap> heap;
+    ScRgb(ID3D12Device* device)
+    {
+        D3D12_DESCRIPTOR_RANGE ranges[] { { D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 3, 0, 0, 0 },
+                                          { D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 1, 0, 0, 3 } };
+        D3D12_ROOT_PARAMETER param {};
+        param.ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+        param.DescriptorTable = { 2, ranges };
+        D3D12_ROOT_SIGNATURE_DESC rd {};
+        rd.NumParameters = 1;
+        rd.pParameters = &param;
+        ComPtr<ID3DBlob> blob, errors;
+        Check(D3D12SerializeRootSignature(&rd, D3D_ROOT_SIGNATURE_VERSION_1, &blob, &errors));
+        Check(device->CreateRootSignature(0, blob->GetBufferPointer(), blob->GetBufferSize(), IID_PPV_ARGS(&root)));
+        const char* shader = R"(
+Texture2D<float4> game : register(t0), seen : register(t1), neural : register(t2);
+RWTexture2D<float4> dst : register(u0);
+float3 Linear(float3 v) { return v <= .04045 ? v / 12.92 : pow(abs(v + .055) / 1.055, 2.4); }
+[numthreads(8, 8, 1)] void encode(uint3 p : SV_DispatchThreadID)
+{
+    const float4 c = saturate(game.Load(int3(p.xy, 0)));
+    dst[p.xy] = float4(c.rgb <= .0031308 ? c.rgb * 12.92 : 1.055 * pow(c.rgb, 1 / 2.4) - .055, c.a);
+}
+[numthreads(8, 8, 1)] void decode(uint3 p : SV_DispatchThreadID)
+{
+    const float4 c = game.Load(int3(p.xy, 0));
+    const float3 change = Linear(neural.Load(int3(p.xy, 0)).rgb) - Linear(seen.Load(int3(p.xy, 0)).rgb);
+    dst[p.xy] = float4(max(c.rgb + change, min(c.rgb, 0)), c.a);
+})";
+        for (const bool decoding : { false, true })
+        {
+            Check(D3DCompile(shader, strlen(shader), "Final-image scRGB", nullptr, nullptr,
+                             decoding ? "decode" : "encode", "cs_5_0", 0, 0, &blob, &errors));
+            D3D12_COMPUTE_PIPELINE_STATE_DESC pd {};
+            pd.pRootSignature = root.Get();
+            pd.CS = { blob->GetBufferPointer(), blob->GetBufferSize() };
+            auto& pipeline = decoding ? decode : encode;
+            Check(device->CreateComputePipelineState(&pd, IID_PPV_ARGS(&pipeline)));
+        }
+        D3D12_DESCRIPTOR_HEAP_DESC hd {};
+        hd.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
+        hd.NumDescriptors = 8;
+        hd.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
+        Check(device->CreateDescriptorHeap(&hd, IID_PPV_ARGS(&heap)));
+    }
+    // The textures are readable by compute and dst is an unordered access one. Each of the two passes of a frame has its
+    // own descriptors.
+    void Record(ID3D12Device* device, ID3D12GraphicsCommandList* cmd, bool decoding, ID3D12Resource* game,
+                ID3D12Resource* seen, ID3D12Resource* neural, ID3D12Resource* dst)
+    {
+        const auto inc = device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+        auto cpu = heap->GetCPUDescriptorHandleForHeapStart();
+        auto gpu = heap->GetGPUDescriptorHandleForHeapStart();
+        cpu.ptr += decoding ? SIZE_T(4) * inc : 0;
+        gpu.ptr += decoding ? UINT64(4) * inc : 0;
+        for (auto r : { game, seen, neural })
+        {
+            D3D12_SHADER_RESOURCE_VIEW_DESC srv {};
+            srv.Format = AmdPreSr::ReadFormat(r->GetDesc().Format);
+            srv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+            srv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+            srv.Texture2D.MipLevels = 1;
+            device->CreateShaderResourceView(r, &srv, cpu);
+            cpu.ptr += inc;
+        }
+        const auto desc = dst->GetDesc();
+        D3D12_UNORDERED_ACCESS_VIEW_DESC uav {};
+        uav.Format = desc.Format;
+        uav.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
+        device->CreateUnorderedAccessView(dst, nullptr, &uav, cpu);
+        auto h = heap.Get();
+        cmd->SetDescriptorHeaps(1, &h);
+        cmd->SetComputeRootSignature(root.Get());
+        cmd->SetPipelineState(decoding ? decode.Get() : encode.Get());
+        cmd->SetComputeRootDescriptorTable(0, gpu);
+        cmd->Dispatch((UINT(desc.Width) + 7) / 8, (desc.Height + 7) / 8, 1);
+    }
+};
 struct Context
 {
     ComPtr<ID3D12Device> device;
@@ -95,6 +180,8 @@ struct Context
     ComPtr<ID3D12Fence> started;
     UINT64 startSerial = 0;
     ComPtr<ID3D12Resource> input, motion, depth, output, heldBack;
+    ComPtr<ID3D12Resource> half; // a half float backbuffer's own light; input then holds its sRGB picture
+    std::unique_ptr<ScRgb> scRgb;
     // Guides frame generation may still hold from before a resize, kept until two frames after it.
     ComPtr<ID3D12Resource> retired[2];
     UINT64 retiredUntil = 0;
@@ -263,6 +350,7 @@ struct Context
         flowScdReadback.Reset();
         input.Reset();
         output.Reset();
+        half.Reset();
         if (motion)
         {
             retired[0] = std::move(motion);
@@ -486,7 +574,8 @@ struct Context
         const std::pair<const char*, ID3D12Resource*> items[] = {
             { "fi_input", input.Get() },      { "fi_back", back },           { "fi_motion", motion.Get() },
             { "fi_depth", depth.Get() },      { "fi_flow_sparse", flowSparse.Get() },
-            { "fi_flow_input", flowInput.Get() }, { "fi_flow_scd", flowScd.Get() }, { "fi_flow_held", flowHeld.Get() }
+            { "fi_flow_input", flowInput.Get() }, { "fi_flow_scd", flowScd.Get() }, { "fi_flow_held", flowHeld.Get() },
+            { "fi_light", half.Get() }
         };
         for (auto [name, r] : items)
         {
@@ -728,7 +817,7 @@ struct Context
         }
         auto desc = back->GetDesc();
         // Every frame: a game can switch the same backbuffer to HDR10 in its settings.
-        if (!SdrBackBuffer(desc.Format))
+        if (!SupportedBackBuffer(desc.Format))
         {
             if (!formatReported)
                 LOG_WARN("NR without upscaling: backbuffer format {} is {}; no NR and no XeFG guides",
@@ -737,6 +826,8 @@ struct Context
             status = "NR without upscaling: unsupported backbuffer format";
             return false;
         }
+        const bool linear = desc.Format == DXGI_FORMAT_R16G16B16A16_FLOAT;
+        const DXGI_FORMAT picture = linear ? DXGI_FORMAT_R10G10B10A2_UNORM : desc.Format;
         if (!input)
         {
             if (desc.Format == DXGI_FORMAT_B8G8R8A8_UNORM && !(desc.Flags & D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET))
@@ -746,17 +837,23 @@ struct Context
             }
             width = (UINT) desc.Width;
             height = desc.Height;
-            format = desc.Format;
-            input = Texture(format, D3D12_RESOURCE_FLAG_NONE);
+            format = picture;
+            input = Texture(format, linear ? D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS : D3D12_RESOURCE_FLAG_NONE);
+            if (linear)
+            {
+                half = Texture(desc.Format, D3D12_RESOURCE_FLAG_NONE);
+                if (!scRgb)
+                    scRgb = std::make_unique<ScRgb>(device.Get());
+            }
             // BGRA is drawn back (ComposeBgra); RGBA8 and R10G10B10A2 are written by the compose shader and copied.
             if (format != DXGI_FORMAT_B8G8R8A8_UNORM)
-                output = Texture(format, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
+                output = Texture(desc.Format, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS);
             motion = Texture(DXGI_FORMAT_R16G16_FLOAT, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, 0, 0, shareGuides);
             depth = Texture(DXGI_FORMAT_R32_FLOAT, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, 0, 0, shareGuides);
             if (!stabilizer)
                 stabilizer = std::make_unique<AmdPreSr::ResidualStabilizer>(device.Get());
         }
-        if (desc.Width != width || desc.Height != height || desc.Format != format)
+        if (desc.Width != width || desc.Height != height || picture != format || linear != !!half)
         {
             status = "NR without upscaling: output size changed; waiting for swapchain reset";
             return false;
@@ -782,11 +879,19 @@ struct Context
         if (timed)
             timings.guides->Start(cmd.Get());
         Transition(cmd.Get(), back, backState, D3D12_RESOURCE_STATE_COPY_SOURCE);
-        Transition(cmd.Get(), input.Get(), D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST);
-        cmd->CopyResource(input.Get(), back);
+        const auto taken = linear ? half.Get() : input.Get();
+        Transition(cmd.Get(), taken, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST);
+        cmd->CopyResource(taken, back);
         Transition(cmd.Get(), back, D3D12_RESOURCE_STATE_COPY_SOURCE, backState);
-        Transition(cmd.Get(), input.Get(), D3D12_RESOURCE_STATE_COPY_DEST,
-                   D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        Transition(cmd.Get(), taken, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        if (linear)
+        {
+            Transition(cmd.Get(), input.Get(), D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+            scRgb->Record(device.Get(), cmd.Get(), false, taken, taken, taken, input.Get());
+            Transition(cmd.Get(), input.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                       D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+            Transition(cmd.Get(), taken, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COMMON);
+        }
         ID3D12DescriptorHeap* heaps[] = { heap.Get() };
         cmd->SetDescriptorHeaps(1, heaps);
         auto cpu = heap->GetCPUDescriptorHandleForHeapStart();
@@ -1082,8 +1187,31 @@ struct Context
         cmd->DrawInstanced(3, 1, 0, 0);
         Transition(cmd.Get(), back, D3D12_RESOURCE_STATE_RENDER_TARGET, backState);
     }
+    void ComposeLinear(ID3D12Resource* back, D3D12_RESOURCE_STATES backState, ID3D12Resource* result)
+    {
+        for (auto r : { half.Get(), input.Get() })
+            Transition(cmd.Get(), r, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        Transition(cmd.Get(), output.Get(), D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        scRgb->Record(device.Get(), cmd.Get(), true, half.Get(), input.Get(), result, output.Get());
+        for (auto r : { half.Get(), input.Get() })
+            Transition(cmd.Get(), r, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COMMON);
+        CopyOutput(back, backState);
+    }
+    void CopyOutput(ID3D12Resource* back, D3D12_RESOURCE_STATES backState)
+    {
+        Transition(cmd.Get(), output.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        Transition(cmd.Get(), back, backState, D3D12_RESOURCE_STATE_COPY_DEST);
+        cmd->CopyResource(back, output.Get());
+        Transition(cmd.Get(), back, D3D12_RESOURCE_STATE_COPY_DEST, backState);
+        Transition(cmd.Get(), output.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_COMMON);
+    }
     void Compose(ID3D12Resource* back, D3D12_RESOURCE_STATES backState, ID3D12Resource* result)
     {
+        if (half)
+        {
+            ComposeLinear(back, backState, result);
+            return;
+        }
         if (!composeHeap)
         {
             D3D12_DESCRIPTOR_HEAP_DESC d {};
@@ -1119,11 +1247,7 @@ struct Context
         UINT dims[] = { width, height };
         cmd->SetComputeRoot32BitConstants(1, 2, dims, 0);
         cmd->Dispatch((width + 7) / 8, (height + 7) / 8, 1);
-        Transition(cmd.Get(), output.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
-        Transition(cmd.Get(), back, backState, D3D12_RESOURCE_STATE_COPY_DEST);
-        cmd->CopyResource(back, output.Get());
-        Transition(cmd.Get(), back, D3D12_RESOURCE_STATE_COPY_DEST, backState);
-        Transition(cmd.Get(), output.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_COMMON);
+        CopyOutput(back, backState);
     }
 };
 inline Context* context = nullptr;
@@ -1594,12 +1718,12 @@ struct Bridge11
         const DXGI_FORMAT sharedFormat = desc.Format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB   ? DXGI_FORMAT_R8G8B8A8_UNORM
                                          : desc.Format == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB ? DXGI_FORMAT_B8G8R8A8_UNORM
                                                                                           : desc.Format;
-        if (desc.SampleDesc.Count != 1 || !SdrBackBuffer(sharedFormat))
+        if (desc.SampleDesc.Count != 1 || !SupportedBackBuffer(sharedFormat))
         {
             status = "NR without upscaling: D3D11 backbuffer format or MSAA unsupported";
             if (!formatReported)
                 LOG_WARN("{} (format {}, samples {}{})", status, static_cast<UINT>(desc.Format), desc.SampleDesc.Count,
-                         SdrBackBuffer(sharedFormat) ? "" : std::string(", ") + UnsupportedNote(sharedFormat));
+                         SupportedBackBuffer(sharedFormat) ? "" : std::string(", ") + UnsupportedNote(sharedFormat));
             formatReported = true;
             return;
         }
@@ -1789,12 +1913,12 @@ struct Bridge10
         const DXGI_FORMAT twin = desc.Format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB   ? DXGI_FORMAT_R8G8B8A8_UNORM
                                  : desc.Format == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB ? DXGI_FORMAT_B8G8R8A8_UNORM
                                                                                   : desc.Format;
-        if (desc.SampleDesc.Count != 1 || !SdrBackBuffer(twin))
+        if (desc.SampleDesc.Count != 1 || !SupportedBackBuffer(twin))
         {
             status = "NR without upscaling: D3D10 backbuffer format or MSAA unsupported";
             if (!reported)
                 LOG_WARN("{} (format {}, samples {}{})", status, static_cast<UINT>(desc.Format), desc.SampleDesc.Count,
-                         SdrBackBuffer(twin) ? "" : std::string(", ") + UnsupportedNote(twin));
+                         SupportedBackBuffer(twin) ? "" : std::string(", ") + UnsupportedNote(twin));
             reported = true;
             back.Reset();
             return nullptr;

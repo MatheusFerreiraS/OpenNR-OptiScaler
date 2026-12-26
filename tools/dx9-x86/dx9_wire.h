@@ -10,7 +10,7 @@
 
 namespace dx9wire
 {
-constexpr uint32_t Magic = 0x39445850, Version = 2;
+constexpr uint32_t Magic = 0x39445850, Version = 3;
 constexpr DWORD IpcTimeoutMs = 5000, StartupTimeoutMs = 60000;
 // How long the game side waits for the answer to a build or a frame: the host's first frames load the
 // NR runtime and frame generation, and a runtime job can hold the GPU for seconds. Each side waits for
@@ -60,16 +60,16 @@ struct Hello
 };
 // handle: a D3D9 shared handle (sign-extended on the host) or the section handle duplicated
 // into the host. pitch is the row pitch of the section. window: the game side's child window the
-// host presents into.
+// host presents into. hdr: the game's window is on a display showing HDR.
 struct Build
 {
     uint64_t generation = 0, handle = 0;
     uint32_t width = 0, height = 0, format = 0, pitch = 0;
     Transport transport = Transport::SharedTexture;
-    uint32_t window = 0;
+    uint32_t window = 0, hdr = 0;
 };
-// format is a DXGI_FORMAT: a 32-bit one the host's swap chain takes, or R16G16B16A16_FLOAT with an SDR picture in linear
-// light (scRGB), which the host encodes into a 10-bit one.
+// format is a DXGI_FORMAT: a 32-bit one the host's swap chain takes, or R16G16B16A16_FLOAT in linear light (scRGB), which
+// the host presents as it is on an HDR display and encodes into a 10-bit SDR picture on another.
 constexpr uint32_t HalfFormat = 10;
 constexpr uint32_t TexelBytes(uint32_t format) { return format == HalfFormat ? 8 : 4; }
 // text: characters typed into the game's window while the menu is open, for OptiScaler's text fields.
@@ -88,7 +88,7 @@ struct Ack
     uint32_t state = 0, reserved = 0;
 };
 #pragma pack(pop)
-static_assert(sizeof(Header) == 16 && sizeof(Hello) == 16 && sizeof(Build) == 40 && sizeof(Frame) == 56);
+static_assert(sizeof(Header) == 16 && sizeof(Hello) == 16 && sizeof(Build) == 44 && sizeof(Frame) == 56);
 static_assert(sizeof(Ack) == 48 && offsetof(Ack, state) == 40);
 static_assert(std::is_trivially_copyable_v<Build> && std::is_trivially_copyable_v<Ack>);
 

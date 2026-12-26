@@ -967,6 +967,8 @@ NVSDK_NGX_Result Nvngx_FFX::VULKAN_EvaluateFeature(VkCommandBuffer InCmdList, co
     backendDesc.vkPhysicalDevice = vkPhysicalDevice;
     backendDesc.vkDeviceProcAddr = &VulkanHooks::GetDeviceProcAddr;
 
+    ClearDisableInterpolation(InCmdList, InParameters);
+
     // Version queries take a VkDeviceContext, which is what follows the header
     return Evaluate(ApiVk, &backendDesc.header, &backendDesc.vkDevice, InCmdList, InOurHandle, InParameters);
 }
