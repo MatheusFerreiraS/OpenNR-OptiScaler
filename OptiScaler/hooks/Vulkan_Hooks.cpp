@@ -713,7 +713,11 @@ static VkResult hkvkCreateWin32SurfaceKHR(VkInstance instance, const VkWin32Surf
 //    Under Proton these are the instances and devices DXVK and vkd3d-proton create for them.
 // A create made with only vulkanSkipHooks set still takes the full hook: hkD3D12CreateDevice leaves
 // creatingD3DDevice unset for Intel adapters, and AntiLag 2's init sets only vulkanSkipHooks.
-static bool IsForeignCreate() { return State::Instance().vulkanSkipHooks && State::Instance().creatingD3DDevice; }
+static bool IsForeignCreate()
+{
+    return ScopedOwnVulkanThread::Active() ||
+           (State::Instance().vulkanSkipHooks && State::Instance().creatingD3DDevice);
+}
 
 static void TrackPhysicalDevice(VkInstance instance, VkPhysicalDevice physicalDevice)
 {
@@ -967,6 +971,12 @@ VALIDATE_HOOK(hkvkDestroyDevice, PFN_vkDestroyDevice)
 static void hkvkDestroyDevice(VkDevice device, const VkAllocationCallbacks* pAllocator)
 {
     LOG_FUNC();
+
+    if (ScopedOwnVulkanThread::Active())
+    {
+        o_vkDestroyDevice(device, pAllocator);
+        return;
+    }
 
     // Objects created on the device have to go before it
     if (device != VK_NULL_HANDLE)
