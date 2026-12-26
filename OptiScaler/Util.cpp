@@ -1421,29 +1421,52 @@ struct StackSwitch
     std::exception_ptr exception;
 };
 
+// The thread's bigger stack, kept for its next call: the upscaler's evaluate runs every frame
+struct SpareStack
+{
+    void* fiber = nullptr;
+    StackSwitch* call = nullptr;
+
+    ~SpareStack()
+    {
+        // At process exit the fiber's FLS callbacks may belong to DLLs that are already gone
+        static const auto exiting =
+            (BOOLEAN(NTAPI*)()) GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "RtlDllShutdownInProgress");
+        if (fiber != nullptr && exiting != nullptr && !exiting())
+            DeleteFiber(fiber);
+    }
+};
+
+thread_local SpareStack spareStack;
+
 void WINAPI StackSwitchProc(void* param)
 {
-    auto* call = static_cast<StackSwitch*>(param);
+    auto* stack = static_cast<SpareStack*>(param);
 
-    try
-    {
-        spdlog::info("Util::RunWithStackHeadroom Only {} KB of stack left, continuing on a bigger one",
-                     call->remainingKB);
-        call->fn(call->context);
-    }
-    catch (...)
-    {
-        call->exception = std::current_exception();
-    }
+    spdlog::info("Util::RunWithStackHeadroom Only {} KB of stack left, continuing on a bigger one",
+                 stack->call->remainingKB);
 
     // A fiber must not return, that would end the thread
-    SwitchToFiber(call->returnFiber);
+    for (;;)
+    {
+        auto* call = stack->call;
+
+        try
+        {
+            call->fn(call->context);
+        }
+        catch (...)
+        {
+            call->exception = std::current_exception();
+        }
+
+        SwitchToFiber(call->returnFiber);
+    }
 }
 } // namespace
 
-void Util::RunWithStackHeadroom(void (*fn)(void*), void* context)
+void Util::RunWithStackHeadroom(void (*fn)(void*), void* context, size_t headroom)
 {
-    constexpr size_t headroom = 512 * 1024;
     constexpr size_t fiberCommit = 64 * 1024;
     constexpr size_t fiberStack = 2 * 1024 * 1024;
 
@@ -1474,16 +1497,25 @@ void Util::RunWithStackHeadroom(void (*fn)(void*), void* context)
         return;
     }
 
+    auto& spare = spareStack;
+
+    // Already on the bigger one
+    if (spare.call != nullptr)
+    {
+        fn(context);
+        return;
+    }
+
     const bool wasFiber = IsThreadAFiber() != FALSE;
     void* returnFiber = wasFiber ? GetCurrentFiber() : ConvertThreadToFiberEx(nullptr, FIBER_FLAG_FLOAT_SWITCH);
     DWORD error = returnFiber == nullptr ? GetLastError() : ERROR_SUCCESS;
 
     StackSwitch call { fn, context, returnFiber, remaining / 1024, nullptr };
-    void* fiber = returnFiber != nullptr
-                      ? CreateFiberEx(fiberCommit, fiberStack, FIBER_FLAG_FLOAT_SWITCH, StackSwitchProc, &call)
-                      : nullptr;
 
-    if (fiber == nullptr)
+    if (returnFiber != nullptr && spare.fiber == nullptr)
+        spare.fiber = CreateFiberEx(fiberCommit, fiberStack, FIBER_FLAG_FLOAT_SWITCH, StackSwitchProc, &spare);
+
+    if (returnFiber == nullptr || spare.fiber == nullptr)
     {
         if (returnFiber != nullptr)
         {
@@ -1497,8 +1529,9 @@ void Util::RunWithStackHeadroom(void (*fn)(void*), void* context)
         return;
     }
 
-    SwitchToFiber(fiber);
-    DeleteFiber(fiber);
+    spare.call = &call;
+    SwitchToFiber(spare.fiber);
+    spare.call = nullptr;
 
     if (!wasFiber)
         ConvertFiberToThread();

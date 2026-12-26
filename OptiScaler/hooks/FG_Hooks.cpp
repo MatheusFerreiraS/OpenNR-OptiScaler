@@ -1616,7 +1616,8 @@ HRESULT FGHooks::hkFGPresent(IDXGISwapChain* This, UINT SyncInterval, UINT Flags
     LOG_DEBUG("SyncInterval: {}, Flags: {:X}", SyncInterval, Flags);
 
     _skipPresent1 = true;
-    auto result = FGPresent(This, SyncInterval, Flags, nullptr);
+    auto result = Util::RunWithStackHeadroom([&] { return FGPresent(This, SyncInterval, Flags, nullptr); },
+                                             Util::FrameStackHeadroom);
     _skipPresent1 = false;
 
     return result;
@@ -1650,7 +1651,8 @@ HRESULT FGHooks::hkFGPresent1(IDXGISwapChain1* This, UINT SyncInterval, UINT Fla
 
     LOG_DEBUG("SyncInterval: {}, Flags: {:X}", SyncInterval, Flags);
     _skipPresent = true;
-    auto result = FGPresent(This, SyncInterval, Flags, pPresentParameters);
+    auto result = Util::RunWithStackHeadroom([&] { return FGPresent(This, SyncInterval, Flags, pPresentParameters); },
+                                             Util::FrameStackHeadroom);
     _skipPresent = false;
 
     return result;

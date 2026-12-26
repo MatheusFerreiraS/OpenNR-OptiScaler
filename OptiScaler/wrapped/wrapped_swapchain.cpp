@@ -1443,7 +1443,9 @@ HRESULT STDMETHODCALLTYPE WrappedIDXGISwapChain4::Present(UINT SyncInterval, UIN
         TakeEmptyPlace(this, _real);
 
         auto isCurrent = IsCurrentSwapchain(this) || State::Instance().currentSwapchain == nullptr;
-        result = LocalPresent(_real, SyncInterval, Flags, nullptr, _device, _handle, _uwp, isCurrent);
+        result = Util::RunWithStackHeadroom(
+            [&] { return LocalPresent(_real, SyncInterval, Flags, nullptr, _device, _handle, _uwp, isCurrent); },
+            Util::FrameStackHeadroom);
 
         // When Reflex can't be used to limit, sleep in present
         // DXVK's DXGI presents through Vulkan where the limiter already sleeps
@@ -1773,7 +1775,12 @@ HRESULT STDMETHODCALLTYPE WrappedIDXGISwapChain4::Present1(UINT SyncInterval, UI
         TakeEmptyPlace(this, _real);
 
         auto isCurrent = IsCurrentSwapchain(this) || State::Instance().currentSwapchain == nullptr;
-        result = LocalPresent(_real1, SyncInterval, Flags, pPresentParameters, _device, _handle, _uwp, isCurrent);
+        result = Util::RunWithStackHeadroom(
+            [&]
+            {
+                return LocalPresent(_real1, SyncInterval, Flags, pPresentParameters, _device, _handle, _uwp, isCurrent);
+            },
+            Util::FrameStackHeadroom);
 
         // When Reflex can't be used to limit, sleep in present
         // DXVK's DXGI presents through Vulkan where the limiter already sleeps

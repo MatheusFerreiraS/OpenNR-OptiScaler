@@ -925,10 +925,8 @@ static NVSDK_NGX_Result TryCreateOptiFeature(ID3D12GraphicsCommandList* InCmdLis
  * provides a handle used to reference the feature elsewhere in the API. Currently supports
  * various TSR and Frame Generation algorithms, including a special case for DLSS-RR passthrough.
  */
-NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_CreateFeature(ID3D12GraphicsCommandList* InCmdList,
-                                                             NVSDK_NGX_Feature InFeatureID,
-                                                             NVSDK_NGX_Parameter* InParameters,
-                                                             NVSDK_NGX_Handle** OutHandle)
+static NVSDK_NGX_Result D3D12_CreateFeature(ID3D12GraphicsCommandList* InCmdList, NVSDK_NGX_Feature InFeatureID,
+                                            NVSDK_NGX_Parameter* InParameters, NVSDK_NGX_Handle** OutHandle)
 {
     LOG_FUNC();
 
@@ -1005,7 +1003,16 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_CreateFeature(ID3D12GraphicsComma
     return tryResult;
 }
 
-NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_ReleaseFeature(NVSDK_NGX_Handle* InHandle)
+NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_CreateFeature(ID3D12GraphicsCommandList* InCmdList,
+                                                             NVSDK_NGX_Feature InFeatureID,
+                                                             NVSDK_NGX_Parameter* InParameters,
+                                                             NVSDK_NGX_Handle** OutHandle)
+{
+    return Util::RunWithStackHeadroom([&]
+                                      { return D3D12_CreateFeature(InCmdList, InFeatureID, InParameters, OutHandle); });
+}
+
+static NVSDK_NGX_Result D3D12_ReleaseFeature(NVSDK_NGX_Handle* InHandle)
 {
     LOG_FUNC();
 
@@ -1107,6 +1114,11 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_ReleaseFeature(NVSDK_NGX_Handle* 
     }
 
     return NVSDK_NGX_Result_Success;
+}
+
+NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_ReleaseFeature(NVSDK_NGX_Handle* InHandle)
+{
+    return Util::RunWithStackHeadroom([&] { return D3D12_ReleaseFeature(InHandle); }, Util::FrameStackHeadroom);
 }
 
 /**
@@ -1477,10 +1489,10 @@ static NVSDK_NGX_Result TryEvaluateOptiFeature(ID3D12GraphicsCommandList* InCmdL
  * @brief Per-frame feature execution. Runs a feature (upscaler, framegen, etc.) on a given command list using a
  * preexisting feature instance referenced by a unique handle.
  */
-NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_EvaluateFeature(ID3D12GraphicsCommandList* InCmdList,
-                                                               const NVSDK_NGX_Handle* InFeatureHandle,
-                                                               NVSDK_NGX_Parameter* InParameters,
-                                                               PFN_NVSDK_NGX_ProgressCallback InCallback)
+static NVSDK_NGX_Result D3D12_EvaluateFeature(ID3D12GraphicsCommandList* InCmdList,
+                                              const NVSDK_NGX_Handle* InFeatureHandle,
+                                              NVSDK_NGX_Parameter* InParameters,
+                                              PFN_NVSDK_NGX_ProgressCallback InCallback)
 {
     if (!InFeatureHandle)
     {
@@ -1685,6 +1697,16 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_EvaluateFeature(ID3D12GraphicsCom
                                      feature == NVSDK_NGX_Feature_RayReconstruction);
 
     return optiResult;
+}
+
+NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_EvaluateFeature(ID3D12GraphicsCommandList* InCmdList,
+                                                               const NVSDK_NGX_Handle* InFeatureHandle,
+                                                               NVSDK_NGX_Parameter* InParameters,
+                                                               PFN_NVSDK_NGX_ProgressCallback InCallback)
+{
+    return Util::RunWithStackHeadroom(
+        [&] { return D3D12_EvaluateFeature(InCmdList, InFeatureHandle, InParameters, InCallback); },
+        Util::FrameStackHeadroom);
 }
 
 #pragma endregion

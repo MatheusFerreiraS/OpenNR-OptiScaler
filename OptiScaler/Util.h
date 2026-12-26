@@ -106,14 +106,17 @@ const char* WineVersion();
 const char* WineBuildId();
 inline bool IsWine() { return WineVersion() != nullptr; }
 
-// Calls fn on a stack that has at least 512 KB left. Some games make their render calls on threads with ~180 KB of
-// stack (e.g. Naughty Dog's job threads) and NGX/upscalers with everything hooked into them can need more than that.
-// A short stack gets swapped for a temporary fiber on the same thread, so thread_local/TLS, owned mutexes and the
-// thread id stay intact. Fiber-local storage (e.g. CRT errno / FlsAlloc slots) starts empty on the temporary fiber
-// and is freed by DeleteFiber, and SEH handlers / stack traces on the original stack do not cross the fiber boundary.
-void RunWithStackHeadroom(void (*fn)(void*), void* context);
+// Calls fn on a stack that has at least headroom bytes left. Some games make their render calls on threads with ~180 KB
+// of stack (e.g. Naughty Dog's job threads) and NGX/upscalers with everything hooked into them can need more than that.
+// A short stack gets swapped for the thread's own fiber, made on first use, so thread_local/TLS, owned mutexes and the
+// thread id stay intact. Fiber-local storage (e.g. CRT errno / FlsAlloc slots) starts empty on that fiber
+// and is freed with the thread, and SEH handlers / stack traces on the original stack do not cross the fiber boundary.
+void RunWithStackHeadroom(void (*fn)(void*), void* context, size_t headroom);
 
-template <typename F> std::invoke_result_t<F&> RunWithStackHeadroom(F&& fn)
+// For the calls made every frame; the AMD driver compiling pipelines on the first one took the most measured, 140 KB
+constexpr size_t FrameStackHeadroom = 256 * 1024;
+
+template <typename F> std::invoke_result_t<F&> RunWithStackHeadroom(F&& fn, size_t headroom = 512 * 1024)
 {
     using R = std::invoke_result_t<F&>;
     static_assert(!std::is_reference_v<R>, "RunWithStackHeadroom does not support reference return types");
@@ -121,13 +124,13 @@ template <typename F> std::invoke_result_t<F&> RunWithStackHeadroom(F&& fn)
     if constexpr (std::is_void_v<R>)
     {
         auto wrapper = [&] { fn(); };
-        RunWithStackHeadroom([](void* context) { (*static_cast<decltype(wrapper)*>(context))(); }, &wrapper);
+        RunWithStackHeadroom([](void* context) { (*static_cast<decltype(wrapper)*>(context))(); }, &wrapper, headroom);
     }
     else
     {
         std::optional<R> result;
         auto wrapper = [&] { result.emplace(fn()); };
-        RunWithStackHeadroom([](void* context) { (*static_cast<decltype(wrapper)*>(context))(); }, &wrapper);
+        RunWithStackHeadroom([](void* context) { (*static_cast<decltype(wrapper)*>(context))(); }, &wrapper, headroom);
         return std::move(*result);
     }
 }

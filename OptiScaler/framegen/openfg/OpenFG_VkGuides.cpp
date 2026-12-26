@@ -306,7 +306,7 @@ void VkGuides::Destroy()
         vkDestroyBuffer(s->device, s->scdReadback, nullptr);
     if (s->scdMemory)
         vkFreeMemory(s->device, s->scdMemory, nullptr);
-    *s = {};
+    s = std::make_unique<State>();
 }
 
 bool VkGuides::Record(VkCommandBuffer cmd, VkImageView color, VkImageLayout layout)
