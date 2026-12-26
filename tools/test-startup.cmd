@@ -1,6 +1,7 @@
 @echo off
 rem The first seconds of a game with OptiScaler: builds tests\startup_smoke.cpp and runs it with the built OptiScaler.dll.
 rem   tools\test-startup.cmd <folder with D3D12_OptiScaler> [OptiScaler.dll]
+rem The D3D12Core.dll there must be newer than the one of Windows, or Windows keeps its own and "packed" fails.
 setlocal
 cd /d "%~dp0.."
 set "DLL=%~2"
