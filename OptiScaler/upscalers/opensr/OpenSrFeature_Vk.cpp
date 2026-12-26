@@ -28,6 +28,58 @@ std::unordered_map<uint64_t, uint32_t> s_poolFamily, s_cbFamily;
 PFN_vkCreateCommandPool o_CreateCommandPool = nullptr;
 PFN_vkAllocateCommandBuffers o_AllocateCommandBuffers = nullptr;
 
+// What the images of the game's device were created with. NGX names an image but not its usage; the runtime reads and
+// stores an image in place only when that is known, and copies the others.
+std::mutex s_imageMutex;
+std::unordered_map<uint64_t, VkImageCreateInfo> s_images;
+PFN_vkCreateImage o_CreateImage = nullptr;
+PFN_vkDestroyImage o_DestroyImage = nullptr;
+
+VkResult VKAPI_CALL hkCreateImage(VkDevice device, const VkImageCreateInfo* info, const VkAllocationCallbacks* a, VkImage* image)
+{
+    const VkResult r = o_CreateImage(device, info, a, image);
+    if (r != VK_SUCCESS || info == nullptr)
+        return r;
+    constexpr VkImageCreateFlags other = VK_IMAGE_CREATE_SPARSE_BINDING_BIT | VK_IMAGE_CREATE_SPARSE_RESIDENCY_BIT |
+                                         VK_IMAGE_CREATE_SPARSE_ALIASED_BIT | VK_IMAGE_CREATE_PROTECTED_BIT |
+                                         VK_IMAGE_CREATE_SUBSAMPLED_BIT_EXT | VK_IMAGE_CREATE_DISJOINT_BIT;
+    std::lock_guard lock(s_imageMutex);
+    if (info->imageType == VK_IMAGE_TYPE_2D && info->samples == VK_SAMPLE_COUNT_1_BIT &&
+        info->tiling == VK_IMAGE_TILING_OPTIMAL && !(info->flags & other) &&
+        (info->usage & (VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT)))
+    {
+        VkImageCreateInfo& kept = s_images[(uint64_t) *image] = *info;
+        kept.pNext = nullptr, kept.pQueueFamilyIndices = nullptr;
+    }
+    else
+        s_images.erase((uint64_t) *image);
+    return r;
+}
+
+void VKAPI_CALL hkDestroyImage(VkDevice device, VkImage image, const VkAllocationCallbacks* a)
+{
+    if (image != VK_NULL_HANDLE)
+    {
+        std::lock_guard lock(s_imageMutex);
+        s_images.erase((uint64_t) image);
+    }
+    o_DestroyImage(device, image, a);
+}
+
+// 0: not seen being created, or not in the format, size or subresource NGX was given
+uint32_t ImageUsage(const NVSDK_NGX_ImageViewInfo_VK& v)
+{
+    std::lock_guard lock(s_imageMutex);
+    const auto it = s_images.find((uint64_t) v.Image);
+    if (it == s_images.end())
+        return 0;
+    const VkImageCreateInfo& i = it->second;
+    const uint32_t mip = v.SubresourceRange.baseMipLevel;
+    const bool same = i.format == v.Format && mip < i.mipLevels && v.SubresourceRange.baseArrayLayer < i.arrayLayers &&
+                      v.Width <= std::max(i.extent.width >> mip, 1u) && v.Height <= std::max(i.extent.height >> mip, 1u);
+    return same ? i.usage : 0;
+}
+
 VkResult VKAPI_CALL hkCreateCommandPool(VkDevice device, const VkCommandPoolCreateInfo* info, const VkAllocationCallbacks* a,
                                        VkCommandPool* pool)
 {
@@ -67,6 +119,22 @@ void FollowPools(VkDevice device)
     DetourAttach(&(PVOID&) o_AllocateCommandBuffers, hkAllocateCommandBuffers);
     if (DetourTransactionCommit() != NO_ERROR)
         LOG_WARN("OpenSR Vulkan: the command pools cannot be followed");
+}
+
+void FollowImages(VkDevice device)
+{
+    if (o_CreateImage != nullptr)
+        return;
+    o_CreateImage = (PFN_vkCreateImage) vkGetDeviceProcAddr(device, "vkCreateImage");
+    o_DestroyImage = (PFN_vkDestroyImage) vkGetDeviceProcAddr(device, "vkDestroyImage");
+    if (o_CreateImage == nullptr || o_DestroyImage == nullptr)
+        return;
+    DetourTransactionBegin();
+    DetourUpdateThread(GetCurrentThread());
+    DetourAttach(&(PVOID&) o_CreateImage, hkCreateImage);
+    DetourAttach(&(PVOID&) o_DestroyImage, hkDestroyImage);
+    if (DetourTransactionCommit() != NO_ERROR)
+        LOG_WARN("OpenSR Vulkan: the game's images cannot be followed, they are copied");
 }
 
 std::string FamilyFlags(VkQueueFlags f)
@@ -270,6 +338,7 @@ void FinishVkDevice(void* setup, VkPhysicalDevice physicalDevice, VkDevice devic
     s_vkDevices.Add({ device, physicalDevice });
     LOG_INFO("OpenSR Vulkan: device {:p} made for the runtime", (void*) device);
     FollowPools(device);
+    FollowImages(device);
 }
 
 bool VkUsable(VkDevice device, VkPhysicalDevice physicalDevice, std::string* why)
@@ -372,6 +441,7 @@ bool OpenSrFeatureVk::InitInternal(VkCommandBuffer InCmdBuffer, NVSDK_NGX_Parame
     info.flags = (IsHdr() ? OSR_CREATE_HDR : 0) | (LowResMV() ? OSR_CREATE_MV_LOW_RES : 0) |
                  (DepthInverted() ? OSR_CREATE_DEPTH_INVERTED : 0) | (JitteredMV() ? OSR_CREATE_MV_JITTERED : 0) |
                  (OsrAutoExposure() ? OSR_CREATE_AUTO_EXPOSURE : 0);
+    info.options = OSR_OPTION_VK_USAGE;
 
     // the runtime reads its L / M options from the process environment at Create, as on D3D12
     SetEnvironmentVariableA("OSR_RRL_FILTER", Config::Instance()->OpenSrHistoryFilter.value_or_default() ? "1" : "0");
@@ -550,7 +620,7 @@ bool OpenSrFeatureVk::EvaluateInternal(VkCommandBuffer InCmdBuffer, NVSDK_NGX_Pa
                   (uint32_t) v.Format,
                   v.Width,
                   v.Height,
-                  uint32_t(VK_IMAGE_USAGE_SAMPLED_BIT | (resource->ReadWrite ? VK_IMAGE_USAGE_STORAGE_BIT : 0)),
+                  ImageUsage(v),
                   v.SubresourceRange.baseMipLevel,
                   v.SubresourceRange.baseArrayLayer };
         t.resource = &image;
@@ -635,11 +705,12 @@ bool OpenSrFeatureVk::EvaluateInternal(VkCommandBuffer InCmdBuffer, NVSDK_NGX_Pa
 
     if (_frameCount == 0)
         LOG_INFO("OpenSR: first frame {}x{} -> {}x{}, VkFormat colour {} depth {} motion {} output {} exposure {}, "
-                 "inputs {}, pre-exposure {:.3f}, MV scale {:.1f} x {:.1f}",
+                 "inputs {}, usage {:x} {:x} {:x} {:x} (0: not known, copied), pre-exposure {:.3f}, MV scale {:.1f} x {:.1f}",
                  frame.render_width, frame.render_height, TargetWidth(), TargetHeight(), _images[0].format,
                  frame.depth.resource != nullptr ? (int) _images[1].format : -1, _images[2].format, _images[4].format,
                  frame.exposure.resource != nullptr ? (int) _images[3].format : -1,
-                 read == VK_IMAGE_LAYOUT_GENERAL ? "GENERAL" : "SHADER_READ_ONLY_OPTIMAL", frame.pre_exposure,
+                 read == VK_IMAGE_LAYOUT_GENERAL ? "GENERAL" : "SHADER_READ_ONLY_OPTIMAL", _images[0].usage,
+                 frame.depth.resource != nullptr ? _images[1].usage : 0, _images[2].usage, _images[4].usage, frame.pre_exposure,
                  frame.mv_scale_x, frame.mv_scale_y);
     if (_frameCount == 0)
         LogGameFrame(PhysicalDevice, InCmdBuffer);

@@ -61,6 +61,9 @@ enum OsrCreateOptions {
     OSR_OPTION_HISTORY_TEX = 1u << 3,   // with FILTER_FAST on RX 9000: the history in textures read through the hardware
                                         // linear sampler; faster, not the same bits. Without OSR_OPTION_GIVEN it is on;
                                         // OSR_RRL_TEX=0 in the environment turns it off in every case
+    OSR_OPTION_VK_USAGE = 1u << 4,      // Vulkan host, with or without OSR_OPTION_GIVEN: OsrVkImage::usage is what the image was
+                                        // created with (the host saw its vkCreateImage: one sample, the format given here), 0 when
+                                        // the host did not see it. Those images are read and stored in place
 };
 
 enum OsrFrameFlags {
@@ -71,8 +74,13 @@ enum OsrFrameFlags {
 // it to COPY_SOURCE / COPY_DEST and back). Formats read: colour RGBA16F, R11G11B10F, RGBA32F, RGBA8, BGRA8, RGB10A2;
 // depth R32F / D32 / D24S8 / R16; motion RG16F / RG32F; exposure R32F / R16F 1x1. Output: RGBA16F, R11G11B10F,
 // RGBA32F, RGBA8, BGRA8 (the _SRGB ones stored sRGB-encoded), RGB10A2, R9G9B9E5 (colour may be R9G9B9E5 too).
+// Also, converted: the 16-bit UNORM / SNORM, 8-bit SNORM, RG8, R8, RGB32F (D3D12), B5G6R5, B5G5R5A1, B4G4R4A4 and extended range
+// RGB10A2 formats, the Vulkan ones with other channel orders too (src/fmt_x.hpp); as output those with red, green and blue.
 // Vulkan: resource = const OsrVkImage*, state = its VkImageLayout while recorded (left as is: images in another layout than
-// GENERAL go to TRANSFER_SRC / TRANSFER_DST and back). Inputs and output are copied (usage TRANSFER_SRC / TRANSFER_DST).
+// GENERAL go to TRANSFER_SRC / TRANSFER_DST and back). With OSR_OPTION_VK_USAGE an input whose usage says SAMPLED, in GENERAL or a
+// read-only layout, and an output whose usage says STORAGE, in GENERAL, are used in place where the kernels can; the others, and all
+// of them without the option, are copied (usage TRANSFER_SRC / TRANSFER_DST). OSR_VK_VIEWS in the environment: 2 copies all of them,
+// 1 takes the usage as with the option.
 typedef struct OsrTexture {
     void* resource;
     uint32_t state;
@@ -81,10 +89,10 @@ typedef struct OsrTexture {
 
 typedef struct OsrVkImage {
     uint64_t image;            // VkImage
-    uint64_t view;             // VkImageView, may be 0 (then the runtime makes one)
+    uint64_t view;             // VkImageView, not used (the runtime makes its own)
     uint32_t format;           // VkFormat
     uint32_t width, height;
-    uint32_t usage;            // VkImageUsageFlags known to the host (0: unknown)
+    uint32_t usage;            // VkImageUsageFlags known to the host (0: unknown, copied); see OSR_OPTION_VK_USAGE
     uint32_t mip, layer;       // the subresource read or written
 } OsrVkImage;
 
