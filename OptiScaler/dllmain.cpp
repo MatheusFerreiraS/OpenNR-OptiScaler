@@ -107,7 +107,7 @@ uint32_t CheckAgilitySDK(HMODULE exe)
     if (version && path)
     {
         LOG_INFO("Agility SDK Version: {}", *version);
-        LOG_INFO("Agility SDK Path: {}", *path);
+        LOG_INFO("Agility SDK Path: {}", *path != nullptr ? *path : "not filled yet");
 
         return *version;
     }
@@ -256,11 +256,19 @@ static void RunAgilityUpgrade(HMODULE dx12Module)
     }
 }
 
+// d3d12.dll reads the exe's Agility exports as it loads and crashes on a null path. A packed exe (Where Winds Meet) only
+// fills them seconds after its entry point: the upgrade then waits for the game's own D3D12 device.
+static bool AgilityExportsFilled()
+{
+    auto path = reinterpret_cast<const char* const*>(GetProcAddress(exeModule, "D3D12SDKPath"));
+    return path == nullptr || *path != nullptr;
+}
+
 void RunAgilityUpgradeOnce()
 {
     static std::once_flag once;
 
-    if (Config::Instance()->FsrAgilitySDKUpgrade.value_or_default())
+    if (Config::Instance()->FsrAgilitySDKUpgrade.value_or_default() && AgilityExportsFilled())
         std::call_once(once, [] { RunAgilityUpgrade(GetDllNameWModule(&dx12NamesW)); });
 }
 
