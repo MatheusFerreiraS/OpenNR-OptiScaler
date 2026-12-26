@@ -908,6 +908,47 @@ static void RuntimeCombo(Config* config)
                "\ngame to switch.");
 }
 
+// The sides of a comparison, on both the NVIDIA pass's page and the AMD runtimes' divider.
+static void CompareSides(Config* config)
+{
+    bool swap = config->DlssNrCompareSwap.value_or_default();
+    if (ImGui::Checkbox("Swap sides", &swap))
+        config->DlssNrCompareSwap = swap;
+
+    HelpMarker("Puts the edited frame on the other side."
+               "\n\nWorth doing once you have decided which you prefer: the eye is not"
+               "\neven-handed about left and right, and a difference can read as an"
+               "\nimprovement purely from where it sits. If the same side still wins after"
+               "\nswapping, it is the pass you are seeing and not the placement.");
+
+    bool tags = config->DlssNrCompareTags.value_or_default();
+    if (ImGui::Checkbox("Label the sides", &tags))
+        config->DlssNrCompareTags = tags;
+
+    HelpMarker("Writes which side is which onto the frame itself, so a screenshot still"
+               "\nsays so after it has left this machine. Drawn into the picture's own"
+               "\nplane: in the wipe the split reveals and hides the label exactly as it"
+               "\ndoes the images, and there is nothing to drag. Swap sides moves the"
+               "\nlabels with their pictures.");
+
+    if (tags)
+    {
+        float tagScale = config->DlssNrTagScale.value_or_default();
+        if (ImGui::SliderFloat("Label size", &tagScale, 0.5f, 5.0f, "%.1fx"))
+            config->DlssNrTagScale = std::clamp(tagScale, 0.5f, 5.0f);
+    }
+}
+
+static void CompareSplit(Config* config)
+{
+    float split = config->DlssNrCompareSplit.value_or_default();
+    if (ImGui::SliderFloat("Split", &split, 0.0f, 1.0f, "%.2f"))
+        config->DlssNrCompareSplit = std::clamp(split, 0.0f, 1.0f);
+
+    HelpMarker("Where the wipe cuts. Left of it is the frame as the upscaler produced it,"
+               "\nright of it is the frame the model edited.");
+}
+
 // The Basic page: the few settings people change from game to game. Every one of them is also on the Neural page,
 // with the rest.
 void RenderBasicMenu(Config* config)
@@ -1131,6 +1172,26 @@ void RenderMenu(Config* config, float menuResScale)
             float badgeScale = config->DlssNrBadgeScale.value_or_default();
             if (ImGui::SliderFloat("Badge size", &badgeScale, 0.5f, 3.0f, "%.1fx"))
                 config->DlssNrBadgeScale = std::clamp(badgeScale, 0.5f, 3.0f);
+        }
+
+        // The NVIDIA pass has its own Compare further down.
+        if (DlssNr::AmdBridge::HasFiles())
+        {
+            bool divider = config->DlssNrCompare.value_or_default() == 2;
+            if (ImGui::Checkbox("Before/after divider", &divider))
+                config->DlssNrCompare = divider ? 2u : 0u;
+
+            HelpMarker("Cuts the picture with a vertical line: without NR on the left, with NR on the right,"
+                       "\nboth from the same frame. Drag the line with the mouse while this menu is open; it"
+                       "\nstays there when the menu is closed. NR costs the same as without the divider."
+                       "\n\nWith NR before the upscaler, the upscaler mixes the two sides a little near the line,"
+                       "\nmore when the camera turns. After the upscaler or at present nothing is mixed.");
+
+            if (divider)
+            {
+                CompareSplit(config);
+                CompareSides(config);
+            }
         }
 
         RuntimeCombo(config);
@@ -3474,34 +3535,7 @@ void RenderMenu(Config* config, float menuResScale)
                    "\n\nNeither needs the menu open to keep working. A hairline marks the join.");
 
         if (compare != 0)
-        {
-            bool swap = config->DlssNrCompareSwap.value_or_default();
-            if (ImGui::Checkbox("Swap sides", &swap))
-                config->DlssNrCompareSwap = swap;
-
-            bool tags = config->DlssNrCompareTags.value_or_default();
-            if (ImGui::Checkbox("Label the sides", &tags))
-                config->DlssNrCompareTags = tags;
-
-            HelpMarker("Writes which side is which onto the frame itself, so a screenshot still"
-                       "\nsays so after it has left this machine. Drawn into the picture's own"
-                       "\nplane: in the wipe the split reveals and hides the label exactly as it"
-                       "\ndoes the images, and there is nothing to drag. Swap sides moves the"
-                       "\nlabels with their pictures.");
-
-            if (tags)
-            {
-                float tagScale = config->DlssNrTagScale.value_or_default();
-                if (ImGui::SliderFloat("Label size", &tagScale, 0.5f, 5.0f, "%.1fx"))
-                    config->DlssNrTagScale = std::clamp(tagScale, 0.5f, 5.0f);
-            }
-
-            HelpMarker("Puts the edited frame on the other side."
-                       "\n\nWorth doing once you have decided which you prefer: the eye is not"
-                       "\neven-handed about left and right, and a difference can read as an"
-                       "\nimprovement purely from where it sits. If the same side still wins after"
-                       "\nswapping, it is the pass you are seeing and not the placement.");
-        }
+            CompareSides(config);
 
         if (compare == 1)
         {
@@ -3518,14 +3552,7 @@ void RenderMenu(Config* config, float menuResScale)
         }
 
         if (compare == 2)
-        {
-            float split = config->DlssNrCompareSplit.value_or_default();
-            if (ImGui::SliderFloat("Split", &split, 0.0f, 1.0f, "%.2f"))
-                config->DlssNrCompareSplit = std::clamp(split, 0.0f, 1.0f);
-
-            HelpMarker("Where the wipe cuts. Left of it is the frame as the upscaler produced it,"
-                       "\nright of it is the frame the model edited.");
-        }
+            CompareSplit(config);
 
         static const char* debugNames[] = { "Off", "Proxy (what the model sees)", "Model output (raw)",
                                             "Difference (amplified)" };

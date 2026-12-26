@@ -6,6 +6,7 @@
 #include "AmdPreSr.h"
 #include "Foveation.h"
 #include "ResidualStabilizer.h"
+#include "Divider.h"
 #include "StallWatch.h"
 #include <framegen/openfg/OpenFG_Bridge.h>
 #include <Config.h>
@@ -1179,7 +1180,8 @@ struct Context
         cmd->SetPipelineState(graphicsPipeline.Get());
         cmd->SetGraphicsRootDescriptorTable(0, composeHeap->GetGPUDescriptorHandleForHeapStart());
         D3D12_VIEWPORT vp { 0.f, 0.f, static_cast<float>(width), static_cast<float>(height), 0.f, 1.f };
-        D3D12_RECT rect { 0, 0, static_cast<LONG>(width), static_cast<LONG>(height) };
+        const auto nr = AmdPreSr::Divider::Nr(width);
+        D3D12_RECT rect { static_cast<LONG>(nr.from), 0, static_cast<LONG>(nr.to), static_cast<LONG>(height) };
         cmd->RSSetViewports(1, &vp);
         cmd->RSSetScissorRects(1, &rect);
         cmd->OMSetRenderTargets(1, &rtv, FALSE, nullptr);
@@ -1201,7 +1203,10 @@ struct Context
     {
         Transition(cmd.Get(), output.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
         Transition(cmd.Get(), back, backState, D3D12_RESOURCE_STATE_COPY_DEST);
-        cmd->CopyResource(back, output.Get());
+        const auto nr = AmdPreSr::Divider::Nr(width);
+        const auto box = nr.Box(height);
+        const CD3DX12_TEXTURE_COPY_LOCATION to(back), from(output.Get());
+        cmd->CopyTextureRegion(&to, nr.from, 0, 0, &from, &box);
         Transition(cmd.Get(), back, D3D12_RESOURCE_STATE_COPY_DEST, backState);
         Transition(cmd.Get(), output.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_COMMON);
     }

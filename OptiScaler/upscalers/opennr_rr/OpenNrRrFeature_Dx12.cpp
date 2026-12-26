@@ -15,6 +15,7 @@
 #include <dlssnr/backend/Selector.h>
 #include <dlssnr/amd/AmdBridge.h>
 #include <dlssnr/amd/AmdPreSr.h>
+#include <dlssnr/amd/Divider.h>
 #include <dlssnr/amd/Foveation.h>
 #include <dlssnr/submission/SubmissionTls.h>
 #include <dlssnr/submission/InteropList.h>
@@ -2284,10 +2285,11 @@ uint32_t OpenNrRrFeatureDx12::RecordDenoisedNr(const NVSDK_NGX_Parameter& params
         }
         D3D12_TEXTURE_COPY_LOCATION dstLoc { picture.colour, D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX, {} };
         D3D12_TEXTURE_COPY_LOCATION resultLoc { result, D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX, {} };
-        const D3D12_BOX box { 0, 0, 0, picture.width, picture.height, 1 };
+        const auto nr = AmdPreSr::Divider::Nr(picture.width);
+        const auto box = nr.Box(picture.height);
         Transition(slot.consumer, result, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_SOURCE);
         Transition(slot.consumer, picture.colour, picture.colourState, D3D12_RESOURCE_STATE_COPY_DEST);
-        slot.consumer->CopyTextureRegion(&dstLoc, 0, 0, 0, &resultLoc, &box);
+        slot.consumer->CopyTextureRegion(&dstLoc, nr.from, 0, 0, &resultLoc, &box);
         Transition(slot.consumer, picture.colour, D3D12_RESOURCE_STATE_COPY_DEST, picture.colourState);
         Transition(slot.consumer, result, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
     }
@@ -2298,10 +2300,13 @@ uint32_t OpenNrRrFeatureDx12::RecordDenoisedNr(const NVSDK_NGX_Parameter& params
         outLoc.PlacedFootprint = { 0,
                                    { format, image.width, image.height, 1, (image.width * TexelBytes(format) + 255) & ~255u } };
         D3D12_TEXTURE_COPY_LOCATION resultLoc { result, D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX, {} };
-        const D3D12_BOX box { 0, 0, 0, image.width, image.height, 1 };
+        // The buffer still has the denoised image for the divider's other side, when both share its layout.
+        const bool same = format == DXGI_FORMAT(image.format) && outLoc.PlacedFootprint.Footprint.RowPitch == image.row_pitch;
+        const auto nr = same ? AmdPreSr::Divider::Nr(image.width) : AmdPreSr::Divider::Columns { 0, image.width };
+        const auto box = nr.Box(image.height);
         Transition(slot.consumer, result, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_SOURCE);
         Transition(slot.consumer, buffer, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST);
-        slot.consumer->CopyTextureRegion(&outLoc, 0, 0, 0, &resultLoc, &box);
+        slot.consumer->CopyTextureRegion(&outLoc, nr.from, 0, 0, &resultLoc, &box);
         Transition(slot.consumer, buffer, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COMMON);
         Transition(slot.consumer, result, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
     }

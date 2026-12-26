@@ -9,6 +9,7 @@
 #include <cfloat>
 
 #include <dlssnr/DlssNr.h>
+#include <dlssnr/DlssNrFeature_Vk.h>
 #include <dlssnr/amd/AmdBridge.h>
 #include <dlssnr/amd/AmdPreSr.h>
 #include <dlssnr/amd/ChildFgSettings.h>
@@ -3002,6 +3003,23 @@ static bool NrBadgeShown()
            DlssNr::AmdBridge::NeuralMsLast() > 0.f;
 }
 
+// The AMD runtimes' divider: the overlay draws its line. The NVIDIA pass draws its own comparison, so only the labels
+// are left to draw there.
+static bool NrDividerShown()
+{
+    auto* config = Config::Instance();
+    return config->DlssNrCompare.value_or_default() == 2 && config->DlssNrEnabled.value_or_default() &&
+           DlssNr::AmdBridge::NeuralMsLast() > 0.f;
+}
+
+static bool NrCompareTagsShown()
+{
+    auto* config = Config::Instance();
+    return config->DlssNrCompareTags.value_or_default() &&
+           (NrDividerShown() || (config->DlssNrCompare.value_or_default() != 0 &&
+                                (DlssNr::IsRunning() || DlssNr::IsRunningVk())));
+}
+
 void MenuCommon::BeginMenuFrameIfNeeded(RenderMenuContext& ctx)
 {
     auto& state = ctx.state;
@@ -3019,8 +3037,7 @@ void MenuCommon::BeginMenuFrameIfNeeded(RenderMenuContext& ctx)
 
     if ((!config->DisableSplash.value_or_default() && now > splashStart && now < splashLimit) ||
         config->ShowFps.value_or_default() || _isVisible || ImGui::notifications.size() > 0 || scanIndicator ||
-        NrBadgeShown() ||
-        (config->DlssNrCompare.value_or_default() != 0 && config->DlssNrCompareTags.value_or_default()))
+        NrBadgeShown() || NrDividerShown() || NrCompareTagsShown())
     {
         if (!_isUWP)
         {
@@ -3220,8 +3237,10 @@ void MenuCommon::RenderNrCompareTags()
     auto* config = Config::Instance();
 
     const uint32_t mode = config->DlssNrCompare.value_or_default();
+    const bool line = NrDividerShown();
+    const bool tags = NrCompareTagsShown();
 
-    if (mode == 0 || !config->DlssNrCompareTags.value_or_default())
+    if (!line && !tags)
         return;
 
     const ImVec2 screen = ImGui::GetIO().DisplaySize;
@@ -3231,7 +3250,35 @@ void MenuCommon::RenderNrCompareTags()
 
     const bool swap = config->DlssNrCompareSwap.value_or_default();
     const float split = mode == 1 ? 0.5f : std::clamp(config->DlssNrCompareSplit.value_or_default(), 0.0f, 1.0f);
-    const float splitX = split * screen.x;
+    const float splitX = std::round(split * screen.x);
+
+    if (line)
+    {
+        // With the menu open the line follows the mouse, unless a window is under it.
+        static bool dragging = false;
+        const auto& io = ImGui::GetIO();
+        const bool over = _isVisible && !ImGui::IsWindowHovered(ImGuiHoveredFlags_AnyWindow) &&
+                          std::abs(io.MousePos.x - splitX) < std::max(8.0f, screen.y / 100.0f);
+
+        if (over && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+            dragging = true;
+        else if (!_isVisible || !ImGui::IsMouseDown(ImGuiMouseButton_Left))
+            dragging = false;
+
+        if (dragging)
+            config->DlssNrCompareSplit = std::clamp(io.MousePos.x / screen.x, 0.0f, 1.0f);
+        if (over || dragging)
+            ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+
+        const float half = std::max(1.0f, std::round(screen.y / 1080.0f));
+        ImDrawList* dl = ImGui::GetBackgroundDrawList(); // under the menu
+        dl->AddRectFilled({ splitX - 2 * half, 0.0f }, { splitX + 2 * half, screen.y }, IM_COL32(0, 0, 0, 110));
+        dl->AddRectFilled({ splitX - half, 0.0f }, { splitX + half, screen.y },
+                          ImGui::ColorConvertFloat4ToU32(toneMapColor(ImVec4(1.0f, 1.0f, 1.0f, 0.85f))));
+    }
+
+    if (!tags)
+        return;
 
     const float scale = std::clamp(config->DlssNrTagScale.value_or_default(), 0.5f, 5.0f);
 
@@ -3259,7 +3306,8 @@ void MenuCommon::RenderNrCompareTags()
 
         dl->PushClipRect(clipMin, clipMax, true);
         dl->AddText(font, fontSize, ImVec2(x + 2.0f, y + 2.0f), IM_COL32(0, 0, 0, 210), text);
-        dl->AddText(font, fontSize, ImVec2(x, y), IM_COL32(255, 255, 255, 255), text);
+        dl->AddText(font, fontSize, ImVec2(x, y),
+                    ImGui::ColorConvertFloat4ToU32(toneMapColor(ImVec4(1.0f, 1.0f, 1.0f, 1.0f))), text);
         dl->PopClipRect();
     };
 

@@ -1,5 +1,6 @@
 #include "pch.h"
 #include <dlssnr/amd/AmdBridge.h>
+#include <dlssnr/amd/Divider.h>
 #include <dlssnr/backend/Selector.h>
 #include <dlssnr/amd/GraphicsTracker.h>
 #include <dlssnr/amd/GraphicsRestoreDx12.h>
@@ -304,6 +305,9 @@ struct NrState
     // blit rather than a CopyResource.
     OS_Dx12* amdPostBlit = nullptr;
     Scaler amdPostScaler = Scaler::Count;
+    // The divider after the upscaler: the frame as the upscaler left it, put back on the game's side after the blit.
+    // Rests in COPY_DEST.
+    ID3D12Resource* amdPostKept = nullptr;
     Scaler nrScaler = Scaler::Count;
 
     // Frame hold (design/frame-hold.md): a persistent copy of the output taken on hold-on and restored
@@ -3646,7 +3650,7 @@ void RetryAfterFailure()
 // The frame is handed back in the state it arrived in: this runs after the upscaler wrote it, and
 // the game's own tracking expects it exactly where it was left.
 bool WriteAmdPostAnswer(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* target, ID3D12Resource* answer,
-                        std::optional<D3D12_RESOURCE_STATES> destArrival)
+                        std::optional<D3D12_RESOURCE_STATES> destArrival, unsigned int shownWidth)
 {
     if (cmdList == nullptr || target == nullptr || answer == nullptr)
         return false;
@@ -3672,6 +3676,26 @@ bool WriteAmdPostAnswer(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* targ
         g_nr.amdPostScaler = wantScaler;
     }
 
+    const D3D12_RESOURCE_DESC desc = target->GetDesc();
+    const bool divided = AmdPreSr::Divider::On();
+    TickNrRetired();
+
+    if (g_nr.amdPostKept != nullptr)
+    {
+        const D3D12_RESOURCE_DESC kept = g_nr.amdPostKept->GetDesc();
+
+        if (!divided || kept.Width != desc.Width || kept.Height != desc.Height || kept.Format != desc.Format)
+            ParkNrResource(g_nr.amdPostKept);
+    }
+
+    if (divided && g_nr.amdPostKept == nullptr)
+    {
+        const CD3DX12_HEAP_PROPERTIES heap(D3D12_HEAP_TYPE_DEFAULT);
+        const auto texture = CD3DX12_RESOURCE_DESC::Tex2D(desc.Format, desc.Width, desc.Height, 1, 1);
+        device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &texture, D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
+                                        IID_PPV_ARGS(&g_nr.amdPostKept));
+    }
+
     device->Release();
 
     if (g_nr.amdPostBlit == nullptr || !g_nr.amdPostBlit->IsInit())
@@ -3686,9 +3710,30 @@ bool WriteAmdPostAnswer(ID3D12GraphicsCommandList* cmdList, ID3D12Resource* targ
             ? (D3D12_RESOURCE_STATES) Config::Instance()->OutputResourceBarrier.value()
             : D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
 
+    ID3D12Resource* const kept = g_nr.amdPostKept;
+    const CD3DX12_TEXTURE_COPY_LOCATION frame(target), copy(kept);
+    const auto game = AmdPreSr::Divider::Game(std::min<UINT>(shownWidth ? shownWidth : UINT_MAX, (UINT) desc.Width));
+    const D3D12_BOX box = game.Box(desc.Height);
+
+    if (kept != nullptr)
+    {
+        Barrier(cmdList, target, arrival, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        cmdList->CopyTextureRegion(&copy, game.from, 0, 0, &frame, &box);
+        Barrier(cmdList, target, D3D12_RESOURCE_STATE_COPY_SOURCE, arrival);
+    }
+
     Barrier(cmdList, target, arrival, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     const bool wrote = g_nr.amdPostBlit->Dispatch(cmdList, answer, target);
     Barrier(cmdList, target, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, arrival);
+
+    if (kept != nullptr)
+    {
+        Barrier(cmdList, kept, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        Barrier(cmdList, target, arrival, D3D12_RESOURCE_STATE_COPY_DEST);
+        cmdList->CopyTextureRegion(&frame, game.from, 0, 0, &copy, &box);
+        Barrier(cmdList, target, D3D12_RESOURCE_STATE_COPY_DEST, arrival);
+        Barrier(cmdList, kept, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_COPY_DEST);
+    }
 
     if (!wrote)
         ReportSkipOnce("AMD neural: the post-upscale write did not dispatch");
@@ -3797,7 +3842,8 @@ void EvaluateAtSeam(ID3D12GraphicsCommandList* cmdList, NVSDK_NGX_Parameter* par
                 destIn != nullptr ? destIn : GetResource(params, NVSDK_NGX_Parameter_Output, "DLSSD.Output");
 
             if (amdAnswer != nullptr && postTarget != nullptr &&
-                WriteAmdPostAnswer(cmdList, postTarget, amdAnswer, destArrival))
+                WriteAmdPostAnswer(cmdList, postTarget, amdAnswer, destArrival,
+                                   feature != nullptr ? feature->DisplayWidth() : 0))
                 g_nr.wroteTarget = true;
 
             if (amdOwnsFrame)
@@ -4531,6 +4577,12 @@ void Shutdown()
         delete g_nr.amdPostBlit;
         g_nr.amdPostBlit = nullptr;
         g_nr.amdPostScaler = Scaler::Count;
+    }
+
+    if (g_nr.amdPostKept != nullptr)
+    {
+        g_nr.amdPostKept->Release();
+        g_nr.amdPostKept = nullptr;
     }
 
     if (g_nr.outputNative != nullptr)
