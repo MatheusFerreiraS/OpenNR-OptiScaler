@@ -603,7 +603,7 @@ hkffxFrameInterpolationContextCreate(FfxFrameInterpolationContext* context,
 
     State::Instance().currentFG->CreateContext(_device, _fgConst);
 
-    *context = {};
+    std::memset(context, 0, sizeof(*context)); // 512 KiB, too much for the stack
     context->data[0] = fgContext;
 
     return Fsr3::FFX_OK;

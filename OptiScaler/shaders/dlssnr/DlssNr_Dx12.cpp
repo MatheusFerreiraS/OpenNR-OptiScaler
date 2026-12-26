@@ -1791,8 +1791,15 @@ struct ScopedNrStateEnvelope
     AmdPreSr::GraphicsSnap::ScopedGraphicsInvocation invocation;
     bool froze = false;
     std::unique_ptr<AmdPreSr::GraphicsSnap::ScopedCaptureSuppression> suppression;
-    AmdPreSr::GraphicsSnap::GraphicsSnapshot frozen {};
-    AmdPreSr::GraphicsSnap::RestorePlan restorePlan {};
+    // 180 KiB together, and UNCHARTED evaluates the upscaler on job fibers of 192 KiB
+    struct Snapshots
+    {
+        AmdPreSr::GraphicsSnap::GraphicsSnapshot candidate {}, frozen {};
+        AmdPreSr::GraphicsSnap::RestorePlan restorePlan {};
+    };
+    const std::unique_ptr<Snapshots> snapshots = std::make_unique<Snapshots>();
+    AmdPreSr::GraphicsSnap::GraphicsSnapshot& frozen = snapshots->frozen;
+    AmdPreSr::GraphicsSnap::RestorePlan& restorePlan = snapshots->restorePlan;
 
     explicit ScopedNrStateEnvelope(ID3D12GraphicsCommandList* c, bool replayOnlyIfRecorded = false)
         : cmd(c), previousTracking(D3D12Hooks::IsRootSignatureTrackingEnabled()),
@@ -1805,7 +1812,7 @@ struct ScopedNrStateEnvelope
         auto& d = invocation.state;
         d.requested = Config::Instance()->AmdGraphicsWait.value_or_default() != 0;
         d.listType = static_cast<uint32_t>(c->GetType());
-        AmdPreSr::GraphicsSnap::GraphicsSnapshot candidate {};
+        auto& candidate = snapshots->candidate;
         tracker.CopyState(listId, candidate, d.generation, d.generationKnown);
         d.predDisabled = candidate.predication.IsDisabled();
         d.renderPassIdle = !tracker.IsRenderPassUnsafe(listId);

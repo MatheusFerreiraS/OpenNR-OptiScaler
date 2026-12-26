@@ -340,7 +340,8 @@ struct ListTracker
     // These are known API defaults, not "never observed".
     void AdoptApiDefaults(std::uint64_t initialPso = 0)
     {
-        snap = GraphicsSnapshot {};
+        std::destroy_at(&snap);
+        std::construct_at(&snap);
         snap.compute.SetSignature(0);
         snap.graphics.SetSignature(0);
         snap.SetHeaps(0, nullptr);
@@ -420,7 +421,8 @@ struct ListTracker
         listId = 0;
         generationKnown = false;
         ineligible = false;
-        snap = GraphicsSnapshot {};
+        std::destroy_at(&snap);
+        std::construct_at(&snap);
         activeQueries.clear();
         renderPassWillSuspend = false;
     }
