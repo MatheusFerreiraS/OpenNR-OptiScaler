@@ -95,7 +95,8 @@ inline std::mutex devices_mutex;
 inline std::set<VkDevice> enabled_devices;
 // A device's code objects as its driver writes them (device_code): the machine in e_flags, the key size and the
 // user-data entry its pipeline layouts put the push constants at (1 on a plain device; nr_pal_binary.hpp XglLayout).
-struct DeviceCode { uint32_t mach=0,key_size=0,push_base=1; };
+// known: that entry was read, from metadata no newer than this build's.
+struct DeviceCode { uint32_t mach=0,key_size=0,push_base=1;bool known=false; };
 inline std::map<VkDevice,DeviceCode> device_codes;
 inline void mark(VkDevice d) {std::lock_guard<std::mutex> l(devices_mutex);enabled_devices.insert(d);}
 inline void forget(VkDevice d) {std::lock_guard<std::mutex> l(devices_mutex);enabled_devices.erase(d);device_codes.erase(d);}
@@ -348,7 +349,9 @@ inline DeviceCode device_code(Functions& f,VkDevice device,const VkComputePipeli
         VkPipelineBinaryKeyKHR pkey{};
         const pal::Bytes pb=capture_binary(f,device,pci,pkey);
         const pal::Elf pe(pb);
-        limit=pal::pal_metadata(pe.data[pe.find(".note")]).at("amdpal.pipelines").items.at(0).at(".user_data_limit").number();
+        const auto md=pal::pal_metadata(pe.data[pe.find(".note")]);
+        dc.known=pal::known_version(md.at("amdpal.version"),0);
+        limit=md.at("amdpal.pipelines").items.at(0).at(".user_data_limit").number();
     }catch(const std::exception& e){
         nr::logf("[nr] ACO: the user-data layout probe failed (%s); push constants taken at entry 1",e.what());
     }
@@ -359,6 +362,7 @@ inline DeviceCode device_code(Functions& f,VkDevice device,const VkComputePipeli
         try{dc.push_base=pal::xgl_layout_of_limit(limit,4).push_base;}
         catch(const std::exception&){nr::logf("[nr] ACO: the layout probe's user-data limit %llu is not understood",(unsigned long long)limit);limit=0;}
     }
+    dc.known=dc.known && limit;
     nr::logf("[nr] ACO: the driver's code objects are for machine 0x%02x (e_flags 0x%x), push constants at user data %u%s",
              dc.mach,flags,dc.push_base,limit?"":" (assumed)");
     std::lock_guard<std::mutex> l(devices_mutex);return device_codes.emplace(device,dc).first->second;
@@ -384,6 +388,7 @@ inline VkPipeline create(VkDevice device,const VkComputePipelineCreateInfo& ci,c
     if(pal::is_gfx103(record.mach)) {
         // gfx10.3: the container is built (nr_pal_binary.hpp synthesize), with the GPU's machine; no template compile.
         const DeviceCode dc=device_code(f,device,ci,push_bytes);
+        pal::require(dc.known,"the driver's code objects are not ones this build knows");
         step("synthesize");blob=pal::synthesize(record,dc.mach,push_bytes,workgroup,dc.push_base);key.keySize=dc.key_size;step("synthesized");
     } else {
         step("capture pipeline");

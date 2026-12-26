@@ -374,6 +374,12 @@ inline XglLayout xgl_layout(const Value& meta,unsigned push_bytes) {
     }
     return l;
 }
+// OPENNR_DRIVER_PATH=trust takes metadata 3.7 and later (a driver newer than this build) as 3.6.
+inline bool known_version(const Value& ver,uint64_t oldest_minor=6) {
+    const char* path=std::getenv("OPENNR_DRIVER_PATH");
+    return ver.kind==Value::Array && ver.items.size()==2 && ver.items[0].number()==3 && ver.items[1].number()>=oldest_minor &&
+           (ver.items[1].number()<=6 || (path && !std::strcmp(path,"trust")));
+}
 // The record's code in a PAL container (the driver's own, or synthesize's), its metadata set to the record's.
 // layout: where the device's pipeline layout puts the push constants and set 0 (xgl_layout).
 inline Bytes splice_elf(Elf& e,const Record& r,unsigned push_bytes,std::array<uint32_t,3> workgroup,XglLayout layout) {
@@ -409,8 +415,7 @@ inline Bytes splice_elf(Elf& e,const Record& r,unsigned push_bytes,std::array<ui
         if(type!=32) {notes.insert(notes.end(),src.begin()+start,src.begin()+pos);continue;}
         require(name==Bytes({'A','M','D','G','P','U',0}),"unexpected PAL note owner");
         auto m=unpack(Bytes(src.begin()+desc,src.begin()+desc+ds));
-        auto& ver=m.at("amdpal.version");require(ver.kind==Value::Array && ver.items.size()==2 &&
-                ver.items[0].number()==3 && ver.items[1].number()==6,"PAL metadata version");
+        require(known_version(m.at("amdpal.version")),"PAL metadata version");
         auto& ps=m.at("amdpal.pipelines");require(ps.kind==Value::Array && ps.items.size()==1,"PAL pipeline count");
         auto& p=ps.items[0];require(p.at(".user_data_limit").number()==descriptor_slot+1 && p.at(".api").s=="Vulkan" &&
                 p.at(".type").s=="Cs","unsupported XGL user-data layout");
