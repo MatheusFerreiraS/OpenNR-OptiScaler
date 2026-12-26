@@ -229,7 +229,7 @@ static AwaitingListTracker s_awaitingTracker;
 
 void SetConfirmedRenderQueueInternal(ID3D12CommandQueue* q) { s_confirmedRenderQueue.Set(q); }
 
-void ExecuteBatch(ID3D12CommandQueue* q, UINT n, ID3D12CommandList* const* given)
+void SubmitBatch(ID3D12CommandQueue* q, UINT n, ID3D12CommandList* const* given)
 {
     // A layer over the game's lists (ReShade) may hand the queue its wrappers: Run knows the list under them
     std::vector<ID3D12CommandList*> own;
@@ -281,6 +281,10 @@ void ExecuteBatch(ID3D12CommandQueue* q, UINT n, ID3D12CommandList* const* given
     // Another runtime's backend does not know the NGX host's lists: notify them here.
     if (b && ngxHostOnly.load(std::memory_order_acquire))
         AmdPreSr::NgxSubmitted(q, n, c);
+}
+void ExecuteBatch(ID3D12CommandQueue* q, UINT n, ID3D12CommandList* const* given)
+{
+    Util::RunWithStackHeadroom([&] { SubmitBatch(q, n, given); }, Util::FrameStackHeadroom);
 }
 void STDMETHODCALLTYPE Execute(ID3D12CommandQueue* q, UINT n, ID3D12CommandList* const* c)
 {
