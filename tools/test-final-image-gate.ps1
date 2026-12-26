@@ -18,11 +18,12 @@ param(
     [Parameter(Mandatory)][string]$RuntimeDll,
     [Parameter(Mandatory)][string]$Weights,
     [string]$LmxxfDll = 'exports\lmxxf-runtime\LmxxfNrRuntime.dll',
-    [string]$GpuLock = (Join-Path $PSScriptRoot '..\..\wt\locks\gpu'),
+    [string]$GpuLock,
     [int]$Frames = 300,
     [int]$TimeoutSeconds = 120
 )
 $ErrorActionPreference = 'Stop'
+if (-not $GpuLock) { $GpuLock = Join-Path $PSScriptRoot '..\..\wt\locks\gpu' }
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
 $OptiDll = (Resolve-Path $OptiDll).Path

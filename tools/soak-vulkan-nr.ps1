@@ -9,9 +9,10 @@
 param(
     [int]$Minutes = 40,
     [string[]]$Scenarios = @('4x-menu-cycle', '4x-menu', '3x-cycle', '3x'),
-    [string]$GpuLock = (Join-Path $PSScriptRoot '..\..\wt\locks\gpu')
+    [string]$GpuLock
 )
 $ErrorActionPreference = 'Stop'
+if (-not $GpuLock) { $GpuLock = Join-Path $PSScriptRoot '..\..\wt\locks\gpu' }
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
 $src = 'exports\vulkan-present-screen'
