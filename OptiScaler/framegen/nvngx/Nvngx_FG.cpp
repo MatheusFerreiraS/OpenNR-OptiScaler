@@ -15,6 +15,7 @@
 #include "Nvngx_Custom.h"
 #include "NvngxVkLayouts.h"
 #include <imgui/ImGuiNotify.hpp>
+#include <framegen/openfg/OpenFG_Bridge.h>
 #include <misc/DeferredRelease.h>
 #include <nvsdk_ngx_vk.h>
 
@@ -93,11 +94,16 @@ IFGNvngx* Nvngx_FG::getProvider()
                 return "Combo";
             case FGNvngxReplacement::Custom:
                 return "Custom DLSSG";
+            case FGNvngxReplacement::OpenFG:
+                return "OpenFG";
             case FGNvngxReplacement::None:
             default:
                 return "???";
             }
         };
+
+        if (selectedProvider == FGNvngxReplacement::OpenFG && !OpenFG::Installed())
+            ImGui::InsertNotification({ ImGuiToastType::Warning, 20000, MenuLocale::Text(OpenFG::kNotInstalled) });
 
         for (const auto fallback : fallbacks)
         {

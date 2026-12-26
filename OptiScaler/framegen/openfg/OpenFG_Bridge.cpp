@@ -175,11 +175,10 @@ bool Load()
 
     s_loadTried = true;
     const auto path = Util::DllPath().parent_path() / L"OpenFgRuntime.dll";
-    std::error_code ec;
 
-    if (!std::filesystem::exists(path, ec))
+    if (!Installed())
     {
-        s_reason = "OpenFgRuntime.dll is not in OptiScaler's folder";
+        s_reason = kNotInstalled;
         LOG_WARN("OpenFG: {} ({})", s_reason, wstring_to_string(path.wstring()));
         return false;
     }
@@ -797,8 +796,19 @@ std::string VkNativeOffReason();
 
 std::string StatusD3D12();
 
+bool Installed()
+{
+    std::error_code ec;
+    static const bool installed = std::filesystem::exists(Util::DllPath().parent_path() / L"OpenFgRuntime.dll", ec);
+    return installed;
+}
+
 std::string Status()
 {
+    // the game's DLSS-FG gets another provider then, and Load is never asked
+    if (!Installed())
+        return std::string("not running: ") + kNotInstalled;
+
     if (VkUsed())
         return VkStatus();
 

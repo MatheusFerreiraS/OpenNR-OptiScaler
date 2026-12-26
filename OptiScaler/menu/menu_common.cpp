@@ -8057,6 +8057,11 @@ void MenuCommon::RenderFrameGenerationSelection(RenderMenuContext& ctx)
                  (state.swapchainApi == API::DX12 || state.swapchainApi == API::DX11))
             openFgHint = "No upscaler is running. Without one, OpenFG needs the danielblnc or\nmochizuki NR runtime";
 
+        const bool openFgProvider = (replaceFgOutputWithNvngx || showNvngxFgDowndown) &&
+                                    config->FGNvngxReplacement.value_or_default() == FGNvngxReplacement::OpenFG;
+        if ((openFgPicked || openFgProvider) && !state.openFgActive && !OpenFG::Installed())
+            openFgHint = OpenFG::kNotInstalled;
+
         // Beside OpenFG's status below when it has one
         if (openFgHint != nullptr && !state.openFgActive)
             ImGui::TextColored(StatusWarn(), "%s", MenuLocale::Text(openFgHint));
@@ -11495,9 +11500,9 @@ void MenuCommon::RenderOutputScalingSettings(RenderMenuContext& ctx)
             uint32_t targetHeight = (uint32_t) (currentFeature->DisplayHeight() * _ssRatio);
 
             if (currentFeature->GetUpscalerType() == Upscaler::OpenNrRr)
-                OpenNrRr::ScaledOutput(_ssRatio, currentFeature->RenderWidth(), currentFeature->RenderHeight(),
-                                       currentFeature->DisplayWidth(), currentFeature->DisplayHeight(), targetWidth,
-                                       targetHeight);
+                OpenNrRr::ScaledOutput(currentFeature->LowResMV(), _ssRatio, currentFeature->RenderWidth(),
+                                       currentFeature->RenderHeight(), currentFeature->DisplayWidth(),
+                                       currentFeature->DisplayHeight(), targetWidth, targetHeight);
             else if (currentFeature->GetUpscalerType() == Upscaler::OpenSr)
                 OpenSr::ScaledOutput(currentFeature->LowResMV() ? _ssRatio : 1.0f, currentFeature->RenderWidth(),
                                      currentFeature->RenderHeight(), currentFeature->DisplayWidth(),

@@ -291,9 +291,9 @@ bool OpenNrRrFeatureVk::InitInternal(VkCommandBuffer InCmdBuffer, NVSDK_NGX_Para
     _maxRenderWidth = RenderWidth();
     _maxRenderHeight = RenderHeight();
 
-    if (Config::Instance()->OutputScalingEnabled.value_or_default() && (LowResMV() || RenderWidth() == DisplayWidth()))
-        OpenNrRr::ScaledOutput(Config::Instance()->OutputScalingMultiplier.value_or_default(), RenderWidth(), RenderHeight(),
-                               DisplayWidth(), DisplayHeight(), _targetWidth, _targetHeight);
+    if (Config::Instance()->OutputScalingEnabled.value_or_default())
+        OpenNrRr::ScaledOutput(LowResMV(), Config::Instance()->OutputScalingMultiplier.value_or_default(), RenderWidth(),
+                               RenderHeight(), DisplayWidth(), DisplayHeight(), _targetWidth, _targetHeight);
 
     const auto dataDir = (Util::DllPath().parent_path() / L"opennr-rr").wstring();
     const std::wstring dlssd = OpenNrRr::DlssdPath();
@@ -326,13 +326,27 @@ bool OpenNrRrFeatureVk::InitInternal(VkCommandBuffer InCmdBuffer, NVSDK_NGX_Para
     {
         ScopedSkipSpoofingGlobal skipSpoofing {};
         rc = _api->v4.v3.v2.v1.Create(&info, &_context);
+
+        // Output Scaling's target may not fit in memory: the display's size then
+        if (rc == ONR_RR_FAILED && TargetWidth() > DisplayWidth())
+        {
+            LOG_WARN("OpenRR Vulkan: Create at {}x{} rc={}: {}; made without Output Scaling", TargetWidth(), TargetHeight(), rc,
+                     OpenNrRr::LastError());
+            info.output_width = _targetWidth = DisplayWidth();
+            info.output_height = _targetHeight = DisplayHeight();
+            rc = _api->v4.v3.v2.v1.Create(&info, &_context);
+
+            // FSR in its place keeps the option
+            if (rc == ONR_RR_OK)
+                Config::Instance()->OutputScalingEnabled.set_volatile_value(false);
+        }
     }
 
     if (rc != ONR_RR_OK || _context == nullptr)
     {
         const auto error = OpenNrRr::LastError();
         LOG_ERROR("OpenRR Vulkan: Create rc={}: {}", rc, error);
-        OpenNrRr::Block(std::format("Create failed ({})", error));
+        OpenNrRr::CreateFailed(rc, error);
         _context = nullptr;
         return false;
     }

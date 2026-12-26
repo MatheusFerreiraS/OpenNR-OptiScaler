@@ -8,6 +8,7 @@
 #include <nvsdk_ngx_defs_dlssd.h>
 #include <misc/IdentifyGpu.h>
 #include <imgui/ImGuiNotify.hpp>
+#include <menu/i18n/MenuLocale.h>
 #include <dlssnr/backend/LmxxfEvaluateCut.h>
 #include <dlssnr/backend/LmxxfBackend.h>
 #include <dlssnr/backend/mochizuki_runtime/MochizukiNrControls.h>
@@ -55,6 +56,8 @@ bool s_usable = false;
 LUID s_luid {};
 std::string s_reason;
 std::string s_blocked;
+ULONGLONG s_noMemoryUntil = 0; // no memory is of the moment: OpenRR is only left alone for this long
+bool s_refused = false;        // s_blocked is the runtime's own word on this PC (its driver), for the player
 std::wstring s_dlssdPath;
 void* s_infoContext = nullptr;
 
@@ -540,7 +543,7 @@ bool Usable(LUID adapter)
 {
     std::lock_guard lock(s_mutex);
 
-    if (!s_blocked.empty())
+    if (!s_blocked.empty() || GetTickCount64() < s_noMemoryUntil)
         return false;
 
     if (s_checked && IsEqualLUID(adapter, s_luid))
@@ -618,15 +621,47 @@ bool Checked()
 std::string Reason()
 {
     std::lock_guard lock(s_mutex);
-    return s_blocked.empty() ? s_reason : s_blocked;
+    if (!s_blocked.empty())
+        return s_blocked;
+    return GetTickCount64() < s_noMemoryUntil ? "not enough memory right now, try again in a moment" : s_reason;
 }
 
 void Block(const std::string& why)
 {
     std::lock_guard lock(s_mutex);
+    if (why.find(ONR_RR_OUT_OF_MEMORY) != std::string::npos)
+    {
+        // Longer than the fallback takes to start, so one that fails too does not come back here
+        s_noMemoryUntil = GetTickCount64() + 10000;
+        LOG_WARN("OpenRR: no memory for now, not off for the session");
+        return;
+    }
     if (s_blocked.empty())
         s_blocked = "stopped this session: " + why;
     s_usable = false;
+}
+
+void CreateFailed(int32_t rc, const std::string& error)
+{
+    if (rc != ONR_RR_UNSUPPORTED || error.empty())
+        return Block(std::format("Create failed ({})", error));
+
+    std::lock_guard lock(s_mutex);
+    s_blocked = error;
+    s_refused = true;
+    s_usable = false;
+}
+
+void InitFailed()
+{
+    if (GetTickCount64() >= s_noMemoryUntil)
+        Block("it did not initialise");
+
+    if (s_refused || s_blocked.empty())
+        ImGui::InsertNotification(
+            { ImGuiToastType::Warning, 20000, "OpenRR: %s", MenuLocale::Status(Reason()).c_str() });
+    else
+        ImGui::InsertNotification({ ImGuiToastType::Warning, 10000, "OpenRR did not start, see the log" });
 }
 
 bool Info(OnrRrInfo& info)
@@ -769,7 +804,7 @@ std::string DenoisedNrStatus()
     return d.status;
 }
 
-void ScaledOutput(float ratio, uint32_t renderWidth, uint32_t renderHeight, uint32_t displayWidth, uint32_t displayHeight,
+void ScaledOutput(bool lowResMV, float ratio, uint32_t renderWidth, uint32_t renderHeight, uint32_t displayWidth, uint32_t displayHeight,
                   uint32_t& width, uint32_t& height)
 {
     width = displayWidth;
@@ -781,7 +816,7 @@ void ScaledOutput(float ratio, uint32_t renderWidth, uint32_t renderHeight, uint
     constexpr float maxSide = 10922.0f;
     const float w = float(displayWidth), h = float(displayHeight);
 
-    if (w < minWidth || w > maxSide || h > maxSide)
+    if ((!lowResMV && renderWidth != displayWidth) || w < minWidth || w > maxSide || h > maxSide)
         return;
 
     const float low = std::max({ renderWidth / w, renderHeight / h, minWidth / w });
@@ -915,9 +950,9 @@ bool OpenNrRrFeatureDx12::InitInternal(ID3D12GraphicsCommandList* InCommandList,
     _maxRenderWidth = RenderWidth();
     _maxRenderHeight = RenderHeight();
 
-    if (Config::Instance()->OutputScalingEnabled.value_or_default() && (LowResMV() || RenderWidth() == DisplayWidth()))
-        OpenNrRr::ScaledOutput(Config::Instance()->OutputScalingMultiplier.value_or_default(), RenderWidth(), RenderHeight(),
-                               DisplayWidth(), DisplayHeight(), _targetWidth, _targetHeight);
+    if (Config::Instance()->OutputScalingEnabled.value_or_default())
+        OpenNrRr::ScaledOutput(LowResMV(), Config::Instance()->OutputScalingMultiplier.value_or_default(), RenderWidth(),
+                               RenderHeight(), DisplayWidth(), DisplayHeight(), _targetWidth, _targetHeight);
 
     const auto dataDir = (Util::DllPath().parent_path() / L"opennr-rr").wstring();
     std::wstring dlssd;
@@ -949,13 +984,27 @@ bool OpenNrRrFeatureDx12::InitInternal(ID3D12GraphicsCommandList* InCommandList,
         ScopedCreatingD3DDevice creatingDevice {};
         ScopedSkipSpoofingGlobal skipSpoofing {};
         rc = s_api.Create(&info, &_context);
+
+        // Output Scaling's target may not fit in memory: the display's size then
+        if (rc == ONR_RR_FAILED && TargetWidth() > DisplayWidth() && SUCCEEDED(Device->GetDeviceRemovedReason()))
+        {
+            LOG_WARN("OpenRR: Create at {}x{} rc={}: {}; made without Output Scaling", TargetWidth(), TargetHeight(), rc,
+                     RuntimeError());
+            info.output_width = _targetWidth = DisplayWidth();
+            info.output_height = _targetHeight = DisplayHeight();
+            rc = s_api.Create(&info, &_context);
+
+            // FSR in its place keeps the option
+            if (rc == ONR_RR_OK)
+                Config::Instance()->OutputScalingEnabled.set_volatile_value(false);
+        }
     }
 
     if (rc != ONR_RR_OK || _context == nullptr)
     {
         const auto error = RuntimeError();
         LOG_ERROR("OpenRR: Create rc={}: {}", rc, error);
-        OpenNrRr::Block(std::format("Create failed ({})", error));
+        OpenNrRr::CreateFailed(rc, error);
         _context = nullptr;
         return false;
     }

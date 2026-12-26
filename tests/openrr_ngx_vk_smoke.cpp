@@ -6,6 +6,7 @@
 //
 //   openrr_ngx_vk_smoke.exe <scene dir> <frames> <out dir> [v12|game] [scaling]
 //   openrr_ngx_vk_smoke.exe <scene dir> <frames> <out dir> [v12|game] drs <WxH> [create]
+//   openrr_ngx_vk_smoke.exe <scene dir> <frames> <out dir> [v12|game] memory <count>
 //
 // v12: the game's features in one VkPhysicalDeviceVulkan12Features (timeline semaphores); game (default): Features2,
 // Vulkan11, Vulkan12 and Vulkan13 features as an id Tech game passes them.
@@ -14,6 +15,10 @@
 //
 // drs: dynamic resolution from frame 8 on, drs_sizes.h; create: the feature is made with that small size. The frames from
 // 8 on have to be those of a run without create.
+//
+// memory: that many allocations are refused in the first CreateFeature, as without memory (no_memory.h). All of them
+// (1000000): the feature goes to another upscaler or fails, and 11 s later one made again is OpenRR's. One, with the
+// ini's [OutputScaling] over the output size: OpenRR is made without it.
 //
 // The folder holds OptiScaler.dll, OptiScaler.ini, OpenNrRrRuntime.dll, opennr-rr\ and nvngx_dlssd.dll. Exit code 0 when
 // the device was made for OpenRR, the feature ran on OpenRR and nothing fell back.
@@ -29,6 +34,7 @@
 #include <json.hpp>
 #include "opti_config.h"
 #include "drs_sizes.h"
+#include "no_memory.h"
 
 #include <cstdio>
 #include <cstring>
@@ -352,9 +358,26 @@ int main(int argc, char** argv)
         p->Set(NVSDK_NGX_Parameter_Use_HW_Depth, int(seq["create"]["hw_depth"]) ? (int) NVSDK_NGX_DLSS_Depth_Type_HW
                                                                                 : (int) NVSDK_NGX_DLSS_Depth_Type_Linear);
         NVSDK_NGX_Handle* handle = nullptr;
+        const int memory = argc > 6 && !strcmp(argv[5], "memory") ? atoi(argv[6]) : 0;
+        if (memory > 0)
+            NoMemory::Refuse(memory);
         g.begin();
-        ngx(create(g.device, g.cmd, NVSDK_NGX_Feature_RayReconstruction, p, &handle), "CreateFeature1");
+        const auto first = create(g.device, g.cmd, NVSDK_NGX_Feature_RayReconstruction, p, &handle);
         g.submit();
+        if (memory > 0)
+            NoMemory::Refuse(0), printf("CreateFeature1: %08x, %d allocations refused\n", (unsigned) first, NoMemory::refused);
+        if (memory <= 1)
+            ngx(first, "CreateFeature1");
+        else
+        {
+            Sleep(11000);
+            vkDeviceWaitIdle(g.device);
+            if (NVSDK_NGX_SUCCEED(first))
+                ngx(release(handle), "ReleaseFeature");
+            g.begin();
+            ngx(create(g.device, g.cmd, NVSDK_NGX_Feature_RayReconstruction, p, &handle), "CreateFeature1 with memory");
+            g.submit();
+        }
         check(read_log().find("OpenRR: created on the game's Vulkan device") != std::string::npos,
               "the Ray Reconstruction feature was created on OpenRR (Vulkan host)");
 
@@ -458,9 +481,11 @@ int main(int argc, char** argv)
         }
         const std::string log = read_log();
         check(log.find("OpenRR: guides diffuse albedo true") != std::string::npos, "frames evaluated by OpenRR");
-        check(log.find("OpenRR stopped") == std::string::npos && log.find("goes to FSR 2.2") == std::string::npos &&
-                  log.find("did not initialise") == std::string::npos,
+        check(memory > 1 || (log.find("OpenRR stopped") == std::string::npos && log.find("goes to FSR 2.2") == std::string::npos &&
+                             log.find("did not initialise") == std::string::npos),
               "OpenRR did not fall back");
+        if (memory == 1)
+            check(log.find("made without Output Scaling") != std::string::npos, "OpenRR was made without Output Scaling");
 
         vkDeviceWaitIdle(g.device);
         ngx(release(handle), "ReleaseFeature");

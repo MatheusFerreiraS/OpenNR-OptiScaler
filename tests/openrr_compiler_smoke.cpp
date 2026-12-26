@@ -12,7 +12,11 @@
 //
 //   openrr_compiler_smoke.exe <scene dir> <out dir> [frames after ready = 8] [max frames a phase = 600]
 //                             [switches = 2] [resizes = 0] [modes = 0] [end = 0] [nr = 0] [scaling = -]
-//                             [drs = -] [create = -]
+//                             [drs = -] [create = -] [memory = 0]
+//
+// memory: this many allocations are refused in the first CreateFeature, as without memory (no_memory.h). All of them
+// (1000000): OpenRR does not start, and 11 s later the feature is released and made again, on OpenRR. One, with an
+// Output Scaling over the output size (scaling = the output size): OpenRR is made without it.
 //
 // scaling: the size OpenRR has to write with the ini's [OutputScaling], as WxH. Then, over the output size, it is switched off in
 // the config with the feature running, as the menu does from another thread, and OpenRR has to go on at the scene's
@@ -45,6 +49,7 @@
 #include "../OptiScaler/upscalers/opennr_rr/opennr_rr_api.h"
 #include "opti_config.h"
 #include "drs_sizes.h"
+#include "no_memory.h"
 
 #include <algorithm>
 #include <chrono>
@@ -144,6 +149,7 @@ int main(int argc, char** argv)
         if (argc > 11 && sscanf_s(argv[11], "%ux%u", &drs.w, &drs.h) == 2)
             drs.from = 8;
         const bool created = argc > 12 && sscanf_s(argv[12], "%ux%u", &cw, &ch) == 2;
+        const int memory = argc > 13 ? atoi(argv[13]) : 0;
         // the scene's sizes and frame count, from sequence.json (no JSON parser needed for three numbers)
         const std::string seq(reinterpret_cast<const char*>(read_file(scene + "/sequence.json").data()));
         auto pair = [&](const char* key, uint32_t& a, uint32_t& b)
@@ -338,8 +344,37 @@ int main(int argc, char** argv)
         p->Set(NVSDK_NGX_Parameter_DLSS_Roughness_Mode, (int) NVSDK_NGX_DLSS_Roughness_Mode_Unpacked);
         p->Set(NVSDK_NGX_Parameter_Use_HW_Depth, (int) NVSDK_NGX_DLSS_Depth_Type_Linear);
         NVSDK_NGX_Handle* handle = nullptr;
+        if (memory > 0)
+            NoMemory::Device(dev), NoMemory::Refuse(memory);
         ngx(create(cl, NVSDK_NGX_Feature_RayReconstruction, p, &handle), "CreateFeature");
         submit();
+        // the Vulkan bridge allocates in the first frame, not in Create. The provider after OpenRR gets its memory
+        OnrRrInfo made {};
+        const bool bridge = memory > 0 && info(made) && made.backend == ONR_RR_BACKEND_VULKAN;
+        for (int i = 0; bridge && memory > 1 && i < 60; ++i)
+        {
+            p->Set(NVSDK_NGX_Parameter_Output, out);
+            for (const auto& g : guides)
+                p->Set(g.key, g.t);
+            p->Set(NVSDK_NGX_Parameter_DLSS_Render_Subrect_Dimensions_Width, rw);
+            p->Set(NVSDK_NGX_Parameter_DLSS_Render_Subrect_Dimensions_Height, rh);
+            p->Set(NVSDK_NGX_Parameter_MV_Scale_X, 1.0f);
+            p->Set(NVSDK_NGX_Parameter_MV_Scale_Y, 1.0f);
+            evaluate(cl, handle, p, nullptr);
+            submit();
+            if (NoMemory::refused > 0)
+                NoMemory::left = 0;
+            Sleep(16);
+        }
+        if (memory > 0)
+            NoMemory::Refuse(0), printf("CreateFeature: %d allocations refused\n", NoMemory::refused);
+        if (memory > 1)
+        {
+            Sleep(11000);
+            ngx(release(handle), "ReleaseFeature");
+            ngx(create(cl, NVSDK_NGX_Feature_RayReconstruction, p, &handle), "CreateFeature with memory");
+            submit();
+        }
         printf("feature created, handle %u; ACO files: %s\n", handle->Id, acoMissing().empty() ? "there" : acoMissing().c_str());
 
         uint32_t frame = 0;
@@ -460,7 +495,7 @@ int main(int argc, char** argv)
         };
 
         // ACO is the default when its files are there
-        uint32_t want = acoMissing().empty() ? 1 : 0;
+        uint32_t want = acoMissing().empty() && !bridge ? 1 : 0;
         bool ok = run(want ? "aco" : "llpc", want);
         if (scaling)
         {
