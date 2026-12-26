@@ -548,7 +548,8 @@ bool LmxxfBackend::EnsureSession()
     info.queue = queue;
     info.assets_directory = modulesW.c_str();
     info.flags = LMXXF_NR_CREATE_FLAG_ZERO_OUTPUT_FALLBACK;
-    if (!Lmxxf() && Config::Instance()->MochizukiAco.value_or_default())
+    if (!Lmxxf() && Config::Instance()->MochizukiAco.value_or_default() &&
+        Config::Instance()->OpenNrDriverPath.value_or_default() != "safe")
         info.flags |= LMXXF_NR_CREATE_FLAG_ACO;
     // mochizuki's RX 6000 network in its INT8 form: read by the runtime (and its pipeline check's child process) when it
     // picks the RDNA2 network.

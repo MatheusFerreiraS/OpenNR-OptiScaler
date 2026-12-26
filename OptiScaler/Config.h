@@ -1276,6 +1276,9 @@ class Config
     // aco (the ACO set with its offline records, when there; the runtime keeps LLPC on Vulkan) or llpc (the kernels of
     // OpenRR 0.1.7); read when the runtime is created
     CustomOptional<std::string> OpenNrRrCompiler { "aco" };
+    // for an AMD driver newer than this release, all four runtimes (OPENNR_DRIVER_PATH, set before they load): safe =
+    // only kernels the driver compiles itself, slower; trust = newer PAL metadata is taken as the one they know
+    CustomOptional<std::string> OpenNrDriverPath { "auto" };
     // what runs the network: auto (D3D12 in the game's own command list when the runtime's check passes, otherwise
     // Vulkan), d3d12 or vulkan; read when the runtime is created
     CustomOptional<std::string> OpenNrRrBackend { "auto" };
