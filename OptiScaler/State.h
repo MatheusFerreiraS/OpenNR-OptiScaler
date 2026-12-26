@@ -584,8 +584,7 @@ class State
 
     static UINT GetOwner()
     {
-        _lastOwner++;
-        return _lastOwner;
+        return ++_lastOwner;
     }
 
     // Moved checks here to prevent circular includes
@@ -595,6 +594,8 @@ class State
     /// <param name="dllName">Lower case dll name without `.dll` at the end. Leave blank for skipping all dll's</param>
     static void DisableChecks(UINT owner, std::string dllName = "")
     {
+        std::scoped_lock lock(_skipMutex);
+
         // if (_skipOwner == 0 || _skipOwner < owner)
         //{
         _skipOwner = owner;
@@ -605,7 +606,8 @@ class State
 
     static void EnableChecks(UINT owner)
     {
-        _skipDllName.erase(_skipOwner);
+        std::scoped_lock lock(_skipMutex);
+        _skipDllName.erase(owner);
 
         // if (_skipOwner == owner)
         //{
@@ -641,10 +643,15 @@ class State
         }
     };
 
-    static bool SkipDllChecks() { return _skipChecks; }
-    static std::string SkipDllName()
+    // Empty for all dlls, nullopt when the checks aren't skipped
+    static std::optional<std::string> SkippedDllName()
     {
-        return _skipOwner == 0 ? "" : (_skipDllName.contains(_skipOwner) ? _skipDllName[_skipOwner] : "");
+        if (!_skipChecks)
+            return std::nullopt;
+
+        std::scoped_lock lock(_skipMutex);
+        auto it = _skipDllName.find(_skipOwner);
+        return it != _skipDllName.end() ? std::optional(it->second) : std::nullopt;
     }
     static bool ServeOriginal() { return _serveOriginal; }
 
@@ -747,10 +754,12 @@ class State
     std::vector<IUnknown*> _d3d10Devices;
     std::mutex _d3d11DevicesMutex;
 
-    inline static bool _skipChecks = false;
+    // Factories are created and libraries loaded on several threads at once
+    inline static std::mutex _skipMutex;
+    inline static std::atomic_bool _skipChecks = false;
     inline static std::map<UINT, std::string> _skipDllName;
     inline static UINT _skipOwner = 0;
-    inline static UINT _lastOwner = 0;
+    inline static std::atomic<UINT> _lastOwner = 0;
 
     inline static bool _serveOriginal = false;
     inline static UINT _serveOwner = 0;

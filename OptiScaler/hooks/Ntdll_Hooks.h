@@ -62,9 +62,9 @@ class NtdllHooks
         if (LibraryLoadHooks::IsApiSetName(name))
             return o_LdrLoadDll(PathToFile, Flags, ModuleFileName, ModuleHandle);
 
-        if (State::SkipDllChecks())
+        if (const auto skipName = State::SkippedDllName())
         {
-            const std::wstring skip = string_to_wstring(State::SkipDllName());
+            const std::wstring skip = string_to_wstring(*skipName);
 
             if (skip.empty() || LibraryLoadHooks::EndsWithInsensitive(name, std::wstring_view(skip)) ||
                 LibraryLoadHooks::EndsWithInsensitive(name, std::wstring(skip + L".dll")))
@@ -129,9 +129,9 @@ class NtdllHooks
         else
             path = std::wstring_view(PathToFile->Buffer, PathToFile->Length / sizeof(wchar_t));
 
-        if (State::SkipDllChecks())
+        if (const auto skipName = State::SkippedDllName())
         {
-            const std::wstring skip = string_to_wstring(State::SkipDllName());
+            const std::wstring skip = string_to_wstring(*skipName);
 
             if (skip.empty() || LibraryLoadHooks::EndsWithInsensitive(name, std::wstring_view(skip)) ||
                 LibraryLoadHooks::EndsWithInsensitive(name, std::wstring(skip + L".dll")))

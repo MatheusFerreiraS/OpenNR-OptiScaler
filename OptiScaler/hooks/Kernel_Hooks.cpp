@@ -77,9 +77,9 @@ static inline HMODULE CheckLoad(const std::wstring& name)
         if (_checkedName != nullptr && *_checkedName == name)
             break;
 
-        if (State::SkipDllChecks())
+        if (const auto skipName = State::SkippedDllName())
         {
-            const std::wstring skip = string_to_wstring(State::SkipDllName());
+            const std::wstring skip = string_to_wstring(*skipName);
 
             if (skip.empty() || LibraryLoadHooks::EndsWithInsensitive(name, std::wstring_view(skip)) ||
                 LibraryLoadHooks::EndsWithInsensitive(name, std::wstring(skip + L".dll")))
