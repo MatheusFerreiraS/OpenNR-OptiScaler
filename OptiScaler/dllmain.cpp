@@ -1818,6 +1818,14 @@ static void CheckQuirks(bool isNvidia)
         FirstLightPTUnlock::StartWatcher();
 }
 
+// Two copies in one game (dxgi.dll beside version.dll) would hook each other and crash on load: the first one works, the
+// others only forward their exports. The handle stays open for the life of the process.
+static bool IsSecondCopy()
+{
+    CreateMutexW(nullptr, FALSE, std::format(L"Local\\OptiScaler-{}", GetCurrentProcessId()).c_str());
+    return GetLastError() == ERROR_ALREADY_EXISTS;
+}
+
 void CheckForExcludedProcess()
 {
     std::wstring exeLower = Util::ExePath().filename().wstring();
@@ -2052,6 +2060,9 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD ul_reason_for_call, LPVOID lpReserv
         }
 
         CheckForExcludedProcess();
+
+        if (!_passThruMode)
+            _passThruMode = IsSecondCopy();
 
         if (_passThruMode)
         {
