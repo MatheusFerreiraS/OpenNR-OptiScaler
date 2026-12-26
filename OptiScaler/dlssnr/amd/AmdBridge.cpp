@@ -617,6 +617,10 @@ bool NeuralHubFgInstalled(const std::filesystem::path& library, const std::strin
     // Another FG picked as the output (XeFG, FSR FG): NeuralHub's DLSS-FG would take the game's frames from it
     if (otherFgOutput)
         return false;
+    // Forza Horizon 6 closes on its loading screen with the host loaded (cause unknown, inside the host): its own
+    // nvngx_dlssg.dll does not count there, only FGOutput=dlssg does
+    if (!dlssgOutput && _wcsicmp(Util::ExePath().filename().c_str(), L"forzahorizon6.exe") == 0)
+        return false;
     const char* build = NgxHostBuild();
     if (!build)
         return false;

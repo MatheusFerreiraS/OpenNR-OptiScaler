@@ -19,7 +19,8 @@ bool HasFiles();
 // (slInit, the INI); a game that ships nvngx_dlssg.dll without the host is not taken for one. With danielblnc as the NR
 // runtime only FGOutput=dlssg (the installer's Streamline/DLSS-FG box) or HostComputeBackend=D3D12 asks for it: the
 // game's own nvngx_dlssg.dll would put the host on D3D12 and take the NR away (0.8.0; 0.9.0 runs both on D3D12). Never
-// with the 0.8.0 host kept on HIP, nor on a GPU before RDNA3 (HostD3d12Supported).
+// with the 0.8.0 host kept on HIP, nor on a GPU before RDNA3 (HostD3d12Supported). Forza Horizon 6 needs FGOutput=dlssg
+// with any NR runtime.
 bool NeuralHubFgInstalled();
 // The same with OptiScaler's library folder, HostComputeBackend, FGOutput=dlssg, an FGOutput set to another FG (FSR FG,
 // XeFG, reprojection) and the NR runtime given, and no GPU check: Config's own load asks this way, since LibraryFolder()

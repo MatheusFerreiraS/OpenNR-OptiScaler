@@ -21,6 +21,7 @@ before you edit it.
 | Resident Evil Requiem: the GPU can crash when you change from Quality to DLAA while playing | Change it in the main menu, or restart the game after changing |
 | The Witcher 3 in exclusive fullscreen, 4K and HDR: one PC froze | Use borderless window |
 | Half-Life 2 (32-bit) freezes after about 8 minutes | No fix. Use another upscaler, or play without OpenNR |
+| Forza Horizon 6 closes on the loading screen when the danielblnc runtime is loaded. The cause is not known. OptiScaler loads it there only if you ask for it: danielblnc as the NR runtime, DLSS as the upscaler, or `FGOutput=dlssg` | Use mochizuki for NR and FSR, XeSS or OpenSR as the upscaler. If it still closes, rename `dlssnr_amd_pass1.dll` |
 | danielblnc's frame generation is unstable at 4X and above | Use 2X or 3X, or OpenFG |
 | RivaTuner (RTSS) with frame generation: stutter, or a problem when the game closes | Close RTSS, or turn off its overlay for that game |
 
