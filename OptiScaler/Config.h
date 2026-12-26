@@ -531,6 +531,8 @@ class Config
     // The host stabilizer after the runtime, as AmdStabilizerStrength and AmdStabilizerThreshold are for danielblnc.
     CustomOptional<float> MochizukiStabilizerStrength { 0.0f };
     CustomOptional<float> MochizukiStabilizerThreshold { 2.0f };
+    // The network's own flicker held back (dlssnr/amd/BoilFilter.h), wherever NR runs; 0..1, 0 is off.
+    CustomOptional<float> MochizukiBoilFilter { 0.0f };
     // A scene cut the game reports no reset for restarts the NR's history (dlssnr/amd/SceneCut.h), a frame or two late.
     CustomOptional<bool> NrSceneCutReset { false };
     // Foveated NR (dlssnr/amd/Foveation.h), before SR (mochizuki) and NR without upscaling: the network on a smaller

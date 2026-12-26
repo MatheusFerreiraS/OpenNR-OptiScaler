@@ -4,6 +4,7 @@ rem runtime (tests\nr_reset_runtime.cpp, no model, no network), stages them with
 rem runs the test on D3D12 and D3D11 (FSR 2.2 w/Dx12), NR before and after the upscaler, and on Vulkan
 rem (tests\vulkan_seam_smoke.cpp reset). Needs an AMD GPU.
 rem   tools\test-nr-reset.cmd [OptiScaler.dll]
+rem Set BOIL=0.95 first to run them with the boiling filter on.
 setlocal
 cd /d "%~dp0.."
 set "DLL=%~1"
@@ -39,6 +40,7 @@ exit /b %FAILED%
   echo MochizukiPlacement=%2
   echo PresentWithoutUpscaler=false
   echo SceneCutReset=%3
+  if defined BOIL echo MochizukiBoilFilter=%BOIL%
   echo [Log]
   echo LogToFile=true
   echo LogLevel=1
