@@ -8,7 +8,8 @@
 #     "[nr] layout" lines become <Out>\layouts.txt (-Layouts <file> skips this: no GPU needed then);
 #  2. records: produce.py <Family> <Shaders> <Out> --layouts layouts.txt (Mesa 25.3.6 RADV, no GPU);
 #  3. <Out>\summary.txt: records made, refused kernels with the reason and ACO's VGPRs / scratch.
-# The layout runs take E:\Projetos\opti_rr_dlss5\gpu-timing.lock (atomic create, deleted after) unless -NoLock.
+# The layout runs need -E2E (mz_e2e.exe) and -Kit (an RX 7000 kit folder: the models and the test picture), and take
+# gpu-timing.lock beside this checkout (atomic create, deleted after) unless -NoLock.
 param(
     [Parameter(Mandatory)][string]$Shaders,
     [Parameter(Mandatory)][string]$Out,
@@ -16,8 +17,8 @@ param(
     [string]$Family = 'navi21',
     [string]$Layouts,
     [string[]]$Sizes = @('1152x648', '1280x720', '1920x1080', '2560x1440'),
-    [string]$E2E = 'E:\Projetos\opti_rr_dlss5\wt-rdna2\exports\rdna2-work\mz_e2e.exe',
-    [string]$Kit = 'E:\Projetos\opti_rr_dlss5\wt-rdna3\exports\rx7000-kit',
+    [string]$E2E,
+    [string]$Kit,
     [int]$Jobs = 6,
     [switch]$NoLock
 )
@@ -29,6 +30,7 @@ $layoutFile = Join-Path $Out 'layouts.txt'
 
 if ($Layouts) { Copy-Item $Layouts $layoutFile -Force }
 else {
+    if (-not $E2E -or -not $Kit) { throw 'the layout runs need -E2E and -Kit; pass -Layouts to skip them' }
     $run = Join-Path $Out 'layout-run'
     if (Test-Path $run) { Remove-Item -Recurse -Force $run }
     New-Item -ItemType Directory -Force "$run\dlssnr-amd" | Out-Null
@@ -41,7 +43,7 @@ else {
     }
     Copy-Item $E2E $run
     Copy-Item "$Kit\OpenNR-RX7000-test\files\test.png" $run
-    $lock = 'E:\Projetos\opti_rr_dlss5\gpu-timing.lock'
+    $lock = Join-Path $PSScriptRoot '..\..\..\gpu-timing.lock'
     if (-not $NoLock) {
         while ($true) {
             try { $fs = [IO.File]::Open($lock, 'CreateNew', 'Write'); $w = New-Object IO.StreamWriter($fs); $w.Write("produce-rdna2 layout runs $(Get-Date -Format s)"); $w.Close(); break }

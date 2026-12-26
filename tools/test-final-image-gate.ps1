@@ -15,10 +15,10 @@
 param(
     [string]$OptiDll = 'exports\release-local\OptiScaler.dll',
     [string]$OutDir = 'exports\final-image-gate',
-    [string]$RuntimeDll = 'E:\Games\The Sims 4\Game\Bin\dlssnr_amd_pass1.dll',
-    [string]$Weights = 'E:\Games\The Sims 4\Game\Bin\dlssnr_on_amd_weights.bin',
-    [string]$LmxxfDll = 'E:\Projetos\opti_rr_dlss5\opti\exports\lmxxf-runtime\LmxxfNrRuntime.dll',
-    [string]$GpuLock = 'E:\Projetos\opti_rr_dlss5\wt\locks\gpu',
+    [Parameter(Mandatory)][string]$RuntimeDll,
+    [Parameter(Mandatory)][string]$Weights,
+    [string]$LmxxfDll = 'exports\lmxxf-runtime\LmxxfNrRuntime.dll',
+    [string]$GpuLock = (Join-Path $PSScriptRoot '..\..\wt\locks\gpu'),
     [int]$Frames = 300,
     [int]$TimeoutSeconds = 120
 )

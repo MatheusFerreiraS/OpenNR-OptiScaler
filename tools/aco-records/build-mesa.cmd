@@ -1,7 +1,7 @@
 @echo off
-rem Builds Mesa's RADV (null winsys, ACO, no LLVM) on Windows for the NRPAL record producer.
+rem Builds Mesa's RADV (null winsys, ACO, no LLVM) on Windows for the NRPAL record producer. meson and ninja come from
+rem PATH (pip install meson ninja mako packaging pyyaml).
 call "C:\Program Files\Microsoft Visual Studio\18\Community\VC\Auxiliary\Build\vcvarsall.bat" x64 -vcvars_ver=14.44 >nul || exit /b 1
-set "PATH=C:\Users\matheus\AppData\Roaming\Python\Python314\Scripts;%PATH%"
 cd /d "%~dp0mesa"
 if not exist "%~dp0build\radv\build.ninja" (
   meson setup "%~dp0build\radv" --buildtype=release -Db_vscrt=md --default-library=static ^

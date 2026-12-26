@@ -1,13 +1,13 @@
 # run.ps1 -Name <tag> [-Fov 0..3] [-Size 1920x1080] [-Pan 0] [-Frames 40] [-Dump 1] [-Image test.png] [-Params ...]
 #         [-Format rgba8] [-Jitter] [-Aco] [-Depth]
-# Runs mz_fov in exports\fov-run under the shared GPU lock (E:\Projetos\opti_rr_dlss5\gpu-timing.lock). Without -Depth
+# Runs mz_fov in exports\fov-run under the shared GPU lock (gpu-timing.lock beside this checkout). Without -Depth
 # the runtime gets no depth, as before SR.
 param([string]$Name, [int]$Fov = 0, [string]$Size = '1920x1080', [int]$Pan = 0, [int]$Frames = 40, [int]$Dump = 1,
       [string]$Image = 'test.png', [string]$Params = '', [string]$Align = '', [string]$Format = '',
       [switch]$Jitter, [switch]$Aco, [switch]$Depth, [string]$Feed = '')
 $ErrorActionPreference = 'Stop'
 $dir = Join-Path $PSScriptRoot '..\..\exports\fov-run'
-$lock = 'E:\Projetos\opti_rr_dlss5\gpu-timing.lock'
+$lock = Join-Path $PSScriptRoot '..\..\..\gpu-timing.lock'
 $stream = $null
 for ($i = 0; -not $stream; ++$i) {
     try { $stream = [System.IO.File]::Open($lock, 'CreateNew', 'Write', 'None') }

@@ -1,9 +1,11 @@
-# build-kit2.ps1 <release dir> <diag runtime dir> <fix runtime dir> <kit 1 reference dir> <kit 2 reference dir> <kit dir>
+# build-kit2.ps1 <release dir> <diag runtime dir> <fix runtime dir> <kit 1 reference dir> <kit 2 reference dir> <kit dir> <test image>
 # Lays kit 2 out in <kit dir>\OpenNR-RX7000-diag2: the released 0.5.8 DLL and RDNA3 shaders (<release dir>\main and
 # \rdna3, the HF zips unpacked), 0.5.8 with the stage dump (rdiag), the fixed DLL, kit 1's picture references for
 # kit 2's sizes (sizes2.ps1), the clean references (make-refs2.ps1) and the tools (..\rx7000-diag\build-tools.cmd).
-param([string]$release, [string]$diag, [string]$fix, [string]$reference, [string]$reference2, [string]$kitRoot)
+param([string]$release, [string]$diag, [string]$fix, [string]$reference, [string]$reference2, [string]$kitRoot,
+      [string]$image)
 $ErrorActionPreference = 'Stop'
+$image = (Resolve-Path $image).Path
 . (Join-Path $PSScriptRoot 'sizes2.ps1')
 $kit = Join-Path $kitRoot 'OpenNR-RX7000-diag2'
 $f = Join-Path $kit 'files'
@@ -26,6 +28,6 @@ foreach ($c in $Runs) {
 if ($LASTEXITCODE) { throw 'tools build failed' }
 Remove-Item "$f\pipecheck.exe"
 Copy-Item "$PSScriptRoot\kit2.ps1", "$PSScriptRoot\sizes2.ps1" "$f\"
-Copy-Item 'E:\Projetos\opti_rr_dlss5\arrumar_cor\original_sem_nr.png' "$f\test.png"
+Copy-Item $image "$f\test.png"
 Copy-Item "$PSScriptRoot\run-test.bat", "$PSScriptRoot\README.txt" "$kit\"
 'kit laid out in ' + $kit

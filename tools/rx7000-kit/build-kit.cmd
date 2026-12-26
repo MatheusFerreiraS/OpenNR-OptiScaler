@@ -1,6 +1,8 @@
 @echo off
-rem build-kit.cmd: the tools and the runtime's files into exports\rx7000-kit\OpenNR-RX7000-test\files (references: make-refs.cmd).
+rem build-kit.cmd <test image>: the tools and the runtime's files into exports\rx7000-kit\OpenNR-RX7000-test\files (references: make-refs.cmd).
 setlocal
+set "IMAGE=%~f1"
+if not exist "%~f1" echo pass the test image& exit /b 1
 call "C:\Program Files\Microsoft Visual Studio\18\Community\VC\Auxiliary\Build\vcvarsall.bat" x64 -vcvars_ver=14.44 >nul || exit /b 1
 cd /d %~dp0
 set "VK=C:\VulkanSDK\1.4.357.0"
@@ -21,7 +23,7 @@ for %%s in (acc32 acc16 fraga fragb halves kswap) do "%GLSLANG%" --target-env vu
 copy /y "%RT%\MochizukiNrRuntime.dll" "%F%\" >nul || exit /b 1
 robocopy "%RT%\dlssnr-amd\shaders-rdna3" "%F%\dlssnr-amd\shaders-rdna3" /e /purge /njh /njs /nfl /ndl >nul
 robocopy "%RT%\dlssnr-amd\shaders\renodx" "%F%\dlssnr-amd\shaders\renodx" /e /purge /njh /njs /nfl /ndl >nul
-copy /y E:\Projetos\opti_rr_dlss5\arrumar_cor\original_sem_nr.png "%F%\test.png" >nul || exit /b 1
+copy /y "%IMAGE%" "%F%\test.png" >nul || exit /b 1
 copy /y kit.ps1 "%F%\" >nul || exit /b 1
 copy /y run-test.bat "%KIT%\" >nul || exit /b 1
 copy /y README.txt "%KIT%\" >nul || exit /b 1

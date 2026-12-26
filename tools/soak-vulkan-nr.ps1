@@ -9,7 +9,7 @@
 param(
     [int]$Minutes = 40,
     [string[]]$Scenarios = @('4x-menu-cycle', '4x-menu', '3x-cycle', '3x'),
-    [string]$GpuLock = 'E:\Projetos\opti_rr_dlss5\wt\locks\gpu'
+    [string]$GpuLock = (Join-Path $PSScriptRoot '..\..\wt\locks\gpu')
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
