@@ -156,7 +156,7 @@ class CommandListProxy final : public ID3D12GraphicsCommandList10, public ILogic
         if (!ppv)
             return E_POINTER;
         *ppv = nullptr;
-        NativeScope native;
+        NativeScope native(logical.Producer());
         // COM identity: IUnknown / list IIDs / our logical face stay on the proxy.
         if (riid == IID_IUnknown || riid == __uuidof(ID3D12Object) || riid == __uuidof(ID3D12DeviceChild) ||
             riid == __uuidof(ID3D12CommandList) || riid == __uuidof(ID3D12GraphicsCommandList) ||
@@ -281,7 +281,7 @@ class CommandListProxy final : public ID3D12GraphicsCommandList10, public ILogic
     }
     HRESULT STDMETHODCALLTYPE SplitSegments() override
     {
-        NativeScope native;
+        NativeScope native(logical.Producer());
         if (IsSplitIneligible())
             return HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
         const char* why = nullptr;

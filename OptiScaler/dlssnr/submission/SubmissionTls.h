@@ -16,14 +16,15 @@ struct SuppressProxyWrap
     SuppressProxyWrap& operator=(const SuppressProxyWrap&) = delete;
 };
 
-// While non-zero, the calls this thread makes on a list go to the list itself, not to the recording of an adopted one
-// (LiveLists.h).
-inline thread_local int g_nativeCalls = 0;
+// The list whose recording this thread is running: the calls made on it meanwhile go to the list itself. Those on any
+// other adopted list (LiveLists.h) still go to that list's recording: a hook of ours may close one of them there.
+inline thread_local const void* g_nativeList = nullptr;
 
 struct NativeScope
 {
-    NativeScope() { ++g_nativeCalls; }
-    ~NativeScope() { --g_nativeCalls; }
+    const void* const outer = g_nativeList;
+    explicit NativeScope(const void* list) { g_nativeList = list; }
+    ~NativeScope() { g_nativeList = outer; }
     NativeScope(const NativeScope&) = delete;
     NativeScope& operator=(const NativeScope&) = delete;
 };

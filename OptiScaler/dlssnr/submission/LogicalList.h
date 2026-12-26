@@ -201,7 +201,7 @@ class LogicalList
 
     HRESULT Split()
     {
-        NativeScope native;
+        NativeScope native(producer);
         if (phase != Phase::RecordingProducer || !device || !producer)
             return E_UNEXPECTED;
         // Allocate before closing the producer: allocation failure must leave recording usable.
@@ -234,7 +234,7 @@ class LogicalList
 
     HRESULT Close()
     {
-        NativeScope native;
+        NativeScope native(producer);
         ID3D12GraphicsCommandList* cur = Current();
         if (!cur)
             return phase == Phase::Closed ? S_OK : E_UNEXPECTED;
@@ -306,7 +306,7 @@ class LogicalList
         // Still recording: cannot Reset (matches "must be closed" spirit).
         if (phase == Phase::RecordingProducer || phase == Phase::RecordingContinuation)
             return E_UNEXPECTED;
-        NativeScope native;
+        NativeScope native(producer);
         // A rejected Reset must preserve the closed generation (including its continuation).
         const HRESULT hr = producer->Reset(alloc, initial);
         if (FAILED(hr))

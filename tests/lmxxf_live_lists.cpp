@@ -225,13 +225,35 @@ int main(int argc, char** argv)
         Must(Logical(open.list)->QueryInterface(IID_PPV_ARGS(&again)), "QueryInterface");
         Must(open.list->QueryInterface(IID_PPV_ARGS(&face)), "QueryInterface");
         {
-            NativeScope native;
+            NativeScope native(open.list);
             Must(open.list->QueryInterface(IID_PPV_ARGS(&own)), "QueryInterface");
         }
         Check(again == open.list && face == own, "its interfaces are the native list's");
         again->Release();
         own->Release();
         face->Release();
+
+        // Closed by a hook of ours inside a call on another list, as HUDFix does with the frame generation's list
+        {
+            ID3D12CommandAllocator* alloc = nullptr;
+            ID3D12GraphicsCommandList* inner = nullptr;
+            Must(device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&alloc)), "allocator");
+            Must(device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, alloc, nullptr, IID_PPV_ARGS(&inner)),
+                 "list");
+            bool closed = Logical(inner);
+            for (int i = 0; i < 3; ++i)
+            {
+                {
+                    NativeScope outer(open.list);
+                    closed = SUCCEEDED(inner->Close()) && closed;
+                }
+                closed = SUCCEEDED(alloc->Reset()) && SUCCEEDED(inner->Reset(alloc, nullptr)) && closed;
+            }
+            closed = SUCCEEDED(inner->Close()) && closed;
+            Check(closed, "a list closed inside a call on another one is reset again");
+            inner->Release();
+            alloc->Release();
+        }
 
         // State set before the cut reaches the second half; ClearState and a refused split
         const D3D12_VIEWPORT viewport { 0, 0, 64, 64, 0, 1 };

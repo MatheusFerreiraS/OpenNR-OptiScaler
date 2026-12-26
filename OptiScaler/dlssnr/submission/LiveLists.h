@@ -125,10 +125,10 @@ template <size_t Slot, class I, class R, class... A, R (STDMETHODCALLTYPE I::*Me
 {
     static R STDMETHODCALLTYPE Call(List* self, A... a)
     {
-        if (!g_nativeCalls)
+        if (self != g_nativeList)
             if (CommandListProxy* proxy = Find(self))
             {
-                NativeScope native;
+                NativeScope native(self);
                 return (proxy->*Method)(a...);
             }
         return reinterpret_cast<R(STDMETHODCALLTYPE*)(List*, A...)>(g_native[Slot])(self, a...);
@@ -138,7 +138,7 @@ template <size_t Slot, class I, class R, class... A, R (STDMETHODCALLTYPE I::*Me
 inline HRESULT STDMETHODCALLTYPE Reset(List* self, ID3D12CommandAllocator* alloc, ID3D12PipelineState* initial)
 {
     const HRESULT hr = Entry<10, &List::Reset>::Call(self, alloc, initial);
-    if (SUCCEEDED(hr) && !g_nativeCalls && Wanted(self->GetType()) && !Find(self))
+    if (SUCCEEDED(hr) && !g_nativeList && Wanted(self->GetType()) && !Find(self))
         Adopt(self, alloc, initial);
     return hr;
 }
@@ -162,7 +162,7 @@ inline HRESULT STDMETHODCALLTYPE CreateCommandList(ID3D12Device* device, UINT no
 
 inline HRESULT STDMETHODCALLTYPE QueryInterface(List* self, REFIID riid, void** out)
 {
-    if (!g_nativeCalls && out)
+    if (self != g_nativeList && out)
         if (CommandListProxy* proxy = Find(self))
             return proxy->QueryInterface(riid, out);
     return reinterpret_cast<decltype(&QueryInterface)>(g_native[0])(self, riid, out);
