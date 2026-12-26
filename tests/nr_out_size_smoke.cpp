@@ -297,7 +297,7 @@ int main(int argc, char** argv)
         }
 
         std::vector<float> shot[3];
-        int fi = 0;
+        int fi = 0, resetAt = 0;
         auto run = [&](double secs, std::vector<float>& keep, bool nr = true)
         {
             const ULONGLONG end = GetTickCount64() + ULONGLONG(secs * 1000);
@@ -314,7 +314,7 @@ int main(int argc, char** argv)
                 p->Set(NVSDK_NGX_Parameter_Jitter_Offset_Y, 0.0f);
                 p->Set(NVSDK_NGX_Parameter_MV_Scale_X, 1.0f);
                 p->Set(NVSDK_NGX_Parameter_MV_Scale_Y, 1.0f);
-                p->Set(NVSDK_NGX_Parameter_Reset, fi == 0 ? 1 : 0);
+                p->Set(NVSDK_NGX_Parameter_Reset, fi == resetAt ? 1 : 0);
                 p->Set(NVSDK_NGX_Parameter_DLSS_Render_Subrect_Dimensions_Width, sw);
                 p->Set(NVSDK_NGX_Parameter_DLSS_Render_Subrect_Dimensions_Height, sh);
                 p->Set(NVSDK_NGX_Parameter_DLSS_Pre_Exposure, 1.0f);
@@ -387,6 +387,7 @@ int main(int argc, char** argv)
         if (live)
         {
             SetOptiConfig(opti, L"DlssNrEnabled", false);
+            resetAt = fi; // the upscaler's history holds NR's picture when NR runs before it
             run(1, off[1], false);
             printf("%s: mean luminance change by NR %.5f, back off %.5f\n",
                    difference(off[0], shot[0]) > 0.0005 && difference(off[0], off[1]) < 0.0005 ? "PASS" : "FAIL",
