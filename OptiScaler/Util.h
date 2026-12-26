@@ -82,6 +82,10 @@ template <class T> T* BehindReShade(T* pObject)
 }
 void GetDeviceRemovedReason(ID3D11Device* pDevice);
 void GetDeviceRemovedReason(ID3D12Device* pDevice);
+
+// For the device removed report: when the device was made, and the last features created and released
+void NoteDevice(ID3D12Device* pDevice);
+void NoteFeature(std::string what);
 void LogDred(ID3D12Device* pDevice);
 void EnableD3D12FaultDiagnostics();
 void LoadProxyLibrary(const std::wstring& name, const std::wstring& optiPath, const std::wstring& overridePath,

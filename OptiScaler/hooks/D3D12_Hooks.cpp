@@ -3122,6 +3122,7 @@ static void HookToDevice(ID3D12Device* InDevice)
     if (InDevice != lastReleaseDevice)
     {
         lastReleaseDevice = InDevice;
+        Util::NoteDevice(InDevice);
 
         ID3D12Device* realDevice = nullptr;
         Util::CheckForRealObject(__FUNCTION__, InDevice, (IUnknown**) &realDevice);

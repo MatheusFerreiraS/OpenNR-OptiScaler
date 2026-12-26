@@ -40,6 +40,23 @@
 static auto& Dx12Contexts = *new ankerl::unordered_dense::map<unsigned int, ContextData<IFeature_Dx12>>;
 static std::unordered_map<unsigned int, NVSDK_NGX_Feature> HandleToFeature;
 
+static void RememberFeature(unsigned int handleId, NVSDK_NGX_Feature feature, const NVSDK_NGX_Parameter* parameters)
+{
+    HandleToFeature[handleId] = feature;
+
+    unsigned int width = 0, height = 0, outWidth = 0, outHeight = 0;
+    if (parameters != nullptr)
+    {
+        parameters->Get(NVSDK_NGX_Parameter_Width, &width);
+        parameters->Get(NVSDK_NGX_Parameter_Height, &height);
+        parameters->Get(NVSDK_NGX_Parameter_OutWidth, &outWidth);
+        parameters->Get(NVSDK_NGX_Parameter_OutHeight, &outHeight);
+    }
+
+    Util::NoteFeature(std::format("feature {} created, handle {}, {}x{} -> {}x{}", (int) feature, handleId, width,
+                                  height, outWidth, outHeight));
+}
+
 static ID3D12Device* D3D12Device = nullptr;
 
 static bool IsSoftwareDevice(ID3D12Device* device)
@@ -941,7 +958,7 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_CreateFeature(ID3D12GraphicsComma
         if (*OutHandle)
         {
             LOG_INFO("Created modded DLSSG feature with HandleId: {}", (*OutHandle)->Id);
-            HandleToFeature[(*OutHandle)->Id] = InFeatureID;
+            RememberFeature((*OutHandle)->Id, InFeatureID, InParameters);
         }
 
         return res;
@@ -961,7 +978,7 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_CreateFeature(ID3D12GraphicsComma
             if (*OutHandle)
             {
                 LOG_INFO("Native CreateFeature success, HandleId: {}", (*OutHandle)->Id);
-                HandleToFeature[(*OutHandle)->Id] = InFeatureID;
+                RememberFeature((*OutHandle)->Id, InFeatureID, InParameters);
             }
             else
             {
@@ -979,7 +996,7 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_CreateFeature(ID3D12GraphicsComma
     auto tryResult = TryCreateOptiFeature(InCmdList, InFeatureID, InParameters, OutHandle);
 
     if (tryResult == NVSDK_NGX_Result_Success)
-        HandleToFeature[(*OutHandle)->Id] = InFeatureID;
+        RememberFeature((*OutHandle)->Id, InFeatureID, InParameters);
 
     return tryResult;
 }
@@ -1015,7 +1032,10 @@ NVSDK_NGX_API NVSDK_NGX_Result NVSDK_NGX_D3D12_ReleaseFeature(NVSDK_NGX_Handle* 
     }
 
     if (!shutdown)
+    {
         LOG_INFO("releasing feature with id {0}", handleId);
+        Util::NoteFeature(std::format("handle {} released", handleId));
+    }
 
     // OptiScaler handles start after this offset. If it's outside this range, it doesn't belong to OptiScaler.
     if (handleId < DLSS_MOD_ID_OFFSET)

@@ -8,6 +8,8 @@
 #include <proxies/D3D12_Proxy.h>
 
 #include <atomic>
+#include <deque>
+#include <mutex>
 #include <shlobj.h>
 #include <cwctype>
 #include <queue>
@@ -1096,9 +1098,53 @@ static void ReportD3D12Fault(ID3D12Device* device, HRESULT reason)
     dred->Release();
 }
 
+// {6B0E1C52-9A0F-4C1D-8B77-2F4B6D1E90A3}
+static constexpr GUID DeviceTickGuid = { 0x6b0e1c52, 0x9a0f, 0x4c1d, { 0x8b, 0x77, 0x2f, 0x4b, 0x6d, 0x1e, 0x90, 0xa3 } };
+static std::mutex featureNotesMutex;
+static std::deque<std::pair<ULONGLONG, std::string>> featureNotes;
+
+void Util::NoteDevice(ID3D12Device* pDevice)
+{
+    ULONGLONG tick = 0;
+    UINT size = sizeof(tick);
+    if (SUCCEEDED(pDevice->GetPrivateData(DeviceTickGuid, &size, &tick)))
+        return;
+
+    tick = GetTickCount64();
+    pDevice->SetPrivateData(DeviceTickGuid, sizeof(tick), &tick);
+}
+
+void Util::NoteFeature(std::string what)
+{
+    std::scoped_lock lock(featureNotesMutex);
+    featureNotes.emplace_back(GetTickCount64(), std::move(what));
+    if (featureNotes.size() > 8)
+        featureNotes.pop_front();
+}
+
+// Once per process
+static void LogBeforeRemoval(ID3D12Device* device)
+{
+    static std::atomic<bool> logged { false };
+    if (logged.exchange(true))
+        return;
+
+    const auto now = GetTickCount64();
+    ULONGLONG tick = 0;
+    UINT size = sizeof(tick);
+    if (SUCCEEDED(device->GetPrivateData(DeviceTickGuid, &size, &tick)))
+        LOG_ERROR("Device {:X} was made {:.1f} s ago", (size_t) device, (now - tick) / 1000.0);
+
+    std::scoped_lock lock(featureNotesMutex);
+    for (const auto& [when, what] : featureNotes)
+        LOG_ERROR("{:.1f} s ago: {}", (now - when) / 1000.0, what);
+}
+
 void Util::GetDeviceRemovedReason(ID3D12Device* pDevice)
 {
     auto reason = pDevice->GetDeviceRemovedReason();
+    if (FAILED(reason))
+        LogBeforeRemoval(pDevice);
     ReportD3D12Fault(pDevice, reason);
 
     switch (reason)

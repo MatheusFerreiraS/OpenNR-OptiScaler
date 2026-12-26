@@ -9,6 +9,8 @@
 #include <cstdio>
 #include <cstdint>
 
+void LogCrash(DWORD code, const void* address); // Logger.cpp
+
 extern "C" IMAGE_DOS_HEADER __ImageBase;
 
 namespace dlssnr
@@ -123,6 +125,7 @@ static LONG WINAPI OnException(EXCEPTION_POINTERS* ptrs)
         return EXCEPTION_CONTINUE_SEARCH;
     if (_InterlockedCompareExchange(&s_taken, 1, 0) != 0)
         return EXCEPTION_CONTINUE_SEARCH;
+    LogCrash(code, reinterpret_cast<const void*>(pc));
     WriteStackText(ptrs);
     WriteDump(ptrs);
     return EXCEPTION_CONTINUE_SEARCH;
