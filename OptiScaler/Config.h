@@ -1325,7 +1325,6 @@ class Config
     // L and M: the history kept in textures read through the hardware sampler; RX 9000 with the fast history filter
     // (HistoryFilter false) on D3D12, elsewhere the runtime keeps it in buffers. Not in the menu; false only for diagnosis
     CustomOptional<bool> OpenSrHistoryTexture { true };
-    CustomOptional<bool> OpenSrAco { true };
     // diagnostics: the colour the game gives the upscaler, copied over the bottom left of the output
     CustomOptional<bool> OpenSrShowInput { false };
 

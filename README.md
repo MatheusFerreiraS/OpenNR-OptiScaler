@@ -65,8 +65,8 @@ or downloaded by the installer.
 - **NR before upscaling, or on the final image** in games without an upscaler (D3D9, D3D11, D3D12, Vulkan, OpenGL).
 - **OpenSR**: our own DLSS Super Resolution runtime (GPL-3.0-or-later), presets K, L and M built from the game's
   `nvngx_dlss.dll` 310.5 or newer (310.2 and 310.3 carry K alone). D3D12 games. In Vulkan games it is experimental, only with
-  `[OpenSR] Enabled=true`, and tried in one game (Red Dead Redemption 2). On RX 9000 cards in D3D12 games on
-  Windows it runs TheAutomatic's ACO kernels (`Aco`). Off by default; settings in `[OpenSR]`.
+  `[OpenSR] Enabled=true`, and tried in one game (Red Dead Redemption 2). Off by default;
+  settings in `[OpenSR]`.
 - **OpenFG**: our own DLSS Frame Generation runtime (GPL-3.0-or-later), built from the game's `nvngx_dlssg.dll`, up to
   6X (`FGOutput=openfg`). Settings beside `FGOutput` in `[FrameGen]`; D3D11 through the D3D12 bridge, Vulkan (on the
   game's own swapchain with `OpenFGVulkanNative`), final image and 32-bit games are experimental and off by default.
