@@ -1906,7 +1906,11 @@ void IFeature_VkwDx12::ReleaseSharedResources()
         DeferredRelease::Release(Dx12CommandAllocator[i]);
     }
 
-    DeferredRelease::Release(Dx12CommandQueue);
+    // NeuralHub 0.8.0 still signals the queue of the last feature when the next one starts
+    if (State::Instance().NeuralHubArmOk)
+        Dx12CommandQueue = nullptr;
+    else
+        DeferredRelease::Release(Dx12CommandQueue);
     DeferredRelease::Release(Dx12Fence);
 
     // The fence can still signal it if the wait above timed out
