@@ -35,6 +35,7 @@ std::string s_reason;
 std::string s_blocked;
 std::wstring s_dlssPath;
 std::string s_dlssShown;
+std::string s_onlyK;
 void* s_infoContext = nullptr;
 
 std::string RuntimeError()
@@ -385,6 +386,27 @@ uint32_t PresetFromConfig()
     return _stricmp(preset.c_str(), "M") == 0 ? OSR_PRESET_M : _stricmp(preset.c_str(), "L") == 0 ? OSR_PRESET_L : OSR_PRESET_K;
 }
 
+bool FallToK(uint32_t preset)
+{
+    std::lock_guard lock(s_mutex);
+    const auto error = RuntimeError();
+    if (preset == OSR_PRESET_K || error.find("were not found in this file") == std::string::npos)
+        return false;
+    s_onlyK = Util::GetFileVersionString(s_dlssPath);
+    if (s_onlyK.empty())
+        s_onlyK = "?";
+    Config::Instance()->OpenSrPreset.set_volatile_value("K");
+    LOG_WARN("OpenSR: {}: this nvngx_dlss.dll ({}) has preset K only, L and M need 310.5.3 or newer. Running K", error,
+             s_onlyK);
+    return true;
+}
+
+std::string OnlyK()
+{
+    std::lock_guard lock(s_mutex);
+    return s_onlyK;
+}
+
 const OsrApi2* Api2()
 {
     std::lock_guard lock(s_mutex);
@@ -488,12 +510,11 @@ bool OpenSrFeatureDx12::InitInternal(ID3D12GraphicsCommandList* InCommandList, N
     }
 
     const auto dlss = OpenSr::DlssPath();
-    const uint32_t preset = OpenSr::PresetFromConfig();
-    _preset = preset;
+    _preset = OpenSr::PresetFromConfig();
 
     OsrCreateInfo info {};
     info.size = sizeof(info);
-    info.preset = preset;
+    info.preset = _preset;
     info.backend = OSR_BACKEND_D3D12;
     info.d3d12_device = Device;
     info.max_render_width = _maxRenderWidth;
@@ -535,6 +556,12 @@ bool OpenSrFeatureDx12::InitInternal(ID3D12GraphicsCommandList* InCommandList, N
         }
         rc = s_api.Create(&info, &_context);
 
+        if (rc != OSR_OK && OpenSr::FallToK(_preset))
+        {
+            info.preset = _preset = OSR_PRESET_K;
+            rc = s_api.Create(&info, &_context);
+        }
+
         // Output Scaling's target may not fit in memory: the display's size then
         if (rc != OSR_OK && TargetWidth() > DisplayWidth() && SUCCEEDED(Device->GetDeviceRemovedReason()))
         {
@@ -555,7 +582,7 @@ bool OpenSrFeatureDx12::InitInternal(ID3D12GraphicsCommandList* InCommandList, N
         const auto error = RuntimeError();
         LOG_ERROR("OpenSR: Create rc={}: {}", rc, error);
         // A preset the runtime does not build is the INI's choice, not a broken runtime
-        if (!(rc == OSR_INVALID_ARGUMENT && preset != OSR_PRESET_K))
+        if (!(rc == OSR_INVALID_ARGUMENT && _preset != OSR_PRESET_K))
             OpenSr::Block(std::format("Create failed ({})", error));
         _context = nullptr;
         return false;
@@ -572,7 +599,7 @@ bool OpenSrFeatureDx12::InitInternal(ID3D12GraphicsCommandList* InCommandList, N
 
     LOG_INFO("OpenSR: created, preset {}, render {}x{} -> output {}x{} (display {}x{}), colour {}, depth {}, MV {} {}, "
              "exposure {}, weights from {}",
-             preset == OSR_PRESET_M ? "M" : preset == OSR_PRESET_L ? "L" : "K", _maxRenderWidth, _maxRenderHeight,
+             _preset == OSR_PRESET_M ? "M" : _preset == OSR_PRESET_L ? "L" : "K", _maxRenderWidth, _maxRenderHeight,
              TargetWidth(), TargetHeight(), DisplayWidth(), DisplayHeight(), IsHdr() ? "HDR" : "LDR",
              DepthInverted() ? "reversed Z" : "standard Z", LowResMV() ? "render-size" : "display-size",
              JitteredMV() ? "jittered" : "not jittered", OsrAutoExposure() ? "auto" : "the game's texture",

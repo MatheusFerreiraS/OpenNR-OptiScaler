@@ -1884,6 +1884,7 @@
 { "This game supplies no exposure -- paper white is in use. Try the scan instead.", "這款遊戲沒有提供曝光 -- 正在使用紙白。可以改試掃描。" },
 { "This is where the fun begins...", "好戲現在才開始..." },
 { "This isn't the resolution you're looking for", "這不是你要找的解析度" },
+{ "This nvngx_dlss.dll (%s) has preset K only.\nL and M need version 310.5.3 or newer.", "此 nvngx_dlss.dll（%s）只有預設 K。\nL 和 M 需要 310.5.3 或更新版本。" },
 { "This route runs NR before the upscaler.", "此路線在升頻器之前執行 NR。" },
 { "This upscaler belongs in a museum!", "這個升頻器應該放進博物館！" },
 { "This upscaler can't denoise.\nWith DLSSD on in the game, image may look grainy or noisy.", "這個升頻器無法降噪。\n遊戲中開啟 DLSSD 時，畫面可能有顆粒感或雜訊。" },

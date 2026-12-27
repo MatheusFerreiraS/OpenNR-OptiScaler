@@ -4581,8 +4581,15 @@ void MenuCommon::RenderUpscalerPicker(RenderMenuContext& ctx)
     }
 
     // Ray reconstruction's upscaler can be picked before the game starts it, shown for games that look for it
+    // and OpenRR does not take by itself
+    auto openRrTakes = [&]
+    {
+        std::string reason;
+        return primaryGpu.vendorId != VendorId::Nvidia && !Nvngx_RR::Regular().has_value() &&
+               (state.api == DX12 ? OpenNrRr::Checked() && OpenNrRrOffered(&reason) : OpenNrRrOfferedVk(&reason));
+    };
     if (!rayReconstruction && state.rrRequested && config->RRAllowRegularUpscalers.value_or_default() &&
-        (state.api == DX12 || state.api == Vulkan))
+        (state.api == DX12 || state.api == Vulkan) && !openRrTakes())
     {
         ImGui::PushItemWidth(150.0f * menuResScale);
         RenderRROfferCombo(state.api);
@@ -4760,6 +4767,14 @@ void MenuCommon::RenderOpenSrPresetCombo(RenderMenuContext& ctx)
                 "Switching rebuilds OpenSR in place: a short hitch, a few seconds the first time a preset\n"
                 "runs (its kernels are built), and the image starts over without history.\n"
                 "Saved with the INI for the next launch.");
+
+    if (const auto version = OpenSr::OnlyK(); !version.empty())
+    {
+        ImGui::PushStyleColor(ImGuiCol_Text, StatusWarn());
+        ImGui::TextWrapped("This nvngx_dlss.dll (%s) has preset K only.\nL and M need version 310.5.3 or newer.",
+                           version.c_str());
+        ImGui::PopStyleColor();
+    }
 }
 
 void MenuCommon::RenderActiveUpscalerSettings(RenderMenuContext& ctx)

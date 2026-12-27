@@ -1884,6 +1884,7 @@
 { "This game supplies no exposure -- paper white is in use. Try the scan instead.", "Acest joc nu furnizează nicio expunere -- se folosește paper white. Încearcă în schimb scanarea." },
 { "This is where the fun begins...", "Aici începe distracția..." },
 { "This isn't the resolution you're looking for", "Asta nu e rezoluția pe care o cauți" },
+{ "This nvngx_dlss.dll (%s) has preset K only.\nL and M need version 310.5.3 or newer.", "Acest nvngx_dlss.dll (%s) are doar presetul K.\nL și M au nevoie de versiunea 310.5.3 sau mai nouă." },
 { "This route runs NR before the upscaler.", "Această rută rulează NR înainte de upscaler." },
 { "This upscaler belongs in a museum!", "Upscalerul ăsta își are locul într-un muzeu!" },
 { "This upscaler can't denoise.\nWith DLSSD on in the game, image may look grainy or noisy.", "Acest upscaler nu face denoise.\nCu DLSSD pornit în joc, imaginea poate arăta granulată sau zgomotoasă." },

@@ -1884,6 +1884,7 @@
 { "This game supplies no exposure -- paper white is in use. Try the scan instead.", "Šis žaidimas neteikia ekspozicijos -- naudojamas paper white. Vietoj to išbandykite skenavimą." },
 { "This is where the fun begins...", "Čia ir prasideda linksmybės..." },
 { "This isn't the resolution you're looking for", "Tai ne ta raiška, kurios ieškote" },
+{ "This nvngx_dlss.dll (%s) has preset K only.\nL and M need version 310.5.3 or newer.", "Šis nvngx_dlss.dll (%s) turi tik K preset.\nL ir M reikia 310.5.3 ar naujesnės versijos." },
 { "This route runs NR before the upscaler.", "Šis kelias vykdo NR prieš upscalerį." },
 { "This upscaler belongs in a museum!", "Šio upscalerio vieta muziejuje!" },
 { "This upscaler can't denoise.\nWith DLSSD on in the game, image may look grainy or noisy.", "Šis upscaleris negali pašalinti triukšmo.\nKai žaidime įjungtas DLSSD, vaizdas gali atrodyti grūdėtas ar triukšmingas." },

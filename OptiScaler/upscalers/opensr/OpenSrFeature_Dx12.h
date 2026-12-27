@@ -29,6 +29,10 @@ std::wstring DlssPath();
 std::string DlssShown();
 // The preset asked for in the INI ([OpenSR] Preset) or picked in the menu.
 uint32_t PresetFromConfig();
+// A Create of L or M refused because the nvngx_dlss.dll has none of its weights (before 310.5.3): true, and the preset is
+// K from here on, the INI's kept. OnlyK is that file's version, for the menu; empty while no preset was refused.
+bool FallToK(uint32_t preset);
+std::string OnlyK();
 // The runtime's Vulkan host table (ABI 2): null when OpenSrRuntime.dll has none or did not load.
 const OsrApi2* Api2();
 // The runtime's last error message.

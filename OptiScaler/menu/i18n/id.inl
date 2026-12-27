@@ -1884,6 +1884,7 @@
 { "This game supplies no exposure -- paper white is in use. Try the scan instead.", "Game ini tidak menyediakan exposure -- paper white sedang dipakai. Coba scan saja." },
 { "This is where the fun begins...", "Di sinilah keseruannya dimulai..." },
 { "This isn't the resolution you're looking for", "Ini bukan resolusi yang Anda cari" },
+{ "This nvngx_dlss.dll (%s) has preset K only.\nL and M need version 310.5.3 or newer.", "nvngx_dlss.dll ini (%s) hanya punya preset K.\nL dan M perlu versi 310.5.3 atau lebih baru." },
 { "This route runs NR before the upscaler.", "Rute ini menjalankan NR sebelum upscaler." },
 { "This upscaler belongs in a museum!", "Upscaler ini pantasnya di museum!" },
 { "This upscaler can't denoise.\nWith DLSSD on in the game, image may look grainy or noisy.", "Upscaler ini tidak bisa men-denoise.\nDengan DLSSD aktif di game, gambar bisa terlihat berbintik atau ber-noise." },

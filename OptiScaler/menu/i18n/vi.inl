@@ -1884,6 +1884,7 @@
 { "This game supplies no exposure -- paper white is in use. Try the scan instead.", "Game này không cung cấp exposure -- đang dùng paper white. Hãy thử bộ quét." },
 { "This is where the fun begins...", "Cuộc vui bắt đầu từ đây..." },
 { "This isn't the resolution you're looking for", "Đây không phải độ phân giải bạn đang tìm" },
+{ "This nvngx_dlss.dll (%s) has preset K only.\nL and M need version 310.5.3 or newer.", "nvngx_dlss.dll này (%s) chỉ có preset K.\nL và M cần phiên bản 310.5.3 trở lên." },
 { "This route runs NR before the upscaler.", "Tuyến này chạy NR trước upscaler." },
 { "This upscaler belongs in a museum!", "Upscaler này phải nằm trong viện bảo tàng!" },
 { "This upscaler can't denoise.\nWith DLSSD on in the game, image may look grainy or noisy.", "Upscaler này không khử nhiễu được.\nKhi DLSSD bật trong game, ảnh có thể bị sạn hoặc nhiễu." },

@@ -1884,6 +1884,7 @@
 { "This game supplies no exposure -- paper white is in use. Try the scan instead.", "このゲームは露出を渡していません -- ペーパーホワイトを使用中。代わりにスキャンを試してください。" },
 { "This is where the fun begins...", "ここからが面白いところだ..." },
 { "This isn't the resolution you're looking for", "お前たちの探している解像度ではない" },
+{ "This nvngx_dlss.dll (%s) has preset K only.\nL and M need version 310.5.3 or newer.", "この nvngx_dlss.dll (%s) にはプリセット K しかありません。\nL と M には 310.5.3 以降が必要です。" },
 { "This route runs NR before the upscaler.", "この経路では、NR はアップスケーラーの前で動きます。" },
 { "This upscaler belongs in a museum!", "このアップスケーラーは博物館にあるべきだ！" },
 { "This upscaler can't denoise.\nWith DLSSD on in the game, image may look grainy or noisy.", "このアップスケーラーはデノイズできません。\nゲームで DLSSD がオンだと、画像がざらついたりノイズが出たりすることがあります。" },

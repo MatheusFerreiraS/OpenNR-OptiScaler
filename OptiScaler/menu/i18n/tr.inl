@@ -1884,6 +1884,7 @@
 { "This game supplies no exposure -- paper white is in use. Try the scan instead.", "Bu oyun pozlama vermiyor -- paper white kullanılıyor. Bunun yerine taramayı deneyin." },
 { "This is where the fun begins...", "Eğlence şimdi başlıyor..." },
 { "This isn't the resolution you're looking for", "Aradığınız çözünürlük bu değil" },
+{ "This nvngx_dlss.dll (%s) has preset K only.\nL and M need version 310.5.3 or newer.", "Bu nvngx_dlss.dll (%s) yalnızca K presetini içeriyor.\nL ve M için 310.5.3 veya daha yeni sürüm gerekir." },
 { "This route runs NR before the upscaler.", "Bu yol NR'yi upscaler'dan önce çalıştırır." },
 { "This upscaler belongs in a museum!", "Bu upscaler'ın yeri müze!" },
 { "This upscaler can't denoise.\nWith DLSSD on in the game, image may look grainy or noisy.", "Bu upscaler denoise yapamaz.\nOyunda DLSSD açıkken görüntü grenli veya gürültülü görünebilir." },

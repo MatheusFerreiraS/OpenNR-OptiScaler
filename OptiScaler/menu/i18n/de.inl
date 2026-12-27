@@ -1884,6 +1884,7 @@
 { "This game supplies no exposure -- paper white is in use. Try the scan instead.", "Dieses Spiel liefert keine Belichtung -- Paper White wird genutzt. Probier stattdessen den Scan." },
 { "This is where the fun begins...", "Jetzt geht der Spaß erst richtig los..." },
 { "This isn't the resolution you're looking for", "Das ist nicht die Auflösung, die du suchst" },
+{ "This nvngx_dlss.dll (%s) has preset K only.\nL and M need version 310.5.3 or newer.", "Diese nvngx_dlss.dll (%s) hat nur Preset K.\nL und M brauchen Version 310.5.3 oder neuer." },
 { "This route runs NR before the upscaler.", "Dieser Weg führt NR vor dem Upscaler aus." },
 { "This upscaler belongs in a museum!", "Dieser Upscaler gehört in ein Museum!" },
 { "This upscaler can't denoise.\nWith DLSSD on in the game, image may look grainy or noisy.", "Dieser Upscaler kann nicht entrauschen.\nIst DLSSD im Spiel an, kann das Bild körnig oder verrauscht aussehen." },

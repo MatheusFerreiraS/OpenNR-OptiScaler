@@ -1884,6 +1884,7 @@
 { "This game supplies no exposure -- paper white is in use. Try the scan instead.", "Tahle hra žádnou expozici nedodává -- používá se paper white. Zkus místo toho sken." },
 { "This is where the fun begins...", "Teď teprve začíná zábava..." },
 { "This isn't the resolution you're looking for", "Tohle není rozlišení, které hledáte" },
+{ "This nvngx_dlss.dll (%s) has preset K only.\nL and M need version 310.5.3 or newer.", "Tento nvngx_dlss.dll (%s) má jen preset K.\nL a M potřebují verzi 310.5.3 nebo novější." },
 { "This route runs NR before the upscaler.", "Tahle cesta spouští NR před upscalerem." },
 { "This upscaler belongs in a museum!", "Tenhle upscaler patří do muzea!" },
 { "This upscaler can't denoise.\nWith DLSSD on in the game, image may look grainy or noisy.", "Tenhle upscaler neumí odšumovat.\nS DLSSD zapnutým ve hře může být obraz zrnitý nebo zašuměný." },

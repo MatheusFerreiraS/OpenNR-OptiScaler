@@ -1885,6 +1885,7 @@
 "This game supplies no exposure -- paper white is in use. Try the scan instead.",
 "This is where the fun begins...",
 "This isn't the resolution you're looking for",
+"This nvngx_dlss.dll (%s) has preset K only.\nL and M need version 310.5.3 or newer.",
 "This route runs NR before the upscaler.",
 "This upscaler belongs in a museum!",
 "This upscaler can't denoise.\nWith DLSSD on in the game, image may look grainy or noisy.",

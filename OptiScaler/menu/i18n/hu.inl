@@ -1884,6 +1884,7 @@
 { "This game supplies no exposure -- paper white is in use. Try the scan instead.", "Ez a játék nem ad expozíciót -- a paper white van használatban. Próbáld inkább a scant." },
 { "This is where the fun begins...", "Itt kezdődik a móka..." },
 { "This isn't the resolution you're looking for", "Ez nem az a felbontás, amit keresel" },
+{ "This nvngx_dlss.dll (%s) has preset K only.\nL and M need version 310.5.3 or newer.", "Ebben az nvngx_dlss.dll-ben (%s) csak a K preset van meg.\nAz L és az M 310.5.3 vagy újabb verziót igényel." },
 { "This route runs NR before the upscaler.", "Ez az útvonal az NR-t a felskálázó előtt futtatja." },
 { "This upscaler belongs in a museum!", "Ennek a felskálázónak múzeumban a helye!" },
 { "This upscaler can't denoise.\nWith DLSSD on in the game, image may look grainy or noisy.", "Ez a felskálázó nem tud zajt szűrni.\nHa a DLSSD be van kapcsolva a játékban, a kép szemcsés vagy zajos lehet." },

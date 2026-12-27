@@ -456,6 +456,12 @@ bool OpenSrFeatureVk::InitInternal(VkCommandBuffer InCmdBuffer, NVSDK_NGX_Parame
         ScopedSkipSpoofingGlobal skipSpoofing {};
         rc = OpenSr::Api2()->v1.Create(&info, &_context);
 
+        if (rc != OSR_OK && OpenSr::FallToK(_preset))
+        {
+            info.preset = _preset = OSR_PRESET_K;
+            rc = OpenSr::Api2()->v1.Create(&info, &_context);
+        }
+
         // Output Scaling's target may not fit in memory: the display's size then
         if (rc != OSR_OK && TargetWidth() > DisplayWidth())
         {

@@ -1884,6 +1884,7 @@
 { "This game supplies no exposure -- paper white is in use. Try the scan instead.", "Ця гра не надає експозиції -- використовується paper white. Спробуйте натомість скан." },
 { "This is where the fun begins...", "Ось тут і починається найцікавіше..." },
 { "This isn't the resolution you're looking for", "Це не та роздільність, яку ви шукаєте" },
+{ "This nvngx_dlss.dll (%s) has preset K only.\nL and M need version 310.5.3 or newer.", "У цьому nvngx_dlss.dll (%s) є лише пресет K.\nДля L і M потрібна версія 310.5.3 або новіша." },
 { "This route runs NR before the upscaler.", "Цей маршрут запускає NR до апскейлера." },
 { "This upscaler belongs in a museum!", "Цьому апскейлеру місце в музеї!" },
 { "This upscaler can't denoise.\nWith DLSSD on in the game, image may look grainy or noisy.", "Цей апскейлер не вміє прибирати шум.\nЗ увімкненим у грі DLSSD зображення може бути зернистим або шумним." },

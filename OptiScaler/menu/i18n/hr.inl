@@ -1884,6 +1884,7 @@
 { "This game supplies no exposure -- paper white is in use. Try the scan instead.", "Ova igra ne daje ekspoziciju -- koristi se paper white. Probaj umjesto toga skeniranje." },
 { "This is where the fun begins...", "Ovdje počinje zabava..." },
 { "This isn't the resolution you're looking for", "Ovo nije rezolucija koju tražiš" },
+{ "This nvngx_dlss.dll (%s) has preset K only.\nL and M need version 310.5.3 or newer.", "Ovaj nvngx_dlss.dll (%s) ima samo preset K.\nL i M trebaju verziju 310.5.3 ili noviju." },
 { "This route runs NR before the upscaler.", "Ovaj put pokreće NR prije upscalera." },
 { "This upscaler belongs in a museum!", "Ovom upscaleru je mjesto u muzeju!" },
 { "This upscaler can't denoise.\nWith DLSSD on in the game, image may look grainy or noisy.", "Ovaj upscaler ne može ukloniti šum.\nUz DLSSD uključen u igri slika može izgledati zrnato ili šumovito." },

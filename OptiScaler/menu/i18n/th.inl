@@ -1884,6 +1884,7 @@
 { "This game supplies no exposure -- paper white is in use. Try the scan instead.", "เกมนี้ไม่ให้ exposure -- กำลังใช้ paper white ลองใช้การสแกนแทน" },
 { "This is where the fun begins...", "ความสนุกเริ่มตรงนี้..." },
 { "This isn't the resolution you're looking for", "นี่ไม่ใช่ความละเอียดที่คุณตามหา" },
+{ "This nvngx_dlss.dll (%s) has preset K only.\nL and M need version 310.5.3 or newer.", "nvngx_dlss.dll นี้ (%s) มีเฉพาะ preset K\nL และ M ต้องใช้เวอร์ชัน 310.5.3 หรือใหม่กว่า" },
 { "This route runs NR before the upscaler.", "เส้นทางนี้รัน NR ก่อน upscaler" },
 { "This upscaler belongs in a museum!", "upscaler ตัวนี้ควรอยู่ในพิพิธภัณฑ์!" },
 { "This upscaler can't denoise.\nWith DLSSD on in the game, image may look grainy or noisy.", "upscaler นี้ denoise ไม่ได้\nเมื่อเปิด DLSSD ในเกม ภาพอาจดูหยาบหรือมี noise" },
