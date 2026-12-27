@@ -1,5 +1,13 @@
 # OpenNR OptiScaler
 
+> **This project has ended.** The last version is 1.0.0, released in December 2026. It still works and can still be
+> downloaded, but nobody maintains it: there will be no fixes and no support for new drivers or games, and issues and
+> pull requests may get no answer.
+>
+> The code is free software under GPL-3.0. Forks are welcome: keep the license and the credits, and use a name of your
+> own. Start with [BUILDING.md](BUILDING.md). See also [KNOWN-ISSUES.md](KNOWN-ISSUES.md) and
+> [FUTURE-DRIVERS.md](FUTURE-DRIVERS.md).
+
 An [OptiScaler](https://github.com/optiscaler/OptiScaler) fork for AMD Radeon cards, part of the OpenNR project. Games
 that ask for DLSS get NVIDIA's DLSS 5 neural rendering (NR) networks and DLSS Ray Reconstruction, run on AMD hardware
 by open and community runtimes. Everything else OptiScaler does (FSR, XeSS, frame generation, spoofing) is still here.
@@ -57,7 +65,8 @@ or downloaded by the installer.
 - **NR before upscaling, or on the final image** in games without an upscaler (D3D9, D3D11, D3D12, Vulkan, OpenGL).
 - **OpenSR**: our own DLSS Super Resolution runtime (GPL-3.0-or-later), presets K, L and M built from the game's
   `nvngx_dlss.dll` 310.5 or newer (310.2 and 310.3 carry K alone). D3D12 games. In Vulkan games it is experimental, only with
-  `[OpenSR] Enabled=true`, and tried in one game (Red Dead Redemption 2). Off by default; settings in `[OpenSR]`.
+  `[OpenSR] Enabled=true`, and tried in one game (Red Dead Redemption 2). On RX 9000 cards in D3D12 games on
+  Windows it runs TheAutomatic's ACO kernels (`Aco`). Off by default; settings in `[OpenSR]`.
 - **OpenFG**: our own DLSS Frame Generation runtime (GPL-3.0-or-later), built from the game's `nvngx_dlssg.dll`, up to
   6X (`FGOutput=openfg`). Settings beside `FGOutput` in `[FrameGen]`; D3D11 through the D3D12 bridge, Vulkan (on the
   game's own swapchain with `OpenFGVulkanNative`), final image and 32-bit games are experimental and off by default.
@@ -72,6 +81,10 @@ or downloaded by the installer.
 - **XeSS multi frame generation** up to 8X on AMD cards (`FGOutput=xefg`).
 - **RenoDX colour composition** after the runtime (`RenoComposition`, off by default) and **person protection**
   (`NrPersonPartition`, off by default).
+- **Before and after**: a line across the picture shows the frame with and without NR (`Compare` in `[DlssNr]`).
+- **Benchmark** in the Insert menu: the time of each part on your card.
+- **Boiling filter** for mochizuki (`MochizukiBoilFilter`, off by default): less shimmer on fine details.
+- **AMD drivers newer than this version**: `DriverPath` in `[OpenNR]` (`auto`, `safe` or `trust`).
 - **Hardware lines in the FPS overlay** (GPU, CPU and RAM, off by default, `FpsOverlayGpu/Cpu/Ram` in `[Menu]`).
 - **32-bit games**: D3D9, D3D10, D3D11 and OpenGL through the proxies in `x86\` and a 64-bit host
   ([tools/dx9-x86/README.md](tools/dx9-x86/README.md)).
